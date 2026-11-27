@@ -21,7 +21,7 @@ from sendox_api.clients import ses
 from sendox_api.db import tenant_session
 from sendox_api.dependencies import SettingsDep, Workspace
 from sendox_api.models import MemberRole, SendingDomain, SendRun
-from sendox_api.services import sender, sending_domains
+from sendox_api.services import sender, sending_domains, tracking
 from sendox_api.services.errors import InsufficientRole
 from sendox_api.services.sending_domains import InvalidDomain
 
@@ -263,13 +263,49 @@ def _run_detail(run: SendRun) -> dict[str, Any]:
     }
 
 
+def _engagement_detail(report: tracking.Engagement) -> dict[str, Any]:
+    """Opens and clicks, with the machine traffic kept separate.
+
+    Rates are returned alongside the counts rather than left to the client:
+    there is one correct denominator (delivered, not total) and one correct
+    numerator (people, not events), and a second implementation of that choice
+    in TypeScript is a second chance to get it wrong.
+    """
+    return {
+        "delivered": report.delivered,
+        "opens": report.opens,
+        "openers": report.openers,
+        "machine_opens": report.machine_opens,
+        "clicks": report.clicks,
+        "clickers": report.clickers,
+        "open_rate": round(report.open_rate, 4),
+        "click_rate": round(report.click_rate, 4),
+        "click_to_open": round(report.click_to_open, 4),
+        "links": [
+            {
+                "position": link.position,
+                "url": link.url,
+                "label": link.label,
+                "clicks": link.clicks,
+                "people": link.people,
+            }
+            for link in report.links
+        ],
+    }
+
+
 @router.get("/runs/{message_id}", summary="The latest dispatch of this message")
 async def read_run(
     message_id: uuid.UUID, workspace: Workspace, settings: SettingsDep
 ) -> dict[str, Any]:
     with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
         run = sender.latest_run(session, message_id)
-        return {"run": _run_detail(run) if run else None}
+        if run is None:
+            return {"run": None, "engagement": None}
+        return {
+            "run": _run_detail(run),
+            "engagement": _engagement_detail(tracking.engagement(session, run.id)),
+        }
 
 
 @router.post(

@@ -248,6 +248,27 @@ def test_a_product_image_is_labelled_with_the_product_not_the_word_image() -> No
     assert "product image" not in source.lower()
 
 
+def test_a_product_title_is_a_link_to_the_product() -> None:
+    """A card whose only link says "View" is three identical links in a
+    showcase: a screen reader announces "View, View, View", and the click
+    report that M17 builds from these anchors gets three rows a merchant
+    cannot tell apart. The title carries the destination, so the link text is
+    the product name.
+    """
+    source = email_layouts.get("product-showcase").build(copy(), styling(), [product()])
+
+    assert '<a href="https://northpeak.test/products/ridgeline-parka"' in source
+    assert ">Ridgeline Parka</a>" in source
+
+
+def test_a_product_with_no_url_still_shows_its_title() -> None:
+    """A product Shopify gave us no handle for is not a reason to drop the name."""
+    source = email_layouts.get("product-showcase").build(copy(), styling(), [product(url=None)])
+
+    assert "Ridgeline Parka" in source
+    assert '<a href="None"' not in source
+
+
 # ------------------------------------------------------------------- styling
 
 

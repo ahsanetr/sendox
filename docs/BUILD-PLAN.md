@@ -150,7 +150,7 @@ Modules: M1, M3, M4 (partial), M5, M6, M7, M8, M10, M11, M12, M16, M17, M18 (par
 | 1.8 | ✅ **M11** Design Agent: **3** MJML layouts + brand styling + product blocks + preview pane | 2 | HTML renders correctly in Gmail and Apple Mail |
 | 1.9 | ✅ **M12** Validation: product-claim check, spam words, brand-voice score, confidence → approval queue | 2 | a deliberately hallucinated claim gets blocked |
 | 1.10 | ✅ **M16** Domain auth wizard (SPF/DKIM/DMARC + SES identity) + DNS validator + throttled send queue | 2 | real domain authenticates; batched send respects SES quota |
-| 1.11 | **M17** Tracking: pixel endpoint, link rewriting, click redirect, event store | 1.5 | open and click on a real email land in the DB |
+| 1.11 | ✅ **M17** Tracking: pixel endpoint, link rewriting, click redirect, event store | 1.5 | open and click on a real email land in the DB |
 | 1.12 | **M18** SNS bounce/complaint receivers + hard-bounce suppression + RFC 8058 unsubscribe | 1.5 | SES simulator bounce suppresses the contact |
 | 1.13 | **M13-min** "Send to this segment, now" + per-campaign KPI rollup | 1 | **the money path runs start to finish** |
 | 1.14 | R1 hardening + demo script + rehearsal | 1 | 15-minute live demo, no mocks |

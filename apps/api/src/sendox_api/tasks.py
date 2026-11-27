@@ -346,7 +346,7 @@ def dispatch_send_run(self: Any, tenant_id: str, run_id: str) -> dict[str, Any]:
 
     from sendox_api.db import tenant_session
     from sendox_api.models import EmailRender, RunStatus, Send, SendRun
-    from sendox_api.services import sender
+    from sendox_api.services import sender, tracking
 
     settings = get_settings()
     tenant = _uuid.UUID(tenant_id)
@@ -375,6 +375,12 @@ def dispatch_send_run(self: Any, tenant_id: str, run_id: str) -> dict[str, Any]:
             run.finished_at = datetime.now(UTC)
             return {"status": "failed", "reason": run.stop_reason}
 
+        # Loaded once for the batch: every recipient gets the same set of
+        # destinations, only the token differs. A query per email would put
+        # 50 round trips in front of 50 sends that are already rate-limited
+        # to one a second.
+        links = tracking.ensure_links(session, render) if tracking.enabled(settings) else []
+
         ids = sender.pending_ids(session, run_uuid)
         for send_id in ids:
             # Re-read the run each time: a pause between two messages has to
@@ -386,7 +392,7 @@ def dispatch_send_run(self: Any, tenant_id: str, run_id: str) -> dict[str, Any]:
             if send is None:
                 continue
             sender.wait_for_token(settings, redis_client, tenant)
-            sender.deliver_one(settings, session, run, send, render, redis_client)
+            sender.deliver_one(settings, session, run, send, render, redis_client, links)
             checkpoint(session, settings)
 
         sender.finish_if_done(session, run)

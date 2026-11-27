@@ -1455,11 +1455,109 @@ Still in the SES sandbox: 200 a day, one a second, verified recipients only.
 Production access is a request with a day's turnaround and is the only thing
 between this and a real list.
 
-M17 tracking and M18 bounce handling are what remain before 1.13 runs the
-money path end to end. Both now have somewhere to attach: the `sendox-prototype`
-configuration set exists, every send records its SES message id, and
-`delivered`, `bounced` and `complained` are already in the status enum waiting
-for the SNS receiver to write them.
+M18 bounce handling is what remains before 1.13 runs the money path end to
+end. It has somewhere to attach: the `sendox-prototype` configuration set
+exists, every send records its SES message id, and `delivered`, `bounced` and
+`complained` are already in the status enum waiting for the SNS receiver to
+write them.
+
+---
+
+## Phase 1.11 — M17: who opened it, and what they clicked
+
+Two tables, two public endpoints, and three decisions that mattered more than
+the counting.
+
+### The token has to carry the workspace
+
+Every tenant-scoped table in this database is under FORCE'd row-level
+security, and the caller here is Gmail's image proxy: no cookie, no header, no
+session. There is no context to set, so the insert cannot be legal.
+
+The token therefore names the workspace as well as the send, under an HMAC
+over both. The endpoint trusts nothing it was handed, verifies the signature,
+and opens a tenant session only for the workspace the signature proves. A
+forged pairing — one workspace's send id re-signed under another workspace's
+id — produces a valid signature over a row that does not exist, and the
+lookup then happens inside the claimed tenant's context where RLS makes it
+invisible. Nothing is written. That is a test, not a hope.
+
+The key is derived from the master secret with its own HKDF `info`, so a
+tracking token can never be used to probe a Shopify token's key.
+
+### The redirect must not be able to take a destination
+
+A tracking redirect that reads its target from the request is an open
+redirect. On a domain whose SPF, DKIM and DMARC we spent phase 1.10 getting
+right, that is a phishing page carrying the brand's own signature — the exact
+asset the previous phase existed to protect.
+
+So the click URL carries a small integer and `tracked_links` turns it into a
+URL. There is no request shape that reaches a host a merchant did not type
+into their own email, which is a stronger claim than any amount of validating
+a URL parameter. The tests try `?url=`, `?u=`, `?redirect=`, a URL in the
+path segment and a percent-encoded one in the token position; all five are a
+404 with no `Location` header.
+
+### An open is not a person
+
+Apple's Mail Privacy Protection fetches every image on delivery. So does
+Gmail's proxy, Outlook's SafeLinks scanner, and every corporate mail filter.
+A system that counts those as opens reports a number inflated by a factor
+that depends on which mail clients this particular audience happens to use —
+so two identical campaigns report differently, which makes the figure worse
+than having none.
+
+Those fetches are recorded, because they are evidence the mail arrived, and
+flagged `machine` at write time from the user agent. `openers` and `clickers`
+count people; `opens` and `clicks` count events; `machine_opens` is its own
+line in the UI with a sentence explaining what it is. Click-to-open is
+reported beside the other two because it is the one rate the inflation
+cancels out of.
+
+### Smaller things that are still decisions
+
+- **The unsubscribe link is never rewritten.** RFC 8058 one-click needs a
+  directly actionable target, and putting the link a recipient uses when they
+  are already annoyed behind a redirect that can fail is how a sender
+  collects complaints instead of unsubscribes.
+- **The pixel never fails.** It returns its GIF with a 200 for a garbage
+  token, a deleted workspace or a dead database. A broken-image icon in a
+  customer's inbox is worse than a lost open, and a wall of 500s to Gmail's
+  proxy is a deliverability signal of its own. It also means the endpoint
+  cannot be used to find out which tokens are real.
+- **The plain-text part is left alone**, and the undercount is deliberate: a
+  tracking URL in plain text is unreadable, and mangling the fallback part to
+  recover a few clicks is the wrong trade.
+- **The link set is loaded once per batch**, not per recipient. Only the token
+  differs between two recipients' copies, and a query per email would put 50
+  round trips in front of 50 sends.
+- **Addresses are truncated to a /24 or /48** before storage. `X-Forwarded-For`
+  is caller-controlled, so it is parsed as an address and discarded if it is
+  not one — it must never land in the database as free text.
+- **The paths carry no version.** `/t/o` and `/t/c` sit in inboxes for years;
+  a version number in them is a promise to break them.
+
+### What M17 found in M11
+
+The product cards' only link was the word "View". Three cards meant three
+identical links — a screen reader announcing "View, View, View", and a click
+report with three rows a merchant cannot tell apart. The product title is now
+a link too, and it comes first in the card, so it is the label the report
+uses and the thing people instinctively click.
+
+### What is proven, and the one thing that is not
+
+An open and a click land in the database through the real endpoints, under
+real RLS, with the real MJML output of all three layouts: every `http` link
+rewritten, the `mailto:` and the unsubscribe placeholder untouched, the pixel
+inside `</body>`, and a 90-character URL that no mail client will wrap.
+
+What is not proven locally is a *remote* client reaching the host. Tracking
+links point at `TRACKING_BASE_URL`, which falls back to localhost, so an
+email delivered to a real inbox today carries a pixel that can never fire.
+That needs `make tunnel` up — or sendox.online pointed at the API — and it is
+the only link in the chain the test suite cannot stand in for.
 
 ---
 

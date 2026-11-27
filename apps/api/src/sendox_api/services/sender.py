@@ -52,8 +52,9 @@ from sendox_api.models import (
     SendingDomain,
     SendRun,
     SendStatus,
+    TrackedLink,
 )
-from sendox_api.services import designer, rate_limit, sending_domains
+from sendox_api.services import designer, rate_limit, sending_domains, tracking
 
 log = structlog.get_logger(__name__)
 
@@ -234,6 +235,13 @@ def plan(
     session.add(run)
     session.flush()
 
+    # The link set belongs to the render, and this is the moment the render
+    # stops being a draft. Written before any Send row so that a worker which
+    # picks up the first batch immediately already has positions to rewrite
+    # against (M17).
+    if tracking.enabled(settings):
+        tracking.ensure_links(session, render)
+
     suppressed = 0
     for contact in contacts:
         if not contact.email:
@@ -301,6 +309,7 @@ def deliver_one(
     send: Send,
     render: EmailRender,
     redis_client: object,
+    links: list[TrackedLink] | None = None,
 ) -> bool:
     """Send one email. Returns whether the row reached a terminal state.
 
@@ -309,6 +318,7 @@ def deliver_one(
     success or permanent rejection, is terminal.
     """
     send.attempts += 1
+    html = _tracked_html(settings, send, render, links)
 
     try:
         message_id = ses.send(
@@ -316,7 +326,7 @@ def deliver_one(
             sender=run.sender,
             to=send.email,
             subject=run.subject,
-            html=render.html,
+            html=html,
             text=render.text,
         )
     except ses.SesRejected as exc:
@@ -350,6 +360,34 @@ def deliver_one(
     send.error = None
     run.sent_count += 1
     return True
+
+
+def _tracked_html(
+    settings: Settings,
+    send: Send,
+    render: EmailRender,
+    links: list[TrackedLink] | None,
+) -> str:
+    """This recipient's copy of the HTML: their links, their open pixel.
+
+    Per recipient, because a token that did not identify the subscriber would
+    make every figure in M17 an account-level total — but from a link set the
+    caller loaded once for the whole batch, so this costs a string pass rather
+    than a query per email.
+
+    Failure is not allowed to stop the send. A campaign that goes out
+    unmeasured has a reporting gap; a campaign that does not go out has a
+    problem. The plain-text part is deliberately left alone — see the note in
+    `services.tracking`.
+    """
+    if not tracking.enabled(settings) or not links:
+        return render.html
+    try:
+        token = tracking.sign(settings, send.tenant_id, send.id)
+        return tracking.personalise(settings, render.html, token=token, links=links)
+    except Exception as exc:  # noqa: BLE001 - measurement is not worth a send
+        log.warning("sender.tracking_skipped", send=str(send.id), error=str(exc))
+        return render.html
 
 
 def wait_for_token(settings: Settings, redis_client: object, tenant_id: uuid.UUID) -> None:
