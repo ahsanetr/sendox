@@ -1,0 +1,98 @@
+"""One rendering of one message into email (scope M11).
+
+Kept rather than recomputed, and kept per attempt rather than overwritten.
+Both are the same decision: the HTML is the artifact that would be sent, and an
+artifact you regenerate on demand is not the thing you approved — the layout
+library has versions, the brand's colours change, the catalogue changes, and
+re-rendering next week produces a different email with the same id.
+
+So a render is immutable and numbered. Choosing a different layout writes
+version 2 and leaves version 1 readable, which is what makes "this looked right
+yesterday" a question with an answer.
+
+`mjml` is stored beside `html` on purpose. The HTML is what inboxes get and is
+unreadable by people; the MJML is what the layout actually produced and is
+where a rendering bug is diagnosed. Keeping only the HTML would mean debugging
+a layout by reading compiled table markup.
+
+`chosen_by` records whether the Design Agent picked the layout or the
+deterministic rule did. That distinction is the first thing worth knowing about
+a layout choice nobody liked, and it is lost the moment both paths write the
+same row.
+"""
+
+import enum
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PgUUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from sendox_api.models.base import Base, TenantScoped, Timestamps, UUIDPrimaryKey
+
+
+class LayoutChoiceSource(enum.StrEnum):
+    """Who chose the layout.
+
+    `RULE` is not a failure state. It is the correct outcome when the model is
+    unavailable, when it names a layout that does not exist, or when a merchant
+    asked for a specific one — and the merchant case is why it is not called
+    `FALLBACK`.
+    """
+
+    AGENT = "agent"
+    RULE = "rule"
+    MERCHANT = "merchant"
+
+
+class EmailRender(UUIDPrimaryKey, TenantScoped, Timestamps, Base):
+    __tablename__ = "email_renders"
+    __table_args__ = (
+        UniqueConstraint("message_id", "version", name="uq_email_render_message_version"),
+    )
+
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    layout_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    layout_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    chosen_by: Mapped[LayoutChoiceSource] = mapped_column(
+        Enum(LayoutChoiceSource, name="layout_choice_source", native_enum=False, length=16),
+        nullable=False,
+        default=LayoutChoiceSource.RULE,
+    )
+    # The agent's own sentence, shown to the merchant beside the preview.
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    confidence: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+
+    mjml: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    html: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Generated from the copy, not stripped from the HTML. See `designer`.
+    text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Gmail clips a message past ~102KB. Stored because it is the number that
+    # decides whether the footer is visible, and recomputing it from `html`
+    # after a schema change would measure something different.
+    html_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    # What was applied, with provenance. See `email_styling.Styling.as_log`.
+    styling: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # The product blocks that went in, as they went in.
+    products: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    # MJML compiler errors, plus the cross-client checks from `designer.check`.
+    warnings: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+
+    prompt_log_id: Mapped[uuid.UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("prompt_logs.id", ondelete="SET NULL"), nullable=True
+    )
+    rendered_by: Mapped[uuid.UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    rendered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<EmailRender {self.layout_id}@{self.layout_version} v{self.version}>"

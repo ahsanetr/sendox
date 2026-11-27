@@ -154,7 +154,7 @@
       "release": "R1",
       "phase": "1.7",
       "status": "partial",
-      "note": "Copywriting Agent writing 3-5 subject variants, preheader, body as hook/value/proof/close, a CTA, and personalisation tokens in {name|fallback} form where the fallback is required by the syntax. Output is checked on the way in: subject count and length, tokens this system can actually fill, and sources that exist in the catalogue or the crawl. Drafts cannot be promoted past `draft` because validation (M12) does not exist yet. Multi-tone variants and regenerate-with-feedback deferred to R2; SMS and WhatsApp copy is R3."
+      "note": "Copywriting Agent writing 3-5 subject variants, preheader, body as hook/value/proof/close, a CTA, and personalisation tokens in {name|fallback} form where the fallback is required by the syntax. Output is checked on the way in: subject count and length, tokens this system can actually fill, and sources that exist in the catalogue or the crawl. Drafts cannot be promoted past `draft` because validation (M12) does not exist yet. The prompt is at v2: the first real render showed the agent starting sentences with a personalisation token, which reads as a typo to everyone whose name is not on file. Multi-tone variants and regenerate-with-feedback deferred to R2; SMS and WhatsApp copy is R3."
     },
     {
       "id": "M11",
@@ -162,7 +162,7 @@
       "release": "R1",
       "phase": "1.8",
       "status": "partial",
-      "note": "MJML render service built and working in 0.1. Layout library and AI layout selection not started"
+      "note": "Design Agent choosing between three MJML layouts — no products, one product, several — by reading the copy that was already written, with a deterministic rule that runs whenever the model does not and a record of which one decided. Product blocks are filled from the Shopify tables by title, never from the copy's own recollection of a price, and link to the connected store. Brand styling injects the merchant's colour and logo, computes the button's label colour from contrast rather than hardcoding white, and keeps the provenance of every value. Plain text is written from the copy's four parts rather than stripped from the HTML. The preview pane renders the compiled email in a sandboxed frame at desktop and mobile widths, beside the layout choice, its reason, and the cross-client checks. Renders are numbered and kept, so changing the layout does not destroy what was approved. The library is 3 layouts of the 12-15 FE-1 eventually wants, as BUILD-PLAN 1.8 scopes it; WhatsApp template composition (FE-8) is R3."
     },
     {
       "id": "M12",

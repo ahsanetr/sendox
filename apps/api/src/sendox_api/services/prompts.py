@@ -83,9 +83,9 @@ def _fill(text: str, values: dict[str, str]) -> str:
 
 # --------------------------------------------------------------------- library
 
-EMAIL_COPY_V1 = PromptTemplate(
+EMAIL_COPY_V2 = PromptTemplate(
     id="email.copy",
-    version=1,
+    version=2,
     purpose="Write one marketing email in the brand's voice (M10 FE-1..5)",
     system=(
         "You are the copywriter for an e-commerce brand. You write marketing "
@@ -103,6 +103,10 @@ EMAIL_COPY_V1 = PromptTemplate(
         "- Personalisation tokens must be written as {token|fallback}, with the "
         "fallback always filled in — for example {first_name|there}. Never "
         "invent a customer's name.\n"
+        "- Never start a sentence with a token. The fallback is lowercase, so "
+        "'{first_name|there}, it has turned cold' reads as a typo to everyone "
+        "whose name you do not have — which is most of the list. Put the token "
+        "after a greeting or inside the sentence: 'Morning {first_name|there}'.\n"
         "- Return JSON only."
     ),
     body=(
@@ -157,8 +161,61 @@ Rules:
   most restrained version you can rather than padding it with invention."""
 
 
+EMAIL_LAYOUT_V1 = PromptTemplate(
+    id="email.layout",
+    version=1,
+    purpose="Choose which layout an email should use, and which products to show (M11 FE-2)",
+    system=(
+        "You choose the shape of an email. The words are already written and "
+        "you may not change them — your job is to decide which layout serves "
+        "them and which products, if any, belong in it.\n"
+        "\n"
+        "Hard rules:\n"
+        "- Choose exactly one layout id from the list you are given. Do not "
+        "invent one.\n"
+        "- Only name products that appear in the catalogue you are given, "
+        "spelled exactly as they appear there.\n"
+        "- Name products only up to the number of blocks the chosen layout "
+        "has. A layout with no product blocks takes no products.\n"
+        "- Prefer the layout the copy already behaves like. If the copy names "
+        "one product and builds to it, that is a one-product email even if the "
+        "catalogue has forty.\n"
+        "- Return JSON only."
+    ),
+    body=(
+        "{layouts}\n"
+        "\n"
+        "{product_context}\n"
+        "\n"
+        "# The email that has already been written\n"
+        "\n"
+        "{copy}\n"
+        "\n"
+        "# Output\n"
+        "\n"
+        "{schema}"
+    ),
+)
+
+
+EMAIL_LAYOUT_SCHEMA = """Return a single JSON object, no prose around it:
+
+{
+  "layout": "one layout id from the list above",
+  "products": ["product titles, exactly as written in the catalogue, in the
+                order they should appear; empty if the layout has no blocks"],
+  "reason": "one sentence on why this shape suits this copy, for the merchant
+             to read rather than for us",
+  "confidence": "high | medium | low"
+}
+
+Use `low` when the copy could reasonably take any shape — that is a useful
+thing for a person to know before they look at the result."""
+
+
 LIBRARY: dict[str, PromptTemplate] = {
-    EMAIL_COPY_V1.id: EMAIL_COPY_V1,
+    EMAIL_COPY_V2.id: EMAIL_COPY_V2,
+    EMAIL_LAYOUT_V1.id: EMAIL_LAYOUT_V1,
 }
 
 

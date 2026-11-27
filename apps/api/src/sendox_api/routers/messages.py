@@ -1,10 +1,15 @@
-"""Generated messages, and the prompts behind them (scope M8, M10).
+"""Generated messages, the prompts behind them, and their renders (M8, M10, M11).
 
-Two kinds of endpoint, and the second is the point of the first. `/messages`
+Three kinds of endpoint, and the second is the point of the first. `/messages`
 serves the drafts a merchant reads; `/messages/{id}/prompt` serves the exact
 text the model was given to write one. FR23.20 asks for the log; this makes it
 reachable from the thing it explains, which is the only way anybody looks at a
 log.
+
+`/messages/{id}/render` is the third: the Design Agent turning a draft into
+email. It is a POST because it is not idempotent — every call stores a new
+numbered render — and the GET beside it serves the latest one, which is what a
+page load wants.
 
 Generation is synchronous here and queued in the worker (`sendox.write_message`)
 when the caller asks for it. Both paths exist on purpose: a merchant pressing
@@ -16,16 +21,25 @@ which is inside what a request can hold. The queued path is what FR23.21 needs
 import uuid
 from typing import Any
 
+import httpx
 import structlog
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from sendox_api.clients import claude
+from sendox_api.clients.mjml import MjmlRenderError
 from sendox_api.db import tenant_session
 from sendox_api.dependencies import SettingsDep, Workspace
-from sendox_api.models import MemberRole, Message, MessageChannel, PromptLog
-from sendox_api.services import copywriter, generation, personalisation, prompts
+from sendox_api.models import EmailRender, MemberRole, Message, MessageChannel, PromptLog
+from sendox_api.services import (
+    copywriter,
+    designer,
+    email_layouts,
+    generation,
+    personalisation,
+    prompts,
+)
 from sendox_api.services.copywriter import Brief
 from sendox_api.services.errors import InsufficientRole
 from sendox_api.services.prompt_assembly import ContextTooLarge
@@ -100,6 +114,7 @@ async def list_messages(workspace: Workspace, settings: SettingsDep) -> dict[str
             "ready": claude.is_configured(settings),
             "tokens": personalisation.catalogue(),
             "templates": prompts.catalogue(),
+            "layouts": email_layouts.catalogue(),
             "messages": [_summary(row) for row in rows],
         }
 
@@ -212,3 +227,104 @@ def _prompt_detail(row: PromptLog) -> dict[str, Any]:
         "started_at": row.started_at.isoformat() if row.started_at else None,
         "finished_at": row.finished_at.isoformat() if row.finished_at else None,
     }
+
+
+# ---------------------------------------------------------------------- render
+
+
+class RenderIn(BaseModel):
+    """`layout` is the merchant overriding the Design Agent's choice.
+
+    Omitting it is the normal path and means "you decide". Sending one is
+    recorded as the merchant's decision rather than the agent's, because a
+    layout somebody chose by hand should not show up later as something the AI
+    did.
+    """
+
+    layout: str | None = Field(default=None, max_length=64)
+
+
+def _render_detail(row: EmailRender) -> dict[str, Any]:
+    return {
+        "id": str(row.id),
+        "version": row.version,
+        "layout": {"id": row.layout_id, "version": row.layout_version},
+        "chosen_by": row.chosen_by.value,
+        "reason": row.reason,
+        "confidence": row.confidence,
+        "html": row.html,
+        "text": row.text,
+        "mjml": row.mjml,
+        "html_bytes": row.html_bytes,
+        "styling": row.styling,
+        "products": row.products,
+        "warnings": row.warnings,
+        "prompt_log_id": str(row.prompt_log_id) if row.prompt_log_id else None,
+        "rendered_at": row.rendered_at.isoformat() if row.rendered_at else None,
+    }
+
+
+@router.get("/{message_id}/render", summary="The latest render of this draft")
+async def read_render(
+    message_id: uuid.UUID, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    """`{"render": null}` rather than a 404 when nothing has been rendered yet.
+
+    Not having been rendered is a normal state for a fresh draft, and a client
+    that has to treat "no render" as an error ends up logging it as one.
+    """
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        message = session.get(Message, message_id)
+        if message is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such message")
+        row = designer.latest(session, message_id)
+        return {"render": _render_detail(row) if row else None}
+
+
+@router.post(
+    "/{message_id}/render",
+    status_code=status.HTTP_201_CREATED,
+    summary="Have the Design Agent build the email",
+)
+async def render_message(
+    message_id: uuid.UUID, payload: RenderIn, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    """Build the email. Works with no API key — the rule chooses the layout.
+
+    Unlike writing, rendering does not require the model: `designer` falls back
+    to a deterministic choice, so a merchant with no key configured still gets
+    a real email out of a draft. That is why there is no 503 here.
+    """
+    _require_editor(workspace, "rendering a message")
+
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        message = session.get(Message, message_id)
+        if message is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such message")
+        try:
+            row = await designer.render(
+                settings,
+                session,
+                workspace.tenant_id,
+                message,
+                layout_id=payload.layout,
+                requested_by=workspace.user_id,
+            )
+        except KeyError as exc:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"unknown layout: {exc}",
+            ) from exc
+        except MjmlRenderError as exc:
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY,
+                detail=f"the MJML renderer rejected the layout: {exc}",
+            ) from exc
+        except httpx.HTTPError as exc:
+            # The sidecar is a separate process and can be down on its own.
+            # Saying so beats a 500 that looks like the layout's fault.
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"the MJML render service is unreachable: {exc}",
+            ) from exc
+        return _render_detail(row)

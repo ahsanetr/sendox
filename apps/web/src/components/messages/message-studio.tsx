@@ -1,15 +1,27 @@
 "use client";
 
-import { AlertTriangle, FileSearch, Mail, Sparkles } from "lucide-react";
+import {
+  AlertTriangle,
+  FileSearch,
+  LayoutTemplate,
+  Mail,
+  Monitor,
+  Smartphone,
+  Sparkles,
+} from "lucide-react";
 import { useState } from "react";
 
 import {
+  type EmailLayoutInfo,
+  type EmailRenderDetail,
   type MessageDetail,
   type MessageList,
   type PromptRecord,
   getMessage,
   getMessagePrompt,
   getMessages,
+  getRender,
+  renderMessage,
   writeMessage,
 } from "@/lib/api";
 import { useSession } from "@/lib/session";
@@ -29,6 +41,13 @@ import { Button, EmptyState, Pill } from "@/components/app/primitives";
  *  exit criterion: every generation has a stored, inspectable prompt. It is
  *  reachable from the draft it explains, because a log nobody can find from the
  *  thing that confused them is a log nobody reads.
+ *
+ *  The centre column has two tabs because there are two different review
+ *  questions and they want different renderings. "Copy" is for the words, laid
+ *  out for reading; "Email" is the compiled HTML in an iframe at a real
+ *  viewport width, which is the only way to answer whether the design works
+ *  (M11 FE-7). Showing one and calling it both is how a line break that only
+ *  breaks on a phone reaches an inbox.
  */
 export function MessageStudio() {
   const { activeWorkspace } = useSession();
@@ -50,13 +69,36 @@ export function MessageStudio() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [subjectIndex, setSubjectIndex] = useState(0);
+  const [render, setRender] = useState<EmailRenderDetail | null>(null);
+  const [rendering, setRendering] = useState(false);
+  const [tab, setTab] = useState<"copy" | "email">("copy");
 
   async function open(messageId: string) {
     if (!workspaceId) return;
     setShowPrompt(false);
     setPrompt(null);
     setSubjectIndex(0);
+    setRender(null);
+    setTab("copy");
     setSelected(await getMessage(workspaceId, messageId));
+    // Separately, and after: a draft that has never been rendered is the
+    // normal case, and the copy should not wait on finding that out.
+    setRender((await getRender(workspaceId, messageId)).render);
+  }
+
+  /** Build the email. `layout` set means the merchant overrode the agent. */
+  async function build(layout?: string) {
+    if (!workspaceId || !selected) return;
+    setRendering(true);
+    setError(null);
+    try {
+      setRender(await renderMessage(workspaceId, selected.id, layout));
+      setTab("email");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setRendering(false);
+    }
   }
 
   async function write() {
@@ -67,6 +109,8 @@ export function MessageStudio() {
       const draft = await writeMessage(workspaceId, goal.trim());
       setSelected(draft);
       setSubjectIndex(0);
+      setRender(null);
+      setTab("copy");
       setGoal("");
       refresh();
     } catch (cause) {
@@ -176,12 +220,24 @@ export function MessageStudio() {
 
         {selected ? (
           <>
-            <Preview message={selected} subjectIndex={subjectIndex} />
+            <Preview
+              message={selected}
+              subjectIndex={subjectIndex}
+              tab={tab}
+              onTab={setTab}
+              render={render}
+              rendering={rendering}
+              onBuild={() => void build()}
+            />
             <Rail
               message={selected}
               subjectIndex={subjectIndex}
               onPickSubject={setSubjectIndex}
               onOpenPrompt={() => void openPrompt()}
+              render={render}
+              rendering={rendering}
+              layouts={list?.layouts ?? []}
+              onBuild={(layout) => void build(layout)}
             />
           </>
         ) : (
@@ -200,8 +256,24 @@ export function MessageStudio() {
   );
 }
 
-/** The draft as an inbox shows it: sender, subject, preheader, then the body. */
-function Preview({ message, subjectIndex }: { message: MessageDetail; subjectIndex: number }) {
+/** The draft, as words or as the compiled email. */
+function Preview({
+  message,
+  subjectIndex,
+  tab,
+  onTab,
+  render,
+  rendering,
+  onBuild,
+}: {
+  message: MessageDetail;
+  subjectIndex: number;
+  tab: "copy" | "email";
+  onTab: (tab: "copy" | "email") => void;
+  render: EmailRenderDetail | null;
+  rendering: boolean;
+  onBuild: () => void;
+}) {
   const { activeWorkspace } = useSession();
   const parts: [keyof MessageDetail["body_preview"], string][] = [
     ["hook", message.body_preview.hook],
@@ -213,6 +285,29 @@ function Preview({ message, subjectIndex }: { message: MessageDetail; subjectInd
   return (
     <section aria-label="Preview" className="panel min-w-0 flex-[999_1_26rem] overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface-sunken px-4 py-2.5">
+        <div role="tablist" aria-label="How to view this draft" className="flex gap-1">
+          {(
+            [
+              ["copy", "Copy"],
+              ["email", "Email"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={tab === value}
+              onClick={() => onTab(value)}
+              className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                tab === value
+                  ? "bg-primary-soft text-primary-soft-foreground"
+                  : "text-muted-foreground hover:bg-muted"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <Pill tone="accent">
           <Sparkles className="mr-1 size-3" aria-hidden />
           AI-generated
@@ -222,9 +317,37 @@ function Preview({ message, subjectIndex }: { message: MessageDetail; subjectInd
         </span>
       </div>
 
+      {tab === "email" ? (
+        <EmailPreview render={render} rendering={rendering} onBuild={onBuild} />
+      ) : (
+        <CopyPreview
+          message={message}
+          subjectIndex={subjectIndex}
+          parts={parts}
+          brandName={activeWorkspace?.name ?? "Your brand"}
+        />
+      )}
+    </section>
+  );
+}
+
+/** The words, laid out for reading rather than for sending. */
+function CopyPreview({
+  message,
+  subjectIndex,
+  parts,
+  brandName,
+}: {
+  message: MessageDetail;
+  subjectIndex: number;
+  parts: [keyof MessageDetail["body_preview"], string][];
+  brandName: string;
+}) {
+  return (
+    <>
       <div className="px-5 py-4">
         <p className="text-xs text-muted-foreground">
-          {activeWorkspace?.name ?? "Your brand"} &lt;hello@your-domain&gt;
+          {brandName} &lt;hello@your-domain&gt;
         </p>
         <p className="mt-1 text-base font-semibold">
           {message.subject_previews[subjectIndex] ?? message.subject_previews[0]}
@@ -251,21 +374,127 @@ function Preview({ message, subjectIndex }: { message: MessageDetail; subjectInd
           <p className="mt-2 truncate text-xs text-muted-foreground">{message.cta.url}</p>
         )}
       </div>
-    </section>
+    </>
   );
 }
 
-/** Subject variants, what the agent flagged, and where its facts came from. */
+/** The compiled email at a real viewport width (M11 FE-7).
+ *
+ *  An iframe rather than injected markup, and a fully sandboxed one: the HTML
+ *  is built from model output and from a merchant's catalogue, and the whole
+ *  point of this pane is to look at it before anybody has decided it is safe.
+ *  Sandboxing also stops the email's own styles reaching the dashboard around
+ *  it, which is what makes the preview faithful — a preview styled by the page
+ *  it sits in is showing you the wrong email.
+ *
+ *  The widths are the ones that matter rather than a continuous slider: 600px
+ *  is the body width every layout is built to, and 390px is a phone. A toggle
+ *  between two real cases gets looked at; a slider gets dragged once.
+ */
+function EmailPreview({
+  render,
+  rendering,
+  onBuild,
+}: {
+  render: EmailRenderDetail | null;
+  rendering: boolean;
+  onBuild: () => void;
+}) {
+  const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
+
+  if (!render) {
+    return (
+      <div className="px-5 py-10 text-center">
+        <LayoutTemplate className="mx-auto size-6 text-muted-foreground" aria-hidden />
+        <p className="mt-3 text-[0.8125rem] text-muted-foreground">
+          This draft has not been built into an email yet. The Design Agent picks a
+          layout from the three in the library, fills the product blocks from your
+          catalogue and applies your brand styling.
+        </p>
+        <div className="mt-4 flex justify-center">
+          <Button onClick={onBuild} disabled={rendering}>
+            {rendering ? "Building…" : "Build the email"}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const width = viewport === "desktop" ? 600 : 390;
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+        <div role="group" aria-label="Viewport" className="flex gap-1">
+          {(
+            [
+              ["desktop", "Desktop", Monitor],
+              ["mobile", "Mobile", Smartphone],
+            ] as const
+          ).map(([value, label, Icon]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={viewport === value}
+              onClick={() => setViewport(value)}
+              className={`flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                viewport === value
+                  ? "bg-primary-soft text-primary-soft-foreground"
+                  : "text-muted-foreground hover:bg-muted"
+              }`}
+            >
+              <Icon className="size-3.5" aria-hidden />
+              {label}
+            </button>
+          ))}
+        </div>
+        <span className="ml-auto text-xs text-muted-foreground">
+          {width}px · {(render.html_bytes / 1024).toFixed(0)}KB · {render.layout.id} v
+          {render.layout.version}
+        </span>
+      </div>
+      <div className="flex justify-center overflow-auto bg-surface-sunken p-4">
+        <iframe
+          key={`${render.id}-${viewport}`}
+          title="The email as an inbox renders it"
+          sandbox=""
+          srcDoc={render.html}
+          style={{ width, height: 820 }}
+          className="rounded-lg border border-border bg-white"
+        />
+      </div>
+      {/* A sandboxed frame cannot report its own height, and removing the
+          sandbox to find out would mean running the email's markup with
+          access to this page — the exact thing nobody has reviewed yet. So
+          the frame is a fixed height that scrolls, and says so, because an
+          email cut off mid-sentence with no explanation reads as a bug in
+          the email rather than a bounded preview. */}
+      <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
+        Scroll inside the frame to see the rest. It is a sandboxed preview, so it
+        cannot resize itself to the email.
+      </p>
+    </>
+  );
+}
+
+/** Subject variants, the layout, what was flagged, and where the facts came from. */
 function Rail({
   message,
   subjectIndex,
   onPickSubject,
   onOpenPrompt,
+  render,
+  rendering,
+  layouts,
+  onBuild,
 }: {
   message: MessageDetail;
   subjectIndex: number;
   onPickSubject: (index: number) => void;
   onOpenPrompt: () => void;
+  render: EmailRenderDetail | null;
+  rendering: boolean;
+  layouts: EmailLayoutInfo[];
+  onBuild: (layout?: string) => void;
 }) {
   return (
     <aside
@@ -300,16 +529,29 @@ function Rail({
         </div>
       </fieldset>
 
+      {render && (
+        <LayoutPanel
+          render={render}
+          rendering={rendering}
+          layouts={layouts}
+          onBuild={onBuild}
+        />
+      )}
+
       <div className="panel p-4">
         <h3 className="text-[0.8125rem] font-semibold">Checks</h3>
-        {message.warnings.length === 0 ? (
+        {/* The copy's warnings and the render's, in one list. They are found
+            at different moments by different agents, but a person reviewing a
+            draft has one question — what is wrong with this — and splitting
+            the answer across two panels buries half of it. */}
+        {[...message.warnings, ...(render?.warnings ?? [])].length === 0 ? (
           <p className="mt-2 text-[0.8125rem] text-muted-foreground">
             Nothing flagged. Fact-checking against Shopify, spam scoring and the
             approval queue arrive with module 12 — until then nothing can be sent.
           </p>
         ) : (
           <ul className="mt-2 flex flex-col gap-2">
-            {message.warnings.map((warning) => (
+            {[...message.warnings, ...(render?.warnings ?? [])].map((warning) => (
               <li key={warning} className="flex gap-2 text-[0.8125rem]">
                 <AlertTriangle
                   className="mt-0.5 size-4 shrink-0 text-attention"
@@ -445,6 +687,112 @@ function Block({ label, text }: { label: string; text: string }) {
       <pre className="max-h-72 overflow-auto rounded-lg bg-surface-sunken p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-subtle-foreground">
         {text}
       </pre>
+    </div>
+  );
+}
+
+
+/** Which layout, who chose it, why, and what it was styled with.
+ *
+ *  "Who chose it" leads because it changes how the rest reads. A layout the
+ *  agent picked is a judgement to agree or disagree with; one the rule picked
+ *  is what happens when the model is unavailable, and the merchant should know
+ *  which of the two they are looking at before they decide it was wrong.
+ */
+function LayoutPanel({
+  render,
+  rendering,
+  layouts,
+  onBuild,
+}: {
+  render: EmailRenderDetail;
+  rendering: boolean;
+  layouts: EmailLayoutInfo[];
+  onBuild: (layout?: string) => void;
+}) {
+  const chose = {
+    agent: "The Design Agent chose this",
+    rule: "Chosen by rule — the model was not used",
+    merchant: "You chose this",
+  }[render.chosen_by];
+  const { styling } = render;
+
+  return (
+    <div className="panel p-4">
+      <div className="flex items-center gap-2">
+        <LayoutTemplate className="size-4 text-muted-foreground" aria-hidden />
+        <h3 className="text-[0.8125rem] font-semibold">
+          {render.layout.id}
+          <span className="font-normal text-muted-foreground"> v{render.layout.version}</span>
+        </h3>
+        {render.confidence && <Pill tone="neutral">{render.confidence} confidence</Pill>}
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">{chose}</p>
+      {render.reason && (
+        <p className="mt-1 text-[0.8125rem] leading-relaxed text-subtle-foreground">
+          {render.reason}
+        </p>
+      )}
+
+      {render.products.length > 0 && (
+        <>
+          <p className="mt-3 text-xs font-medium text-muted-foreground">
+            Product blocks filled from your catalogue
+          </p>
+          <ul className="mt-1 flex flex-col gap-1">
+            {render.products.map((product) => (
+              <li key={product.title} className="truncate text-xs text-subtle-foreground">
+                {product.title} · {product.price}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      <p className="mt-3 text-xs font-medium text-muted-foreground">Brand styling</p>
+      <div className="mt-1 flex items-center gap-2 text-xs text-subtle-foreground">
+        <span
+          aria-hidden
+          className="inline-block size-4 rounded border border-border"
+          style={{ background: styling.primary }}
+        />
+        <span>
+          {styling.primary}{" "}
+          {styling.sources.primary === "merchant" ? "from your brand" : "our default"}
+          {" · "}
+          {styling.cta_contrast.toFixed(1)}:1 on the button
+        </span>
+      </div>
+
+      <label htmlFor="layout-override" className="mt-4 block text-xs font-medium text-muted-foreground">
+        Build it again with
+      </label>
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <select
+          id="layout-override"
+          defaultValue=""
+          disabled={rendering}
+          onChange={(event) => {
+            const value = event.target.value;
+            event.target.value = "";
+            onBuild(value || undefined);
+          }}
+          className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-card px-2 text-[0.8125rem] outline-none focus:border-ring focus:ring-2 focus:ring-ring/25 disabled:opacity-50"
+        >
+          <option value="">Let the agent choose</option>
+          {layouts.map((layout) => (
+            <option key={layout.id} value={layout.id}>
+              {layout.id} — {layout.purpose}
+            </option>
+          ))}
+        </select>
+        <Button variant="quiet" onClick={() => onBuild()} disabled={rendering}>
+          {rendering ? "Building…" : "Rebuild"}
+        </Button>
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">
+        Every build is kept. This is version {render.version} of this draft.
+      </p>
     </div>
   );
 }

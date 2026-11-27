@@ -1012,6 +1012,153 @@ what was trimmed, and the estimate beside the actual token count.
 
 ---
 
+## Phase 1.8 (M11): the Design Agent, and four things the first render got wrong · 27 Nov 2026
+
+M8 built the pipeline and M10 wrote the words. Neither produced an email — a
+`Message` row is five strings and a CTA, and an inbox needs HTML. This phase is
+the part that makes it an email: a layout library, the agent that picks from it,
+the brand's styling, the product blocks, and a preview pane at two real widths.
+
+### Three layouts, not fifteen
+
+FE-1 asks for twelve to fifteen pre-built MJML layouts and BUILD-PLAN narrows
+1.8 to three. That narrowing is the right one and worth defending rather than
+apologising for: a layout earns its place by being a different *shape*, and
+there are only three shapes the copy can fill — **no products**
+(`announcement`), **one product** (`single-product`), **several**
+(`product-showcase`). A fourth would be a restyling of one of those, and
+restylings are what the brand's own colours already supply. Twelve layouts
+before one of them has been through a real inbox is a design exercise.
+
+Layouts are versioned like prompt templates and for the same reason. When an
+email renders wrong the question is which layout at which version produced it,
+and the stored render answers it.
+
+### The agent chooses the shape; code writes the markup
+
+It would work to ask the model for MJML directly. That is the problem — it
+would *mostly* work, and nothing downstream could tell a deliberate design from
+a hallucinated tag. So the model returns a layout id and a list of product
+titles, a choice between three known-good shapes, and `email_layouts` builds
+the markup under test. Judgement is applied where judgement helps and withheld
+where it only adds risk.
+
+There is always a layout. A missing key, a timeout, a model naming a fourth
+layout — none of them may leave a draft unrenderable, because the rule that
+would have chosen is three lines and reads the same signal the agent does: how
+many products the copy's own `sources` list names. `fallback_layout` is not
+error handling, it is the default the agent improves on, and the render records
+which of the two decided — `agent`, `rule`, or `merchant` when it was overridden
+by hand.
+
+### Styling is computed where it can be wrong
+
+Two decisions in `email_styling` exist because the obvious version has a bug in
+it.
+
+**The button's label colour is computed, not chosen.** A merchant sets a pale
+brand colour, a hardcoded white label on it is invisible, and they cannot fix it
+because they were never offered the choice. So it is whichever of white or the
+product's near-black has more contrast, the ratio is stored, and a colour
+nothing reads on is reported rather than quietly replaced — substituting a
+different colour would mean the merchant's brand colour is not their brand
+colour, which is not ours to decide.
+
+**No web fonts.** Outlook renders with Word and ignores `@font-face`; Gmail
+strips it. A layout that loads Inter from a CDN looks right in the preview pane
+and falls back to Times New Roman in a third of real inboxes — the worst
+outcome, because the person approving it never sees that version. The stack
+names Inter first for clients that already have it and real system fonts after,
+which is as far as email typography honestly goes.
+
+### What the first real render found
+
+Four defects, and none of them was a wrong branch. Each was an assumption that
+only looked wrong once a real catalogue, a real brand colour and a real model
+were on the other end.
+
+- **The product grid was misaligned with the rest of the email.** The grid
+  section used a 16px gutter while every other section used 24px, so product
+  titles sat ten pixels left of the paragraph above them. Invisible in the MJML,
+  obvious in a screenshot, and worse on a phone where the columns stack and the
+  mismatch runs down the whole message. The column now carries half the gutter
+  and the section the other half.
+- **Stacked product cards ran into each other.** With no bottom padding on the
+  column, the next card's image began directly under the previous card's link.
+  Three products read as one list.
+- **The main button had nowhere to go.** The copywriter's schema allows a null
+  CTA URL and returns null whenever the brand context holds no link — which is
+  most of the time, because the crawler stores page *text*, not a map of
+  destinations. The email's main call to action rendered as plain text. Nothing
+  here invents a URL: `cta_destination` falls back to the first product block's
+  URL, then to the storefront root, both built from the connected store's own
+  domain and therefore unable to 404. What it will not do is guess
+  `/collections/winter` from the copy, which is the broken link that looks fine
+  in every preview. The substitution is a warning, not a secret.
+- **The hook was being set as the headline.** The copywriter's own schema asks
+  the hook for "one or two sentences that earn the next line", so it is prose,
+  and prose at 24px bold is three lines of shouting where a headline belongs.
+  The subject is the right text for it — already written to be the one line that
+  makes someone open, already capped at 60 characters, and echoing it at the top
+  is what almost every marketing email does. The hook moved to where it reads as
+  what it is: the opening paragraph.
+
+A fifth defect belongs to M10 and was fixed there. The agent kept writing
+`{first_name|there}` at the start of a sentence, which renders as *"there, it's
+turned cold"* for everyone whose name is not on file — most of the list.
+`email.copy` is at v2 with a rule about where a token may sit. The next run
+opened "Morning there. It's turned cold."
+
+### Testing an email without an inbox
+
+The exit criterion is "HTML renders correctly in Gmail and Apple Mail", and no
+test can assert that. What a test can do is prove the things those clients
+actually depend on, and `test_email_design.py` does: every layout compiles with
+zero MJML errors, the output lays out with tables rather than flex, critical
+styling is inline because Gmail strips `<style>` in some views, every `<img>`
+carries alt text because Outlook blocks images by default, the body stays under
+Gmail's ~102KB clip threshold — past which the footer, and the unsubscribe link
+in it, disappears — and every layout ends with that link.
+
+The rest is pure and needs nothing booted: copy containing `<b>` is escaped
+rather than injected, a `javascript:` URL the model invented is dropped instead
+of compiled into something clickable, a relative URL is dropped too because an
+email has no base to resolve it against, and a product layout handed no products
+falls back rather than rendering an empty hero.
+
+What the tests cannot judge is whether it *looks* right. Screenshots of all
+three layouts at 600px and 390px are the record of that, and they are what found
+two of the four defects above.
+
+### The screen
+
+`/messages` gains a second tab. "Copy" is the words laid out for reading;
+"Email" is the compiled HTML in a sandboxed iframe at 600px or 390px — the body
+width every layout is built to, and a phone. Two real cases rather than a
+slider, because a toggle between two things gets used and a slider gets dragged
+once.
+
+The frame is sandboxed with no permissions at all, which is the point: the
+markup is built from model output and a merchant's catalogue and this pane is
+where somebody looks at it *before* deciding it is safe. A sandboxed frame
+cannot report its own height, and removing the sandbox to find out would mean
+running unreviewed markup with access to the dashboard, so the frame is a fixed
+height that scrolls and says so — an email cut off mid-sentence with no
+explanation reads as a bug in the email.
+
+The rail gains the layout: which one, who chose it, the agent's one-sentence
+reason, its confidence, the product blocks it filled, the brand colour with
+whether it was the merchant's or our default, and the contrast on the button.
+Rebuilding with a different layout writes a new numbered version and keeps the
+old one, because an email you regenerate on demand is not the email you
+approved. The render's warnings join the copy's in one Checks panel: they are
+found at different moments by different agents, but a person reviewing a draft
+has one question, and splitting the answer across two panels buries half of it.
+
+Still no approve button. Validation is M12 and sending is M16.
+
+---
+
 ## Known environment problems
 
 - **Disk pressure.** The Mac ran down to 1.2 GB free of 228 GB, which forced Docker's filesystem

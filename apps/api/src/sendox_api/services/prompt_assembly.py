@@ -103,12 +103,19 @@ def assemble(
     tokens: str = "",
     schema: str = "",
     budget: int = DEFAULT_TOKEN_BUDGET,
+    **extra: str,
 ) -> AssembledPrompt:
     """Render the template, trimming retrieved context until it fits the budget.
 
     Everything except `retrieved_context` is fixed: the brand's own rules, the
     brief and the output schema are the job, and a prompt missing part of the
     job is not a cheaper prompt, it is a wrong one.
+
+    `**extra` carries slots this function has no opinion about — the Design
+    Agent's `layouts` and `copy`, and whatever the next agent needs. The named
+    arguments are the ones the budgeter treats specially; anything else is
+    passed through, and a template that declares a slot nobody supplies still
+    raises in `render` rather than reaching a model with a brace in it.
     """
     kept = list(retrieved.chunks)
     trimmed: list[Retrieved] = []
@@ -131,6 +138,7 @@ def assemble(
             brief=brief,
             tokens=tokens,
             schema=schema,
+            **extra,
         )
 
     system, body = render(kept)

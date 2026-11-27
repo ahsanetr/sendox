@@ -1,0 +1,629 @@
+"""The Design Agent (scope M11, phase 1.8).
+
+It turns a written message into an email: picks the layout, fills the product
+blocks from Shopify, applies the brand's styling, compiles MJML to HTML, writes
+the plain-text alternative, and checks the result against the handful of things
+that actually break in real inboxes.
+
+**The model chooses the shape, not the markup.** It would be possible to ask it
+for MJML directly, and it would mostly work, which is the problem: "mostly"
+means a malformed layout reaching an inbox, and nothing downstream could tell a
+deliberate design from a hallucinated tag. So the model returns a layout id and
+a list of product titles — a choice between three known-good shapes — and the
+markup is built by code that is tested. The agent's judgement is applied where
+judgement helps and withheld where it only adds risk.
+
+**There is always a layout.** A missing API key, a timeout, a model that names
+a fourth layout — none of those may leave a message unrenderable, because the
+rule that would have chosen the layout is two lines long and reads the same
+copy. `fallback_layout` is not error handling; it is the default behaviour that
+the agent improves on when it is available. The stored render records which one
+decided.
+
+**Products come from the catalogue, by title, after the fact.** The agent names
+titles; this module looks them up. A product block built from the model's own
+recollection of a price is the exact failure M12 exists to catch, and the
+cheapest way not to need catching is not to do it.
+
+**Plain text is written, not stripped.** Converting the HTML back to text
+produces the shape of a table with the words in it. The copy already exists in
+four named parts, so the text alternative is built from those, which is the
+version a screen reader and a spam filter both want (FE-6).
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from typing import Any
+
+import structlog
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from sendox_api.clients import claude, mjml
+from sendox_api.config import Settings
+from sendox_api.models import (
+    EmailRender,
+    LayoutChoiceSource,
+    Message,
+    Product,
+    PromptLog,
+    ShopifyStore,
+)
+from sendox_api.services import (
+    email_layouts,
+    email_styling,
+    generation,
+    personalisation,
+    prompt_assembly,
+    prompts,
+    retrieval,
+)
+from sendox_api.services.email_layouts import Copy, EmailLayout, ProductBlock
+
+log = structlog.get_logger(__name__)
+
+AGENT = "designer"
+
+# Gmail clips a message body past roughly 102KB and hides the rest behind "View
+# entire message" — which hides the unsubscribe link, and an unsubscribe link
+# nobody can reach is the kind of thing regulators ask about.
+GMAIL_CLIP_BYTES = 102_000
+
+# How many products the agent gets to choose between. The same cap as the
+# copywriter's, for the same reason: enough to be relevant, few enough not to
+# become the whole prompt.
+MAX_PRODUCTS = 12
+
+
+@dataclass(frozen=True, slots=True)
+class LayoutChoice:
+    layout: EmailLayout
+    product_titles: list[str]
+    reason: str
+    confidence: str
+    chosen_by: LayoutChoiceSource
+
+
+# ------------------------------------------------------------- the copy to use
+
+
+def copy_for(message: Message, *, brand_name: str) -> Copy:
+    """The message's copy with personalisation resolved to fallbacks.
+
+    Resolving here, before anything is escaped or compiled, is what keeps the
+    escaping honest: a fallback containing `&` is escaped along with the rest
+    of the sentence instead of being injected into finished markup. The send
+    pipeline will resolve per recipient from the same message through the same
+    path — there is one way to fill a token in this codebase and this is it.
+    """
+    values = personalisation.values_for(None, brand_name)
+    body = message.body or {}
+    cta = message.cta or {}
+    return Copy(
+        subject=personalisation.render(
+            message.subject_variants[0] if message.subject_variants else "", values
+        ),
+        preheader=personalisation.render(message.preheader or "", values),
+        hook=personalisation.render(str(body.get("hook") or ""), values),
+        value=personalisation.render(str(body.get("value") or ""), values),
+        proof=personalisation.render(str(body.get("proof") or ""), values),
+        close=personalisation.render(str(body.get("close") or ""), values),
+        cta_label=personalisation.render(str(cta.get("label") or ""), values),
+        cta_url=str(cta.get("url")) if cta.get("url") else None,
+    )
+
+
+def copy_as_prompt_block(copy: Copy, message: Message) -> str:
+    """The written email, for the agent deciding what shape it should take."""
+    lines = [
+        f"Goal the merchant gave: {message.goal or '(none stated)'}",
+        "",
+        f"Subject: {copy.subject}",
+        f"Preheader: {copy.preheader}",
+        "",
+        f"Hook: {copy.hook}",
+        f"Value: {copy.value}",
+        f"Proof: {copy.proof or '(none — the context did not support one)'}",
+        f"Close: {copy.close}",
+        f"Call to action: {copy.cta_label or '(none)'}",
+    ]
+    if message.sources:
+        lines += ["", "The copy says its facts came from: " + ", ".join(message.sources)]
+    return "\n".join(lines)
+
+
+# ------------------------------------------------------------- product lookup
+
+
+def catalogue_block(session: Session) -> str:
+    """The products the agent may put in blocks, with what a block needs.
+
+    Image presence is stated. A product with no image is a poor choice for a
+    layout built around one, and the agent cannot see that unless it is told.
+    """
+    products = list(session.scalars(select(Product).order_by(Product.title).limit(MAX_PRODUCTS)))
+    total = session.scalar(select(func.count()).select_from(Product)) or 0
+    if not products:
+        return (
+            "# Catalogue\n\nEmpty. No products have been imported, so choose a "
+            "layout with no product blocks and return an empty product list."
+        )
+
+    lines = ["# Catalogue", "", "Use these titles exactly as written.", ""]
+    for product in products:
+        price = _price_of(product)
+        image = "has an image" if product.image_url else "**no image**"
+        lines.append(f"- {product.title} · {price} · {image}")
+    if total > len(products):
+        lines += ["", f"({len(products)} of {total} products shown.)"]
+    return "\n".join(lines)
+
+
+def _price_of(product: Product) -> str:
+    if product.price is None:
+        return "price not set"
+    return f"{product.price:.2f} {product.currency or ''}".strip()
+
+
+def blocks_for(session: Session, titles: list[str], limit: int) -> tuple[list[ProductBlock], str]:
+    """Look the chosen titles up in the catalogue, in the order given.
+
+    Returns the blocks and a note about anything that could not be found, which
+    becomes a warning rather than an exception: an email showing two of the
+    three products the agent asked for is still a sendable email, and one that
+    refuses to render is not.
+    """
+    if limit == 0 or not titles:
+        return [], ""
+
+    store_domain = session.scalar(select(ShopifyStore.shop_domain).limit(1))
+    wanted = titles[:limit]
+    found: list[ProductBlock] = []
+    missing: list[str] = []
+    for title in wanted:
+        product = session.scalars(select(Product).where(Product.title == title)).first()
+        if product is None:
+            missing.append(title)
+            continue
+        found.append(
+            ProductBlock(
+                title=product.title,
+                price=_price_of(product),
+                url=_storefront_url(product, store_domain),
+                image_url=product.image_url,
+                description=(product.description or "")[:160].strip(),
+            )
+        )
+    note = (
+        "the layout asked for products not in the catalogue: " + ", ".join(missing[:3])
+        if missing
+        else ""
+    )
+    return found, note
+
+
+def _storefront_url(product: Product, store_domain: str | None) -> str | None:
+    """Where a product block links to.
+
+    Built from the connected store's domain and the product handle, because
+    that is the only URL we hold that is certain to resolve. Shopify's import
+    does not keep a canonical URL per product, and inventing one from a guessed
+    domain produces links that 404 in a real send — worse than no link, because
+    a missing link is visible in review and a wrong one is not.
+    """
+    if not store_domain or not product.handle:
+        return None
+    return f"https://{store_domain}/products/{product.handle}"
+
+
+def cta_destination(
+    copy: Copy, products: list[ProductBlock], store_domain: str | None
+) -> tuple[str | None, str]:
+    """Where the button goes, and where that destination came from.
+
+    Found by the first real run against a seeded catalogue: the copywriter's
+    schema allows a null CTA URL, and it returns null whenever the brand
+    context contains no link to a collection — which is most of the time,
+    because the crawler stores page text rather than a site map of
+    destinations. The result was an email whose main button was not a button.
+
+    Nothing here invents a URL. A product block's URL is built from the
+    connected store's domain and the product's own handle, and the storefront
+    root is the shop's domain with nothing appended; both are facts we hold and
+    neither can 404. What is deliberately *not* done is guessing a collection
+    path like `/collections/winter` from the copy — that is the "broken link
+    that looks fine in the preview pane" case, and it is worse than no link.
+
+    The source is returned rather than swallowed, because a merchant should be
+    able to see that we chose the destination and correct it.
+    """
+    chosen = email_layouts.safe_url(copy.cta_url)
+    if chosen:
+        return chosen, "copy"
+    for product in products:
+        if product.url:
+            return product.url, "product"
+    if store_domain:
+        return f"https://{store_domain}", "storefront"
+    return None, "none"
+
+
+# --------------------------------------------------------------- the selection
+
+
+def named_products(message: Message) -> list[str]:
+    """The products the copy says it used, as opposed to the pages it cited.
+
+    `sources` mixes the two: a product title and a crawled page URL are both
+    things the copywriter took facts from. Only the titles can go in a product
+    block, and the URLs are what distinguishes them.
+    """
+    return [source for source in (message.sources or []) if not source.startswith("http")]
+
+
+def fallback_layout(message: Message, product_count: int) -> LayoutChoice:
+    """The rule the agent is competing with: how many products does the copy use?
+
+    It is deliberately simple and deliberately readable, because it is what
+    runs whenever the model does not. The copy's own `sources` list is the
+    signal — the agent that wrote the email already said which products it was
+    talking about, and that is better evidence than anything inferred from the
+    prose.
+    """
+    named = named_products(message)
+    if product_count == 0 or not named:
+        layout = email_layouts.ANNOUNCEMENT
+        reason = (
+            "no products were available to show"
+            if product_count == 0
+            else "the copy does not build to a specific product"
+        )
+    elif len(named) == 1:
+        layout = email_layouts.SINGLE_PRODUCT
+        reason = f"the copy is about one product, {named[0]}"
+    else:
+        layout = email_layouts.PRODUCT_SHOWCASE
+        reason = f"the copy names {len(named)} products, so the reader is choosing between them"
+    return LayoutChoice(
+        layout=layout,
+        product_titles=named[: layout.product_slots],
+        reason=reason,
+        confidence="",
+        chosen_by=LayoutChoiceSource.RULE,
+    )
+
+
+def parse_choice(text: str) -> dict[str, Any]:
+    """Pull the layout decision out of the reply, normalised.
+
+    Same shape of defence as the copywriter's parser: a model that returns a
+    string where a list was asked for produces one usable answer, not a crash.
+    """
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.split("```")[1]
+        if cleaned.startswith("json"):
+            cleaned = cleaned[4:]
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start == -1 or end == -1:
+        raise ValueError(f"no JSON object in the reply: {text[:200]}")
+    raw: dict[str, Any] = json.loads(cleaned[start : end + 1])
+
+    products = raw.get("products")
+    if isinstance(products, str):
+        products = [products]
+    confidence = str(raw.get("confidence") or "").strip().lower()
+    return {
+        "layout": str(raw.get("layout") or "").strip(),
+        "products": [str(item).strip() for item in (products or []) if str(item).strip()],
+        "reason": str(raw.get("reason") or "").strip(),
+        "confidence": confidence if confidence in ("high", "medium", "low") else "",
+    }
+
+
+async def choose_layout(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    message: Message,
+    copy: Copy,
+    *,
+    product_count: int,
+    requested_by: uuid.UUID | None = None,
+) -> tuple[LayoutChoice, PromptLog | None]:
+    """Ask the agent which shape this copy wants (FE-2), or apply the rule.
+
+    The prompt goes through `generation.run` like every other, so a layout
+    choice is as inspectable as the copy was. There is no retrieval: the
+    decision is about the copy and the catalogue, both of which are in front of
+    it as facts, and searching the brand's knowledge base for "what shape
+    should this be" would return pages about parkas.
+    """
+    if not claude.is_configured(settings):
+        return fallback_layout(message, product_count), None
+
+    assembled = prompt_assembly.assemble(
+        prompts.get("email.layout"),
+        brand_context="",
+        retrieved=retrieval.RetrievalResult(query=""),
+        brief="",
+        layouts=email_layouts.as_prompt_block(),
+        product_context=catalogue_block(session),
+        copy=copy_as_prompt_block(copy, message),
+        schema=prompts.EMAIL_LAYOUT_SCHEMA,
+    )
+
+    try:
+        row, text = await generation.run(
+            settings,
+            session,
+            tenant_id,
+            agent=AGENT,
+            assembled=assembled,
+            requested_by=requested_by,
+        )
+    except generation.GenerationUnavailable as exc:
+        # The attempt is logged. Rendering continues, because a merchant whose
+        # model is down still needs to see their email.
+        log.warning("designer.unavailable", tenant=str(tenant_id), error=str(exc))
+        return fallback_layout(message, product_count), None
+
+    try:
+        parsed = parse_choice(text)
+        layout = email_layouts.get(parsed["layout"])
+    except (ValueError, KeyError) as exc:
+        log.warning("designer.unusable_choice", tenant=str(tenant_id), error=str(exc))
+        choice = fallback_layout(message, product_count)
+        return choice, row
+
+    return (
+        LayoutChoice(
+            layout=layout,
+            product_titles=parsed["products"][: layout.product_slots],
+            reason=parsed["reason"],
+            confidence=parsed["confidence"],
+            chosen_by=LayoutChoiceSource.AGENT,
+        ),
+        row,
+    )
+
+
+# ------------------------------------------------------------------ plain text
+
+
+def plain_text(copy: Copy, products: list[ProductBlock], *, brand_name: str) -> str:
+    """The text/plain alternative, built from the copy (FE-6).
+
+    Not a de-tagged copy of the HTML. The parts are already separate, so the
+    text version can have the structure a text version should have — a subject
+    line, paragraphs, the products as a list, and the CTA as a URL on its own
+    line, because a text reader cannot click a button.
+    """
+    lines = [copy.subject, "", *copy.paragraphs]
+    if products:
+        lines.append("")
+        for product in products:
+            lines.append(f"* {product.title} — {product.price}")
+            if product.url:
+                lines.append(f"  {product.url}")
+    if copy.cta_label.strip():
+        url = email_layouts.safe_url(copy.cta_url)
+        lines += ["", copy.cta_label if url is None else f"{copy.cta_label}: {url}"]
+    lines += ["", "—", brand_name, f"Unsubscribe: {email_layouts.UNSUBSCRIBE_PLACEHOLDER}"]
+    return "\n".join(lines).strip() + "\n"
+
+
+# ---------------------------------------------------------------- the checking
+
+
+def check(
+    *,
+    html: str,
+    text: str,
+    mjml_errors: list[dict[str, Any]],
+    copy: Copy,
+    products: list[ProductBlock],
+    styling: email_styling.Styling,
+    layout: EmailLayout,
+    lookup_note: str,
+    cta_source: str = "copy",
+) -> list[str]:
+    """What is wrong with this email, in the terms inboxes care about.
+
+    Every check here corresponds to something that actually goes wrong in Gmail
+    or Apple Mail, and none of them is a style opinion. The deliberate omission
+    is a spam-word score: that is M12's job, it needs the brand's own voice to
+    judge against, and a second half-version of it here would disagree with the
+    real one.
+    """
+    warnings: list[str] = []
+
+    for error in mjml_errors:
+        tag = error.get("tagName") or "?"
+        warnings.append(
+            f"MJML rejected <{tag}> on line {error.get('line')}: {error.get('message')}"
+        )
+
+    size = len(html.encode("utf-8"))
+    if size > GMAIL_CLIP_BYTES:
+        warnings.append(
+            f"{size // 1000}KB of HTML; Gmail clips past {GMAIL_CLIP_BYTES // 1000}KB and "
+            "would hide the footer, including the unsubscribe link"
+        )
+
+    if email_layouts.UNSUBSCRIBE_PLACEHOLDER not in html:
+        warnings.append("no unsubscribe link in the HTML; this layout is not sendable")
+    if email_layouts.UNSUBSCRIBE_PLACEHOLDER not in text:
+        warnings.append("no unsubscribe line in the plain-text version")
+
+    if not copy.preheader.strip():
+        warnings.append("no preheader, so the inbox will show the first line of the body instead")
+
+    if copy.cta_label.strip():
+        if cta_source == "none":
+            warnings.append(
+                f"the call to action {copy.cta_label!r} has nowhere to go — no link in the "
+                "copy and no connected store — so it is rendered as text, not a button"
+            )
+        elif cta_source != "copy":
+            where = "the first product" if cta_source == "product" else "your storefront"
+            warnings.append(
+                f"the copy gave no link, so {copy.cta_label!r} points at {where} "
+                f"({copy.cta_url}). Check that is where you meant to send people."
+            )
+
+    if layout.product_slots and not products:
+        warnings.append(
+            f"the {layout.id} layout has {layout.product_slots} product block(s) and none "
+            "were filled, so it falls back to the announcement shape"
+        )
+    without_images = [product.title for product in products if not product.image_url]
+    if without_images:
+        warnings.append("no image on " + ", ".join(without_images[:3]))
+    if lookup_note:
+        warnings.append(lookup_note)
+
+    warnings.extend(styling.warnings)
+
+    # A token that survived into the markup means the resolution step was
+    # skipped for that part — the reader would see the literal braces.
+    leaked = personalisation.used_in(html)
+    if leaked:
+        warnings.append("unresolved personalisation token in the HTML: " + ", ".join(leaked[:3]))
+
+    return warnings
+
+
+# ------------------------------------------------------------------- rendering
+
+
+async def render(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    message: Message,
+    *,
+    layout_id: str | None = None,
+    requested_by: uuid.UUID | None = None,
+) -> EmailRender:
+    """Render one message to email and store the result. Raises on a dead sidecar.
+
+    `layout_id` is the merchant overriding the choice, which is recorded as
+    theirs rather than quietly attributed to the agent.
+
+    Raising when MJML cannot compile is deliberate: unlike a model being
+    unavailable, there is no partial answer worth storing. An `EmailRender` row
+    with an empty `html` column would be a render that claims to exist.
+    """
+    styling = email_styling.compose(session, tenant_id)
+    copy = copy_for(message, brand_name=styling.brand_name)
+    product_count = session.scalar(select(func.count()).select_from(Product)) or 0
+
+    prompt_log: PromptLog | None = None
+    if layout_id is not None:
+        layout = email_layouts.get(layout_id)
+        choice = LayoutChoice(
+            layout=layout,
+            product_titles=named_products(message)[: layout.product_slots],
+            reason="chosen by hand",
+            confidence="",
+            chosen_by=LayoutChoiceSource.MERCHANT,
+        )
+    else:
+        choice, prompt_log = await choose_layout(
+            settings,
+            session,
+            tenant_id,
+            message,
+            copy,
+            product_count=product_count,
+            requested_by=requested_by,
+        )
+
+    products, lookup_note = blocks_for(session, choice.product_titles, choice.layout.product_slots)
+
+    # The destination is resolved once, here, and both the HTML and the plain
+    # text are built from the same `Copy`. Resolving it inside each would be
+    # two chances to disagree about where the button goes.
+    store_domain = session.scalar(select(ShopifyStore.shop_domain).limit(1))
+    destination, cta_source = cta_destination(copy, products, store_domain)
+    copy = replace(copy, cta_url=destination)
+
+    source = choice.layout.build(copy, styling, products)
+    result = await mjml.render(settings, source)
+    text = plain_text(copy, products, brand_name=styling.brand_name)
+
+    warnings = check(
+        html=result.html,
+        text=text,
+        mjml_errors=result.errors,
+        copy=copy,
+        products=products,
+        styling=styling,
+        layout=choice.layout,
+        lookup_note=lookup_note,
+        cta_source=cta_source,
+    )
+
+    next_version = (
+        session.scalar(
+            select(func.max(EmailRender.version)).where(EmailRender.message_id == message.id)
+        )
+        or 0
+    ) + 1
+
+    row = EmailRender(
+        tenant_id=tenant_id,
+        message_id=message.id,
+        version=next_version,
+        layout_id=choice.layout.id,
+        layout_version=choice.layout.version,
+        chosen_by=choice.chosen_by,
+        reason=choice.reason,
+        confidence=choice.confidence,
+        mjml=source,
+        html=result.html,
+        text=text,
+        html_bytes=len(result.html.encode("utf-8")),
+        styling=styling.as_log(),
+        products=[
+            {
+                "title": product.title,
+                "price": product.price,
+                "url": product.url,
+                "image_url": product.image_url,
+            }
+            for product in products
+        ],
+        warnings=warnings,
+        prompt_log_id=prompt_log.id if prompt_log else None,
+        rendered_by=requested_by,
+        rendered_at=datetime.now(UTC),
+    )
+    session.add(row)
+    session.flush()
+
+    log.info(
+        "designer.rendered",
+        tenant=str(tenant_id),
+        message=str(message.id),
+        layout=f"{choice.layout.id}@{choice.layout.version}",
+        chosen_by=choice.chosen_by.value,
+        products=len(products),
+        html_bytes=row.html_bytes,
+        warnings=len(warnings),
+    )
+    return row
+
+
+def latest(session: Session, message_id: uuid.UUID) -> EmailRender | None:
+    return session.scalars(
+        select(EmailRender)
+        .where(EmailRender.message_id == message_id)
+        .order_by(EmailRender.version.desc())
+        .limit(1)
+    ).first()

@@ -594,10 +594,19 @@ export type PromptTemplateInfo = {
   slots: string[];
 };
 
+export type EmailLayoutInfo = {
+  id: string;
+  version: number;
+  purpose: string;
+  suits: string;
+  product_slots: number;
+};
+
 export type MessageList = {
   ready: boolean;
   tokens: PersonalisationToken[];
   templates: PromptTemplateInfo[];
+  layouts: EmailLayoutInfo[];
   messages: MessageSummary[];
 };
 
@@ -653,4 +662,55 @@ export const writeMessage = (
   request<MessageDetail>(`/workspaces/${workspaceId}/messages`, {
     method: "POST",
     body: JSON.stringify({ goal, product_titles: productTitles }),
+  });
+
+/* ------------------------------------------------------------------- renders
+ *
+ * What the Design Agent built from a draft (M11). `html` is the email as an
+ * inbox receives it, with personalisation already resolved to fallbacks — the
+ * same version the copy preview shows, for the same reason.
+ */
+
+export type RenderedProduct = {
+  title: string;
+  price: string;
+  url: string | null;
+  image_url: string | null;
+};
+
+export type EmailRenderDetail = {
+  id: string;
+  version: number;
+  layout: { id: string; version: number };
+  chosen_by: "agent" | "rule" | "merchant";
+  reason: string;
+  confidence: string;
+  html: string;
+  text: string;
+  mjml: string;
+  html_bytes: number;
+  styling: {
+    brand_name: string;
+    primary: string;
+    primary_text: string;
+    logo_url: string | null;
+    font_stack: string;
+    sources: Record<string, string>;
+    cta_contrast: number;
+  };
+  products: RenderedProduct[];
+  warnings: string[];
+  prompt_log_id: string | null;
+  rendered_at: string | null;
+};
+
+export const getRender = (workspaceId: string, messageId: string) =>
+  request<{ render: EmailRenderDetail | null }>(
+    `/workspaces/${workspaceId}/messages/${messageId}/render`,
+  );
+
+export const renderMessage = (workspaceId: string, messageId: string, layout?: string) =>
+  request<EmailRenderDetail>(`/workspaces/${workspaceId}/messages/${messageId}/render`, {
+    method: "POST",
+    body: JSON.stringify({ layout: layout ?? null }),
   });
