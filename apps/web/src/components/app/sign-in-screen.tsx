@@ -106,8 +106,15 @@ export function SignInScreen() {
             "Nothing is sent until you have approved it",
           ].map((line) => (
             <li key={line} className="flex items-start gap-3">
-              <span className="mt-px grid size-6 shrink-0 place-items-center rounded-full bg-brand-deep-raised">
-                <Check className="size-3.5" strokeWidth={2.5} aria-hidden />
+              {/* Matcha on the dark panel, with the ink check on it. The
+                  disc was brand-deep-raised, which is a shade of the panel it
+                  sits on — 1.3:1, so the tick read as a smudge. */}
+              <span className="mt-px grid size-6 shrink-0 place-items-center rounded-full bg-primary">
+                <Check
+                  className="size-3.5 text-primary-foreground"
+                  strokeWidth={3}
+                  aria-hidden
+                />
               </span>
               <span className="leading-relaxed text-brand-deep-muted">{line}</span>
             </li>

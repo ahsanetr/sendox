@@ -285,7 +285,9 @@ export function MessageStudio() {
                     aria-pressed={selected?.id === message.id}
                     onClick={() => void open(message.id)}
                     className={`lift flex w-full cursor-pointer flex-col gap-1 px-4 py-3 text-left ${
-                      selected?.id === message.id ? "bg-primary-soft" : "hover:bg-surface-sunken"
+                      selected?.id === message.id
+                        ? "bg-primary-soft shadow-[inset_3px_0_0_var(--primary)]"
+                        : "hover:bg-surface-sunken"
                     }`}
                   >
                     <span className="flex items-center gap-2">
@@ -395,7 +397,7 @@ function Preview({
               onClick={() => onTab(value)}
               className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 tab === value
-                  ? "bg-primary-soft text-primary-soft-foreground"
+                  ? "bg-primary font-semibold text-primary-foreground"
                   : "text-muted-foreground hover:bg-muted"
               }`}
             >
@@ -533,7 +535,7 @@ function EmailPreview({
               onClick={() => setViewport(value)}
               className={`flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 viewport === value
-                  ? "bg-primary-soft text-primary-soft-foreground"
+                  ? "bg-primary font-semibold text-primary-foreground"
                   : "text-muted-foreground hover:bg-muted"
               }`}
             >

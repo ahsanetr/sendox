@@ -121,7 +121,9 @@
   --sidebar-foreground: #44594d;
   --sidebar-primary: #8bbe1f;
   --sidebar-primary-foreground: #17382b;
-  --sidebar-accent: #f0f6e2;
+  /* The selected item is the matcha itself, not its wash — a pale tint
+     reads as hover, not as "you are here". Ink on it is 5.79:1. */
+  --sidebar-accent: #8bbe1f;
   --sidebar-accent-foreground: #17382b;
   --sidebar-border: #dfe6dc;
   --sidebar-ring: #8bbe1f;

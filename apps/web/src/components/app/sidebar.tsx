@@ -182,7 +182,7 @@ function NavLink({
           the rail scannable without shouting. */}
       <Icon
         className={`size-[1.125rem] shrink-0 transition-colors duration-200 ${
-          active ? "text-primary-soft-foreground" : "text-teal/70"
+          active ? "text-sidebar-accent-foreground" : "text-teal/70"
         }`}
         aria-hidden
         strokeWidth={2}
