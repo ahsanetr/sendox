@@ -177,7 +177,16 @@ function NavLink({
           : "font-medium text-sidebar-foreground hover:bg-surface-sunken"
       }`}
     >
-      <Icon className="size-[1.125rem] shrink-0" aria-hidden strokeWidth={2} />
+      {/* The icon carries the colour, the label carries the weight. Ten
+          identically grey icons read as furniture; tinting them is what makes
+          the rail scannable without shouting. */}
+      <Icon
+        className={`size-[1.125rem] shrink-0 transition-colors duration-200 ${
+          active ? "text-primary-soft-foreground" : "text-teal/70"
+        }`}
+        aria-hidden
+        strokeWidth={2}
+      />
       {item.label}
     </Link>
   );

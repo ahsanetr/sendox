@@ -87,6 +87,24 @@
   --input: #c6d2c3;
   --ring: #8bbe1f;
 
+  /* ── the supporting hues ──────────────────────────────────────────────
+     The three Pantones alone left most screens greyscale: matcha only turns
+     up on buttons and active nav, aqua only on status chips, so a page with
+     neither — the Brand screen — had no colour in it at all.
+
+     `--teal` is the piece that was missing: a dark form of aqua that *can*
+     be text (6.07:1 on white). It gives the aqua side of the palette a voice
+     in labels, icons and section markers, where aqua itself is unusable.
+
+     `--authored` marks what an agent wrote rather than what a person did. It
+     is the one semantic this product has that nothing else expresses, and it
+     earns a colour of its own. Flat, never a gradient. */
+  --teal: #0b6f60;
+  --teal-soft: #e4faf5;
+  --teal-foreground: #ffffff;
+  --authored: #6b3f6e;
+  --authored-soft: #f5eef6;
+
   --positive: #0b6350;
   --positive-soft: #e4faf5;
   --positive-soft-foreground: #0b6350;
@@ -122,6 +140,11 @@
 }
 
 @theme inline {
+  --color-teal: var(--teal);
+  --color-teal-soft: var(--teal-soft);
+  --color-teal-foreground: var(--teal-foreground);
+  --color-authored: var(--authored);
+  --color-authored-soft: var(--authored-soft);
   --color-positive: var(--positive);
   --color-positive-soft: var(--positive-soft);
   --color-positive-soft-foreground: var(--positive-soft-foreground);

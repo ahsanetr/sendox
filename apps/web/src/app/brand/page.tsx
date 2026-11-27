@@ -22,6 +22,7 @@ export default function BrandPage() {
       />
 
       <Section
+        tone="teal"
         title="Your answers"
         description="Five questions. Every campaign Sendox writes is steered by them, so they are worth a few real sentences each."
       >
@@ -29,6 +30,7 @@ export default function BrandPage() {
       </Section>
 
       <Section
+        tone="primary"
         title="Shopify"
         description="Sendox reads your catalogue, customers and order history. It never writes to your store."
       >
@@ -36,6 +38,7 @@ export default function BrandPage() {
       </Section>
 
       <Section
+        tone="authored"
         title="What Sendox worked out"
         description="Read from your catalogue and storefront copy, not from your answers. Where the two disagree, that is shown rather than smoothed over."
       >
@@ -43,6 +46,7 @@ export default function BrandPage() {
       </Section>
 
       <Section
+        tone="neutral"
         title="What Sendox read"
         description="Every page taken from your storefront, in full. If one of them does not represent you, exclude it and it will be left out the next time the site is indexed."
       >

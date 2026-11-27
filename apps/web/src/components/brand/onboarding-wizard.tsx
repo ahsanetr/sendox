@@ -308,7 +308,7 @@ function Progress({ step, answered }: { step: number; answered: number }) {
           />
         ))}
       </div>
-      <p className="text-xs text-muted-foreground">
+      <p className="text-xs font-medium text-teal">
         Question {step + 1} of {STEPS.length}
         {answered > 0 && ` · ${answered} answered`}
       </p>
@@ -379,14 +379,16 @@ function Summary({ profile, onEdit }: { profile: BrandProfile; onEdit: () => voi
 
   return (
     <div className="panel">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-border bg-teal-soft px-6 py-4">
         <div className="flex items-center gap-2.5">
-          <span className="flex size-7 items-center justify-center rounded-full bg-positive-soft">
-            <Check className="size-4 text-positive" aria-hidden />
+          {/* Aqua at full strength with the ink on it — the one place on this
+              screen where something is unambiguously finished. */}
+          <span className="flex size-7 items-center justify-center rounded-full bg-accent">
+            <Check className="size-4 text-foreground" aria-hidden strokeWidth={2.5} />
           </span>
           <div>
             <h3 className="text-sm font-semibold tracking-tight">Brand profile complete</h3>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs font-medium text-teal">
               Every campaign Sendox writes is steered by these answers.
             </p>
           </div>
@@ -398,7 +400,10 @@ function Summary({ profile, onEdit }: { profile: BrandProfile; onEdit: () => voi
       <dl className="divide-y divide-border/60">
         {rows.map((row) => (
           <div key={row.question} className="px-6 py-4">
-            <dt className="text-xs font-medium text-muted-foreground">{row.question}</dt>
+            <dt className="flex items-center gap-2 text-xs font-semibold text-teal">
+              <span aria-hidden className="inline-block size-1.5 rounded-full bg-accent" />
+              {row.question}
+            </dt>
             <dd className="mt-1 text-sm leading-relaxed">
               {row.answer ?? (
                 <span className="text-muted-foreground/70">

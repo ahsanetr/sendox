@@ -269,7 +269,7 @@ export function MessageStudio() {
           className="panel min-w-0 flex-[1_1_15rem] overflow-hidden"
           style={{ maxWidth: "20rem" }}
         >
-          <h3 className="border-b border-border bg-surface-sunken px-4 py-3 text-xs font-medium text-muted-foreground">
+          <h3 className="border-b border-border bg-authored-soft px-4 py-3 text-xs font-semibold text-authored">
             Drafts
           </h3>
           {(list?.messages.length ?? 0) === 0 ? (
@@ -379,7 +379,7 @@ function Preview({
 
   return (
     <section aria-label="Preview" className="panel min-w-0 flex-[999_1_26rem] overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface-sunken px-4 py-2.5">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-authored-soft px-4 py-2.5">
         <div role="tablist" aria-label="How to view this draft" className="flex gap-1">
           {(
             [
@@ -403,7 +403,7 @@ function Preview({
             </button>
           ))}
         </div>
-        <Pill tone="accent">
+        <Pill tone="authored">
           <Sparkles className="mr-1 size-3" aria-hidden />
           AI-generated
         </Pill>
@@ -701,7 +701,7 @@ function PromptPanel({ record, onClose }: { record: PromptRecord; onClose: () =>
   const { retrieval } = record;
   return (
     <section aria-label="The prompt" className="panel overflow-hidden">
-      <div className="flex flex-wrap items-center gap-3 border-b border-border bg-surface-sunken px-4 py-3">
+      <div className="flex flex-wrap items-center gap-3 border-b border-border bg-teal-soft px-4 py-3">
         <h3 className="text-[0.8125rem] font-semibold">
           Prompt · {record.template.id} v{record.template.version}
         </h3>

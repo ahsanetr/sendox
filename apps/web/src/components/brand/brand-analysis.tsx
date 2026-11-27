@@ -143,7 +143,7 @@ export function BrandAnalysis() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <Pill tone={tone}>{a.confidence ?? "unknown"} confidence</Pill>
-          <span className="text-xs text-muted-foreground">
+          <span className="text-xs font-medium text-teal">
             Version {data.version} · {data.model} ·{" "}
             {new Date(data.generated_at).toLocaleString()}
           </span>
