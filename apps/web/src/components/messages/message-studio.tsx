@@ -906,24 +906,31 @@ function LayoutPanel({
         </>
       )}
 
-      <p className="mt-3 text-xs font-medium text-muted-foreground">
-        Brand styling
-      </p>
-      <div className="mt-1 flex items-center gap-2 text-xs text-subtle-foreground">
-        <span
-          aria-hidden
-          className="inline-block size-4 rounded border border-border"
-          style={{ background: styling.primary }}
-        />
-        <span>
-          {styling.primary}{" "}
-          {styling.sources.primary === "merchant"
-            ? "from your brand"
-            : "our default"}
-          {" · "}
-          {styling.cta_contrast.toFixed(1)}:1 on the button
-        </span>
-      </div>
+      {/* Absent on a render the Design Agent did not write — the column's
+          default is an empty object. A provenance caption is not worth
+          taking the page down for, so it simply does not appear. */}
+      {styling.primary && (
+        <>
+          <p className="mt-3 text-xs font-medium text-muted-foreground">
+            Brand styling
+          </p>
+          <div className="mt-1 flex items-center gap-2 text-xs text-subtle-foreground">
+            <span
+              aria-hidden
+              className="inline-block size-4 rounded border border-border"
+              style={{ background: styling.primary }}
+            />
+            <span>
+              {styling.primary}{" "}
+              {styling.sources?.primary === "merchant"
+                ? "from your brand"
+                : "our default"}
+              {styling.cta_contrast !== undefined &&
+                ` · ${styling.cta_contrast.toFixed(1)}:1 on the button`}
+            </span>
+          </div>
+        </>
+      )}
 
       <label
         htmlFor="layout-override"
@@ -1419,7 +1426,11 @@ function Engagement({ report }: { report: EngagementDetail }) {
     <div className="mt-4 border-t border-border pt-3">
       <p className="text-xs font-medium text-muted-foreground">Engagement</p>
 
-      <dl className="mt-2 grid grid-cols-3 gap-2">
+      {/* Two columns, not three. The rail is about 300px wide and a third
+          card turns "Click to open" into four wrapped lines. That figure is
+          a sentence rather than a tile, which also suits it: it is the one
+          rate whose denominator has to be said out loud. */}
+      <dl className="mt-2 grid grid-cols-2 gap-2">
         <Figure
           label="Opened"
           value={percent(report.open_rate)}
@@ -1430,30 +1441,34 @@ function Engagement({ report }: { report: EngagementDetail }) {
           value={percent(report.click_rate)}
           detail={`${report.clickers} ${report.clickers === 1 ? "person" : "people"}`}
         />
-        <Figure
-          label="Click to open"
-          value={percent(report.click_to_open)}
-          detail="of those who opened"
-        />
       </dl>
 
+      {report.openers > 0 && (
+        <p className="mt-2 text-xs text-subtle-foreground">
+          <span className="tabular font-semibold">
+            {percent(report.click_to_open)}
+          </span>{" "}
+          of the people who opened it clicked something.
+        </p>
+      )}
+
       {report.machine_opens > 0 && (
-        <p className="mt-2 text-xs text-muted-foreground">
-          {report.machine_opens} further{" "}
-          {report.machine_opens === 1 ? "open was" : "opens were"} a mail
-          provider loading images automatically — Apple Mail and Gmail both do
-          this before anyone reads the message. They are not counted above.
+        <p className="mt-1.5 text-xs text-muted-foreground">
+          A further {report.machine_opens}{" "}
+          {report.machine_opens === 1 ? "open" : "opens"} came from a mail
+          provider loading images by itself, which Apple Mail and Gmail do
+          before anyone reads the message. Not counted above.
         </p>
       )}
 
       {report.links.length > 0 && (
-        <ul className="stagger mt-3 flex flex-col gap-1.5">
+        <ul className="stagger mt-3 flex flex-col gap-1.5 border-t border-border pt-2.5">
           {report.links.map((link) => (
             <li
               key={link.position}
               className="flex items-baseline gap-2 text-[0.8125rem]"
             >
-              <span className="tabular w-8 shrink-0 font-semibold text-teal">
+              <span className="tabular w-6 shrink-0 text-right font-semibold text-teal">
                 {link.people}
               </span>
               <span className="min-w-0 flex-1 truncate" title={link.url}>

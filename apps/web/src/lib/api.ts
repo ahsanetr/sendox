@@ -731,14 +731,21 @@ export type EmailRenderDetail = {
   text: string;
   mjml: string;
   html_bytes: number;
+  /** What the Design Agent applied, with provenance.
+   *
+   *  Every field is optional because the column's default is an empty object:
+   *  a render written by anything other than the designer — a fixture, a
+   *  migration, a future caller — has no styling, and a type that promised
+   *  otherwise took the whole Messages page down with it.
+   */
   styling: {
-    brand_name: string;
-    primary: string;
-    primary_text: string;
-    logo_url: string | null;
-    font_stack: string;
-    sources: Record<string, string>;
-    cta_contrast: number;
+    brand_name?: string;
+    primary?: string;
+    primary_text?: string;
+    logo_url?: string | null;
+    font_stack?: string;
+    sources?: Record<string, string>;
+    cta_contrast?: number;
   };
   products: RenderedProduct[];
   warnings: string[];
