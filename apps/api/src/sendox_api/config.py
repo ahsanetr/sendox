@@ -81,6 +81,24 @@ class Settings(BaseSettings):
     smtp_use_tls: bool = False
     mail_from: str = "Sendox <no-reply@sendox.local>"
 
+    # AWS and SES (phase 1.10). Credentials are read from the environment
+    # rather than the ambient boto3 chain on purpose: a worker that silently
+    # picks up a developer's personal `~/.aws/credentials` is a worker that
+    # sends a brand's email from the wrong account, and the failure is
+    # invisible until somebody reads the headers.
+    aws_region: str = "ap-southeast-2"
+    aws_access_key_id: str | None = None
+    aws_secret_access_key: str | None = None
+    # SES routes opens, clicks, bounces and complaints through a configuration
+    # set. Without one, nothing downstream of a send is observable.
+    ses_configuration_set: str | None = None
+
+    # Hard ceiling on one dispatch, independent of the SES quota. The quota
+    # protects Amazon; this protects the merchant from a mistake in an audience
+    # filter, and it is deliberately low until there is a campaign engine with
+    # an audience preview in front of it (M13).
+    max_recipients_per_run: int = 500
+
     # Shopify (phase 1.2)
     shopify_api_key: str | None = None
     shopify_api_secret: str | None = None

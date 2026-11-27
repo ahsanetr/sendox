@@ -20,6 +20,7 @@ from sendox_api.routers import (
     health,
     invitations,
     messages,
+    sending,
     shopify,
     status,
     workspaces,
@@ -90,6 +91,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(invitations.router)
     app.include_router(brand.router)
     app.include_router(messages.router)
+    app.include_router(sending.router)
     app.include_router(shopify.router)
     app.include_router(shopify.public_router)
 
