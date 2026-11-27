@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Sendox — three directions</title>
+<style>
+  :root{color-scheme:light}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font:400 15px/1.6 ui-sans-serif,system-ui,sans-serif;background:#f4f4f5;color:#18181b;padding:40px 32px 80px}
+  header{max-width:1100px;margin:0 auto 32px}
+  h1{font-size:28px;letter-spacing:-.025em;margin-bottom:6px}
+  header p{color:#71717a;max-width:68ch}
+  .grid{max-width:1100px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+  article{background:#fff;border:1px solid #e4e4e7;border-radius:12px;overflow:hidden}
+  .bar{display:flex;align-items:baseline;gap:12px;padding:14px 18px;border-bottom:1px solid #e4e4e7;flex-wrap:wrap}
+  .bar h2{font-size:17px;letter-spacing:-.02em}
+  .bar .tag{font:500 11px/1 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:#71717a;background:#f4f4f5;padding:5px 8px;border-radius:5px}
+  .bar p{color:#71717a;font-size:13px;flex:1;min-width:260px}
+  .bar a{margin-left:auto;font-size:13px;font-weight:600;color:#fff;background:#18181b;padding:8px 14px;border-radius:7px;text-decoration:none;white-space:nowrap}
+  .bar a:hover{background:#3f3f46}
+  img{display:block;width:100%;height:auto;border-top:1px solid #e4e4e7}
+</style>
+</head>
+<body>
+<header>
+  <h1>Three directions for the Sendox app UI</h1>
+  <p>The Messages review screen — the densest screen in the product — rendered three ways with
+     the same real content. Click “Open full size” to see the actual page at 1440px. Nothing is
+     clickable inside the mockups; they exist to choose a direction, not to be used.</p>
+</header>
+<div class="grid">
+  <article>
+    <div class="bar">
+      <span class="tag">A</span><h2>Press</h2>
+      <p>Editorial. Fraunces display serif, warm paper, ink green, no cards — rules and whitespace instead.</p>
+      <a href="dir-a-press.html">Open full size</a>
+    </div>
+    <img src="dir-a-press.png" alt="Direction A, Press: a warm paper editorial layout with a serif headline and rule-separated sections" />
+  </article>
+  <article>
+    <div class="bar">
+      <span class="tag">B</span><h2>Console</h2>
+      <p>Dark operations tool. IBM Plex Sans and Mono, amber accent, 64px icon rail, dense rows, grain.</p>
+      <a href="dir-b-console.html">Open full size</a>
+    </div>
+    <img src="dir-b-console.png" alt="Direction B, Console: a dark dense operational layout with monospace data and an amber accent" />
+  </article>
+  <article>
+    <div class="bar">
+      <span class="tag">C</span><h2>Studio</h2>
+      <p>Warm light. Plus Jakarta Sans, muted teal, soft tinted shadows, generous whitespace.</p>
+      <a href="dir-c-studio.html">Open full size</a>
+    </div>
+    <img src="dir-c-studio.png" alt="Direction C, Studio: a warm light card layout with rounded corners and a muted teal accent" />
+  </article>
+</div>
+</body>
+</html>
