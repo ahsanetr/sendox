@@ -27,6 +27,42 @@ UNAUTHENTICATED = HTTPException(
 )
 
 
+# Hostnames that can only be reached from this machine. A request arriving
+# through the tunnel carries the public hostname instead, so comparing against
+# this set answers "did this come from the internet" without a second port or
+# a second process.
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"})
+
+
+def local_only(request: Request) -> None:
+    """Refuse anything that did not come from this machine.
+
+    The development build is reachable from the internet whenever the tunnel
+    is up — it is the same process serving localhost:8000 and the public
+    hostname — so "not production" is the wrong question to gate developer
+    tooling on. There is a third state, and this is it: a development build
+    with a public address.
+
+    What this protects is concrete. `/dev/ai/ping` spends real money on the
+    Anthropic key, `DELETE /dev/vectors` drops the knowledge base, and the
+    registration endpoint hands back the email-verification token, which turns
+    signup into "anyone on the internet gets an account and can run the
+    agents". None of those should depend on remembering to stop a tunnel.
+
+    404 rather than 403: a refusal that distinguishes "exists but forbidden"
+    from "does not exist" tells a stranger what to come back for.
+    """
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
+    if host not in {h.strip("[]") for h in LOOPBACK_HOSTS}:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+
+def is_local(request: Request) -> bool:
+    """The same question, as a value rather than a guard."""
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
+    return host in {h.strip("[]") for h in LOOPBACK_HOSTS}
+
+
 def get_request_settings(request: Request) -> Settings:
     settings: Settings = request.app.state.settings
     return settings
@@ -148,6 +184,8 @@ __all__ = [
     "WorkspaceContext",
     "current_user",
     "get_request_settings",
+    "is_local",
+    "local_only",
     "require_role",
     "tenant_session",
 ]

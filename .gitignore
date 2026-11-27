@@ -41,3 +41,6 @@ htmlcov/
 # Native (no-Docker) local run artifacts
 .chroma-data/
 .native-logs/
+
+# Vercel CLI link state — per-machine, not part of the project.
+.vercel

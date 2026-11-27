@@ -3,14 +3,14 @@
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field
 
 from sendox_api import email as mail
 from sendox_api import tasks
 from sendox_api.config import Settings
 from sendox_api.db import global_session, user_session
-from sendox_api.dependencies import CurrentUser, SettingsDep
+from sendox_api.dependencies import CurrentUser, SettingsDep, is_local
 from sendox_api.models import Tenant, User
 from sendox_api.security import (
     ACCESS_TOKEN_TTL,
@@ -87,15 +87,22 @@ def _user_out(user: User) -> UserOut:
     )
 
 
-def _dev_token(settings: Settings, token: str) -> str | None:
+def _dev_token(settings: Settings, token: str, http_request: Request) -> str | None:
     """Expose a one-time token in the response — development only.
 
     Mailpit is part of the Docker stack, so on the no-Docker path there is nowhere
     to read a verification link from. Returning the token when ENV is not
     production makes the whole signup flow testable with no mail server at all.
-    Gated hard: in production this is always None, and a test asserts that.
+    Gated twice. In production it is always None, and a test asserts that.
+    It is also None for any caller that is not on this machine: the tunnel
+    makes this development build reachable from the internet, and an
+    internet-reachable endpoint that hands back the verification token turns
+    signup into "anyone gets a verified account and can run the agents on our
+    Anthropic key".
     """
-    return None if settings.is_production else token
+    if settings.is_production or not is_local(http_request):
+        return None
+    return token
 
 
 def _set_session_cookie(response: Response, settings: Settings, token: str) -> None:
@@ -112,7 +119,9 @@ def _set_session_cookie(response: Response, settings: Settings, token: str) -> N
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED, summary="Create an account")
-async def register(request: RegisterRequest, settings: SettingsDep) -> dict[str, Any]:
+async def register(
+    request: RegisterRequest, settings: SettingsDep, http_request: Request
+) -> dict[str, Any]:
     """Creates an unverified account and emails a confirmation link.
 
     The account cannot sign in until the link is followed, which proves the address
@@ -141,7 +150,7 @@ async def register(request: RegisterRequest, settings: SettingsDep) -> dict[str,
         "dev_hint": None
         if settings.is_production
         else "Mailpit (Docker stack) shows the email at http://localhost:8025.",
-        "dev_verification_token": _dev_token(settings, token),
+        "dev_verification_token": _dev_token(settings, token, http_request),
     }
 
 
@@ -164,7 +173,9 @@ async def verify_email(
 
 
 @router.post("/resend-verification", summary="Send a fresh confirmation link")
-async def resend_verification(request: LoginRequest, settings: SettingsDep) -> dict[str, Any]:
+async def resend_verification(
+    request: LoginRequest, settings: SettingsDep, http_request: Request
+) -> dict[str, Any]:
     """Deliberately indistinguishable for unknown addresses and wrong passwords."""
     with global_session(settings) as session:
         user = auth.find_by_email(session, request.email)
@@ -179,7 +190,7 @@ async def resend_verification(request: LoginRequest, settings: SettingsDep) -> d
 
     return {
         "status": "If that account needs confirming, a new link is on its way.",
-        "dev_verification_token": _dev_token(settings, token) if token else None,
+        "dev_verification_token": _dev_token(settings, token, http_request) if token else None,
     }
 
 
@@ -238,7 +249,9 @@ async def me(user: CurrentUser, settings: SettingsDep) -> dict[str, Any]:
 
 
 @router.post("/forgot-password", summary="Request a password reset link")
-async def forgot_password(request: LoginRequest, settings: SettingsDep) -> dict[str, Any]:
+async def forgot_password(
+    request: LoginRequest, settings: SettingsDep, http_request: Request
+) -> dict[str, Any]:
     """Answers identically whether or not the address exists.
 
     Otherwise this endpoint becomes a way to discover who has an account.
@@ -255,7 +268,9 @@ async def forgot_password(request: LoginRequest, settings: SettingsDep) -> dict[
 
     return {
         "status": "If that address has an account, a reset link is on its way.",
-        "dev_reset_token": _dev_token(settings, token) if result is not None else None,
+        "dev_reset_token": _dev_token(settings, token, http_request)
+        if result is not None
+        else None,
     }
 
 

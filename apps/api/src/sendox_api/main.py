@@ -3,15 +3,19 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 import sentry_sdk
 import structlog
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.openapi.utils import get_openapi
 
 from sendox_api import __version__
 from sendox_api.clients import chroma
 from sendox_api.config import Settings, get_settings
+from sendox_api.dependencies import local_only
 from sendox_api.logging_setup import configure_logging
 from sendox_api.routers import (
     auth,
@@ -68,8 +72,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="Sendox API",
         version=__version__,
         summary="AI-native multi-channel marketing platform for Shopify brands",
-        docs_url=None if settings.is_production else "/docs",
+        # Mounted by hand below, behind the loopback guard: the interactive
+        # docs list every endpoint including the dev ones, and this build
+        # is reachable from the internet whenever the tunnel is up.
+        docs_url=None,
         redoc_url=None,
+        openapi_url=None,
         lifespan=lifespan,
     )
 
@@ -102,7 +110,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Capability checks are a development aid; they expose internals and must not
     # ship to production.
     if not settings.is_production:
-        app.include_router(dev.router)
+        app.include_router(dev.router, dependencies=[Depends(local_only)])
+
+    # The schema and the interactive docs, reachable from this machine only.
+    # Useful in development, and an index of every endpoint to anyone else.
+    @app.get("/openapi.json", include_in_schema=False, dependencies=[Depends(local_only)])
+    async def openapi_schema() -> dict[str, Any]:
+        return get_openapi(title=app.title, version=app.version, routes=app.routes)
+
+    @app.get("/docs", include_in_schema=False, dependencies=[Depends(local_only)])
+    async def swagger_ui() -> Any:
+        return get_swagger_ui_html(openapi_url="/openapi.json", title=f"{app.title} — docs")
 
     @app.get("/", include_in_schema=False)
     async def root() -> dict[str, str]:

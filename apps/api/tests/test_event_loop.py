@@ -36,7 +36,9 @@ async def test_health_check_answers_while_embedding_runs(settings: Settings) -> 
     app = create_app(settings)
     transport = httpx.ASGITransport(app=app)
 
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    # Loopback host: /dev is served to this machine only, and an ASGI
+    # transport has no address of its own to be judged by.
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
         seed = asyncio.create_task(client.post("/dev/vectors/seed", timeout=120))
 
         # Give the seed a moment to actually start before timing the health check.

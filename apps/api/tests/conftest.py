@@ -21,7 +21,16 @@ def settings() -> Settings:
 
 @pytest.fixture
 def client(settings: Settings) -> TestClient:
-    return TestClient(create_app(settings))
+    """A client whose requests look like they came from this machine.
+
+    Starlette's default Host is `testserver`, which the loopback guard treats
+    as the internet — correctly, since it is not a loopback name. Pinning the
+    base URL to localhost means the suite exercises the same path a developer
+    does, rather than a third one that exists only in tests.
+
+    The guard itself is tested from both sides in test_app.py.
+    """
+    return TestClient(create_app(settings), base_url="http://localhost")
 
 
 @pytest.fixture(scope="session", autouse=True)
