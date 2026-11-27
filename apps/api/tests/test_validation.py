@@ -222,6 +222,31 @@ def test_a_product_that_does_exist_passes() -> None:
     )
 
 
+def test_a_pricing_statement_with_no_figure_is_a_warning_not_a_blocker() -> None:
+    """Found on a live run, where it blocked an email whose only sin was a turn
+    of phrase. A blocker is for a checkable fact that failed the check; "what
+    you see is what it costs" promises nothing specific and checking it
+    against the price list reports that a price nobody quoted is not in it."""
+    findings = claim_check.verify([Claim("so what you see is what it costs", "price")], evidence())
+
+    assert findings[0].severity is Severity.WARNING
+    assert "not a price in your catalogue" not in findings[0].summary
+
+
+def test_a_pricing_statement_the_brand_makes_passes() -> None:
+    sourced = evidence(
+        pages={"About": "We print the price on everything, so what you see is what it costs."}
+    )
+
+    assert claim_check.verify([Claim("what you see is what it costs", "price")], sourced) == []
+
+
+def test_a_price_with_a_figure_is_still_checked_against_the_catalogue() -> None:
+    findings = claim_check.verify([Claim("£399", "price")], evidence())
+
+    assert findings[0].severity is Severity.BLOCKER
+
+
 def test_a_brand_statement_nothing_backs_is_a_warning_not_a_blocker() -> None:
     """It may well be true. It is simply not something we can confirm, and no
     customer is harmed by a person being asked to look."""

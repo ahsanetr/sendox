@@ -9,8 +9,10 @@ import {
   Mail,
   Monitor,
   ShieldAlert,
+  Send as SendIcon,
   Smartphone,
   Sparkles,
+  Square,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -20,9 +22,12 @@ import {
   type MessageDetail,
   type MessageList,
   type PromptRecord,
+  type SendRunDetail,
   type ValidationDetail,
   type ValidationFinding,
   approveMessage,
+  controlSendRun,
+  getSendRun,
   getMessage,
   getMessagePrompt,
   getMessages,
@@ -30,6 +35,7 @@ import {
   getValidation,
   rejectMessage,
   renderMessage,
+  startSendRun,
   validateMessage,
   writeMessage,
 } from "@/lib/api";
@@ -83,6 +89,8 @@ export function MessageStudio() {
   const [tab, setTab] = useState<"copy" | "email">("copy");
   const [validation, setValidation] = useState<ValidationDetail | null>(null);
   const [checking, setChecking] = useState(false);
+  const [run, setRun] = useState<SendRunDetail | null>(null);
+  const [sending, setSending] = useState(false);
 
   async function open(messageId: string) {
     if (!workspaceId) return;
@@ -95,12 +103,50 @@ export function MessageStudio() {
     setSelected(await getMessage(workspaceId, messageId));
     // Separately, and after: a draft that has never been rendered or checked
     // is the normal case, and the copy should not wait on finding that out.
-    const [built, checked] = await Promise.all([
+    const [built, checked, dispatched] = await Promise.all([
       getRender(workspaceId, messageId),
       getValidation(workspaceId, messageId),
+      getSendRun(workspaceId, messageId),
     ]);
     setRender(built.render);
     setValidation(checked.validation);
+    setRun(dispatched.run);
+  }
+
+  /** Start a dispatch, or control one that is running.
+   *
+   *  While a run is in flight the detail is re-fetched on a short timer. A
+   *  send at one message a second is slow enough that a static screen looks
+   *  broken, and the run's own counters are the only honest progress bar —
+   *  anything smoother would be an animation pretending to know more than
+   *  the server has said.
+   */
+  async function dispatch(action: "start" | "pause" | "resume" | "stop") {
+    if (!workspaceId || !selected) return;
+    setSending(true);
+    setError(null);
+    try {
+      const next =
+        action === "start"
+          ? await startSendRun(workspaceId, selected.id)
+          : await controlSendRun(workspaceId, run!.id, action);
+      setRun(next);
+      if (action !== "stop") void followRun();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function followRun() {
+    if (!workspaceId || !selected) return;
+    for (let i = 0; i < 200; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const latest = (await getSendRun(workspaceId, selected.id)).run;
+      setRun(latest);
+      if (!latest || ["sent", "failed", "stopped", "paused"].includes(latest.status)) return;
+    }
   }
 
   /** Run every check, or record a human decision about what they found. */
@@ -152,6 +198,7 @@ export function MessageStudio() {
       setSubjectIndex(0);
       setRender(null);
       setValidation(null);
+      setRun(null);
       setTab("copy");
       setGoal("");
       refresh();
@@ -283,6 +330,9 @@ export function MessageStudio() {
               validation={validation}
               checking={checking}
               onDecide={(action, note) => void decide(action, note)}
+              run={run}
+              sending={sending}
+              onDispatch={(action) => void dispatch(action)}
             />
           </>
         ) : (
@@ -534,6 +584,9 @@ function Rail({
   validation,
   checking,
   onDecide,
+  run,
+  sending,
+  onDispatch,
 }: {
   message: MessageDetail;
   subjectIndex: number;
@@ -546,6 +599,9 @@ function Rail({
   validation: ValidationDetail | null;
   checking: boolean;
   onDecide: (action: "check" | "approve" | "reject", note?: string) => void;
+  run: SendRunDetail | null;
+  sending: boolean;
+  onDispatch: (action: "start" | "pause" | "resume" | "stop") => void;
 }) {
   return (
     <aside
@@ -562,6 +618,9 @@ function Rail({
         validation={validation}
         checking={checking}
         onDecide={onDecide}
+        run={run}
+        sending={sending}
+        onDispatch={onDispatch}
       />
 
       <fieldset className="panel p-4">
@@ -857,12 +916,18 @@ function ValidationPanel({
   validation,
   checking,
   onDecide,
+  run,
+  sending,
+  onDispatch,
 }: {
   message: MessageDetail;
   render: EmailRenderDetail | null;
   validation: ValidationDetail | null;
   checking: boolean;
   onDecide: (action: "check" | "approve" | "reject", note?: string) => void;
+  run: SendRunDetail | null;
+  sending: boolean;
+  onDispatch: (action: "start" | "pause" | "resume" | "stop") => void;
 }) {
   const [note, setNote] = useState("");
   const agentNotes = [...message.warnings, ...(render?.warnings ?? [])];
@@ -962,10 +1027,16 @@ function ValidationPanel({
               </p>
             )}
             <p className="mt-2 text-xs text-muted-foreground">
-              Approving marks it ready. Sending needs the delivery pipeline, which
-              arrives with module 16.
+              Approving marks it ready to send.
             </p>
           </div>
+
+          <DispatchPanel
+            approved={message.status === "approved"}
+            run={run}
+            sending={sending}
+            onDispatch={onDispatch}
+          />
         </>
       )}
 
@@ -1067,6 +1138,130 @@ function Confidence({ validation }: { validation: ValidationDetail }) {
       {validation.checks_skipped.length > 0 && (
         <p className="mt-2 text-xs text-attention-soft-foreground">
           Did not run: {validation.checks_skipped.join(", ")}
+        </p>
+      )}
+    </div>
+  );
+}
+
+
+/** Starting a send, and stopping one (M16 FE-7).
+ *
+ *  Only appears once the message is approved, because until then there is
+ *  nothing to start and a disabled Send button beside a disabled Approve
+ *  button is two controls explaining the same blocker twice.
+ *
+ *  Pause and Stop are separated and worded as what they do. "Cancel" would
+ *  cover both and they are not the same: pause keeps the queue and resumes,
+ *  stop cancels everything still waiting and cannot be undone. Somebody
+ *  reaching for a button mid-send is not in a state to discover that
+ *  distinction afterwards.
+ */
+function DispatchPanel({
+  approved,
+  run,
+  sending,
+  onDispatch,
+}: {
+  approved: boolean;
+  run: SendRunDetail | null;
+  sending: boolean;
+  onDispatch: (action: "start" | "pause" | "resume" | "stop") => void;
+}) {
+  if (!approved && !run) return null;
+
+  const tone = {
+    queued: "neutral",
+    sending: "accent",
+    paused: "attention",
+    sent: "positive",
+    stopped: "critical",
+    failed: "critical",
+  } as const;
+
+  if (!run) {
+    return (
+      <div className="mt-4 border-t border-border pt-3">
+        <p className="text-xs font-medium text-muted-foreground">Send</p>
+        <p className="mt-1 text-[0.8125rem] text-subtle-foreground">
+          Goes to every contact who has consented to email, from your authenticated
+          domain, at the rate Amazon allows.
+        </p>
+        <div className="mt-2">
+          <Button onClick={() => onDispatch("start")} disabled={sending}>
+            <SendIcon className="mr-2 size-4" aria-hidden />
+            {sending ? "Starting…" : "Send it"}
+          </Button>
+        </div>
+        <p className="mt-2 text-xs text-muted-foreground">
+          This cannot be undone once a message has left.
+        </p>
+      </div>
+    );
+  }
+
+  const percent = run.total ? Math.round((run.done / run.total) * 100) : 0;
+  const live = run.status === "queued" || run.status === "sending";
+
+  return (
+    <div className="mt-4 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-xs font-medium text-muted-foreground">Send</p>
+        <Pill tone={tone[run.status]}>{run.status}</Pill>
+        <span className="tabular ml-auto text-xs text-muted-foreground">
+          {run.done} of {run.total}
+        </span>
+      </div>
+
+      <span aria-hidden className="mt-2 block h-1.5 overflow-hidden rounded-full bg-muted">
+        <span
+          className="block h-full rounded-full bg-primary transition-[width] duration-500"
+          style={{ width: `${percent}%` }}
+        />
+      </span>
+
+      <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-subtle-foreground">
+        <li>{run.sent} sent</li>
+        {run.suppressed > 0 && (
+          <li title="Addresses this account cannot reach. Not a failure.">
+            {run.suppressed} skipped
+          </li>
+        )}
+        {run.failed > 0 && <li className="text-destructive">{run.failed} failed</li>}
+      </ul>
+
+      {run.stop_reason && (
+        <p className="mt-1.5 text-xs text-attention-soft-foreground">{run.stop_reason}</p>
+      )}
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        {live && (
+          <>
+            <Button variant="quiet" onClick={() => onDispatch("pause")} disabled={sending}>
+              Pause
+            </Button>
+            <Button variant="quiet" onClick={() => onDispatch("stop")} disabled={sending}>
+              <Square className="mr-2 size-3.5" aria-hidden />
+              Stop
+            </Button>
+          </>
+        )}
+        {run.status === "paused" && (
+          <>
+            <Button onClick={() => onDispatch("resume")} disabled={sending}>
+              Resume
+            </Button>
+            <Button variant="quiet" onClick={() => onDispatch("stop")} disabled={sending}>
+              Stop for good
+            </Button>
+          </>
+        )}
+      </div>
+
+      {run.status === "paused" && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Paused keeps the queue. Stopping cancels everyone still waiting and cannot
+          be resumed.
         </p>
       )}
     </div>

@@ -393,20 +393,22 @@ def check(
     *,
     reporting_address: str | None = None,
 ) -> list[Finding]:
-    """Look at DNS and at SES, store what both said, and set the status.
+    """Refresh the tokens from SES, check DNS against them, set the status.
 
-    SES is asked second and trusted last. DNS can be correct minutes before
-    Amazon notices, so a domain whose records all check out but whose identity
-    is still `PENDING` is not failing — it is waiting, and the status says so.
+    **SES is asked first, and it has to be.** The DKIM record names are built
+    from tokens Amazon issues, so checking DNS before refreshing them checks
+    whatever tokens the row happened to be holding. For a row that has never
+    held any — one restored from a backup, or seeded — that produced a check
+    containing no DKIM records at all, which then passed, and reported the
+    domain verified without ever having looked at DKIM. Found by running it.
+
+    SES is nonetheless *trusted* last for the verdict. DNS can be correct
+    minutes before Amazon notices, so a domain whose records all check out
+    but whose identity is still `PENDING` is waiting rather than failing.
     """
-    findings = [
-        check_record(row.domain, record)
-        for record in records_for(row, reporting_address=reporting_address)
-    ]
-
     try:
-        status = ses.identity(settings, row.domain)
-        _apply(row, status)
+        _apply(row, ses.identity(settings, row.domain))
+        row.note = ""
     except ses.SesNotConfigured:
         row.note = "No AWS credentials are configured, so Amazon's side could not be checked."
     except ses.SesRejected as exc:
@@ -415,10 +417,23 @@ def check(
     except ses.SesUnavailable as exc:
         row.note = f"Amazon could not be reached: {exc}"
 
+    findings = [
+        check_record(row.domain, record)
+        for record in records_for(row, reporting_address=reporting_address)
+    ]
+
     row.dns_findings = [finding.as_log() for finding in findings]
     row.last_checked_at = datetime.now(UTC)
 
-    dns_ok = all(finding.ok for finding in findings)
+    # No tokens means DKIM was never checked, whatever the other records say.
+    # Treating an empty record set as "all passed" is how `all([])` turns a
+    # domain nobody has verified into a verified one.
+    dns_ok = bool(row.dkim_tokens) and all(finding.ok for finding in findings)
+    if not row.dkim_tokens and not row.note:
+        row.note = (
+            "Amazon has not issued DKIM keys for this domain yet, so there is nothing "
+            "to check. Remove it and add it again if this persists."
+        )
     if row.ses_verified and dns_ok:
         row.status = DomainStatus.VERIFIED
         row.verified_at = row.verified_at or datetime.now(UTC)

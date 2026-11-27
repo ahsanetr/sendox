@@ -26,6 +26,7 @@ const NAV: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/flows", label: "Flows", icon: Workflow },
   { href: "/contacts", label: "Contacts", icon: Users },
   { href: "/brand", label: "Brand", icon: Sparkles },
+  { href: "/sending", label: "Sending", icon: Send },
 ];
 
 const SECONDARY: { href: string; label: string; icon: LucideIcon }[] = [

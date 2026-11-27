@@ -648,6 +648,15 @@ def verify(claims: list[Claim], evidence: Evidence) -> list[Finding]:
 
 
 def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
+    """Check one claim against the evidence, by the kind the extractor gave it.
+
+    A `price` claim carrying no number is not a price claim this can check —
+    "what you see is what it costs" is a statement about pricing *policy*, and
+    running it through the catalogue comparison reports that a price which was
+    never quoted is not in the price list. Found on a live run, where it
+    blocked an email whose only sin was a turn of phrase. Those fall through
+    to the ordinary evidence check, where they belong.
+    """
     if claim.kind in UNHOLDABLE:
         return Finding(
             check="claim",
@@ -662,7 +671,7 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
             where=claim.where,
         )
 
-    if claim.kind == "price":
+    if claim.kind == "price" and numbers_in(claim.text):
         if evidence.has_price(claim.text):
             return None
         return Finding(
@@ -700,7 +709,14 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
     if source is not None:
         return None
 
-    commercial = claim.kind in COMMERCIAL
+    # A commercial promise is a blocker because acting on it costs a customer
+    # or a merchant money. A *price* claim with no figure in it — "what you
+    # see is what it costs" — promises nothing specific, so there is nothing
+    # for a reader to be misled by and nothing for us to check. It is a
+    # judgement call, which is what a warning is for.
+    commercial = claim.kind in COMMERCIAL and not (
+        claim.kind == "price" and not numbers_in(claim.text)
+    )
     return Finding(
         check="claim",
         severity=Severity.BLOCKER if commercial else Severity.WARNING,

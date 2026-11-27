@@ -786,3 +786,123 @@ export const rejectMessage = (workspaceId: string, messageId: string, note = "")
     method: "POST",
     body: JSON.stringify({ note }),
   });
+
+/* ---------------------------------------------------------------- sending
+ *
+ * Domain authentication and the send pipeline (M16). `records` carries the
+ * per-record verdict from the last check — never one boolean, because "not
+ * verified" sends somebody to re-read five records and "the second CNAME is
+ * proxied" sends them to the one that is wrong.
+ */
+
+export type DnsFinding = {
+  kind: "CNAME" | "TXT";
+  name: string;
+  value: string;
+  purpose: string;
+  must_not_be_proxied: boolean;
+  replaces: string | null;
+  ok?: boolean;
+  found?: string | null;
+  problem?: string;
+};
+
+export type SendingDomainDetail = {
+  id: string;
+  domain: string;
+  status: "pending" | "verified" | "failed";
+  ses_verified: boolean;
+  dkim_status: string;
+  note: string;
+  from_address: string | null;
+  from_name: string | null;
+  sender: string;
+  records: DnsFinding[];
+  last_checked_at: string | null;
+  verified_at: string | null;
+};
+
+export type SesQuota = {
+  max_per_day: number;
+  max_per_second: number;
+  sent_last_24h: number;
+  remaining_today: number;
+  sandbox: boolean;
+  sending_enabled: boolean;
+  enforcement_status: string;
+};
+
+export type SendingOverview = {
+  configured: boolean;
+  region: string;
+  quota: SesQuota | null;
+  domains: SendingDomainDetail[];
+};
+
+export type SendRunDetail = {
+  id: string;
+  message_id: string;
+  status: "queued" | "sending" | "paused" | "sent" | "stopped" | "failed";
+  sender: string;
+  subject: string;
+  total: number;
+  sent: number;
+  failed: number;
+  suppressed: number;
+  done: number;
+  stop_reason: string;
+  started_at: string | null;
+  finished_at: string | null;
+  sandbox?: boolean;
+};
+
+export const getSending = (workspaceId: string) =>
+  request<SendingOverview>(`/workspaces/${workspaceId}/sending`);
+
+export const addSendingDomain = (workspaceId: string, domain: string) =>
+  request<SendingDomainDetail>(`/workspaces/${workspaceId}/sending/domains`, {
+    method: "POST",
+    body: JSON.stringify({ domain }),
+  });
+
+export const checkSendingDomain = (workspaceId: string, domainId: string) =>
+  request<SendingDomainDetail>(
+    `/workspaces/${workspaceId}/sending/domains/${domainId}/check`,
+    { method: "POST" },
+  );
+
+export const setSender = (
+  workspaceId: string,
+  domainId: string,
+  fromAddress: string,
+  fromName: string,
+) =>
+  request<SendingDomainDetail>(`/workspaces/${workspaceId}/sending/domains/${domainId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ from_address: fromAddress, from_name: fromName || null }),
+  });
+
+export const removeSendingDomain = (workspaceId: string, domainId: string) =>
+  request<void>(`/workspaces/${workspaceId}/sending/domains/${domainId}`, {
+    method: "DELETE",
+  });
+
+export const getSendRun = (workspaceId: string, messageId: string) =>
+  request<{ run: SendRunDetail | null }>(`/workspaces/${workspaceId}/sending/runs/${messageId}`);
+
+export const startSendRun = (workspaceId: string, messageId: string) =>
+  request<SendRunDetail>(`/workspaces/${workspaceId}/sending/runs/${messageId}`, {
+    method: "POST",
+    body: JSON.stringify({ confirm: true }),
+  });
+
+export const controlSendRun = (
+  workspaceId: string,
+  runId: string,
+  action: "pause" | "resume" | "stop",
+  reason = "",
+) =>
+  request<SendRunDetail>(`/workspaces/${workspaceId}/sending/runs/${runId}/${action}`, {
+    method: "POST",
+    body: action === "stop" ? JSON.stringify({ reason }) : undefined,
+  });

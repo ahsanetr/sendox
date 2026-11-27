@@ -1331,6 +1331,138 @@ Approving marks it ready. Sending still needs M16.
 
 ---
 
+## Phase 1.10 (M16): it sends · 27 Nov 2026
+
+R1 is called "It sends". As of today it does. An email was written by the
+Copywriting Agent, laid out by the Design Agent, checked by the validation
+layer, approved by a person, and delivered to a real inbox from
+`hello@sendox.online`, signed with DKIM, passing SPF and DMARC, landing in the
+primary tab of a brand-new domain.
+
+### The account, and a region nobody chose
+
+Setting SES up turned out to be the interesting part. The account is inside an
+AWS Organization whose Service Control Policy **hard denies SES everywhere
+except ap-southeast-2** — `us-east-1` returns an explicit deny, not an empty
+result. The region was not a preference to be argued about; it was discovered.
+Worth remembering when something SES-shaped fails oddly later: suspect the SCP
+before the code.
+
+The application does not use the admin credentials. A scoped `sendox-app` IAM
+user can send, read the quota, manage sending identities and touch the
+suppression list, and nothing else — verified by checking that it *is* denied
+`iam:ListUsers`. The first version of that policy was too narrow and the
+domain wizard could not register an identity, which is the right direction to
+get it wrong in.
+
+### Authentication: three records, and the one everybody gets wrong
+
+DKIM names carry tokens SES issues per domain, so there is nothing to
+template. SPF is **merged** into whatever is already published rather than
+added beside it — two `v=spf1` records on one name is a permanent failure in
+the specification and strictly worse than having none, because receivers
+hard-fail rather than forming no opinion. The `all` mechanism is kept last,
+since anything after it is ignored while looking perfectly correct. DMARC
+starts at `p=none`, because a brand whose helpdesk and invoicing mail are not
+yet aligned would have both rejected by `quarantine` on day one.
+
+The validator reports per record. "Not verified" sends somebody to re-read
+five records; "the second CNAME is proxied and SPF is missing the include"
+sends them to the two that are wrong. Proxying gets its own detection, because
+it is the failure this will hit most and it is invisible to a naive check: an
+orange-clouded CNAME is published by Cloudflare as an A record, so the name
+resolves, the record exists, and DKIM never verifies. Lookups go to public
+resolvers rather than the host's — the job is predicting what Amazon sees, and
+a developer behind a caching resolver sees something else.
+
+### The send pipeline
+
+Five guards run before the first email, at planning time, and refuse the whole
+run: an approved message, a verified domain, a render, an audience inside the
+cap, and enough of today's quota with headroom left for the transactional mail
+that shares the account. A half-sent campaign is the worst outcome available —
+the merchant cannot tell who received it and cannot safely re-send — so the
+run does not start rather than failing a third of the way through.
+
+The audience is written out as `queued` rows before anything dispatches. The
+total becomes a fact rather than an estimate, a worker that dies leaves
+visibly unfinished rows instead of recipients nobody can name, and
+`(run_id, email)` being unique turns a double dispatch into a database error
+at the moment it is attempted rather than a complaint a day later.
+
+Consent is filtered inside `plan`, not by the caller. A send path that accepts
+an arbitrary list of addresses will eventually be handed one that did not opt
+in, and the only defence that survives a new caller is the one inside the
+funnel. Proven: a run of three subscribers plus one unsubscribed contact
+produced a run of three.
+
+Suppression is not failure. An address the sandbox cannot reach is marked
+`suppressed`, the run carries on, and the final state is `sent` with one sent
+and two skipped. Counting those as failures makes a run that behaved perfectly
+look broken.
+
+The rate limiter is a token bucket in Redis refilled by a Lua script, so the
+arithmetic is atomic — the Python version is a read-modify-write race whose
+window is exactly where two workers both see the last token. Time comes from
+Redis, so a worker with a fast clock cannot mint itself capacity. A refusal
+returns *how long to wait*, because identical callers inventing identical
+sleeps all wake together and collide again. A Redis that is down lets sends
+through deliberately: SES throttling us is a milder failure than a campaign
+that silently never goes out.
+
+Pause and stop are different operations with different words. Paused keeps the
+queue and resumes; stopped cancels every queued row and cannot be undone — a
+run that says `stopped` while still holding rows a worker would pick up is a
+run that keeps sending after the button was pressed. Starting needs ADMIN;
+pausing and stopping need only EDITOR, because making somebody find an admin
+before they can halt a send that is going wrong is how a send that is going
+wrong finishes.
+
+### Five bugs, all from running it
+
+None of these would have been found by a fixture.
+
+- **DMARC was uppercased and compared to the mixed-case constant `v=DMARC1`.**
+  No correct record could ever match. A zone that was right reported its DMARC
+  missing.
+- **The proxy-detection branch assumed every answer has `.target`.** `A`
+  records have `.address`, so the check crashed exactly when it had something
+  useful to say.
+- **The check read DNS before refreshing the tokens from SES.** The DKIM record
+  names are built from those tokens, so a row that did not hold any produced a
+  check containing no DKIM records — which then passed, because `all([])` is
+  true, and reported the domain **verified without ever having looked at
+  DKIM**. SES is asked first now, and a domain with no tokens can never reach
+  `verified`.
+- **Pasting a browser URL** registered an SES identity that could never verify,
+  with no error explaining why.
+- **M12 blocked an honest email over a turn of phrase.** The extractor labelled
+  "so what you see is what it costs" a `price` claim; there is no figure in it,
+  so the catalogue comparison dutifully reported that a price nobody quoted was
+  not in the price list. A price claim with no number is now checked against
+  the brand's own words and is a warning rather than a blocker: a blocker is
+  for a checkable fact that failed, not for a sentence with nothing checkable
+  in it.
+
+One thing M12 blocked that it was *right* to block, on the way: the agent
+wrote "60 days to send anything back if it's not right" where the Delivery
+page says "Returns are accepted for 60 days on unworn items". That is a
+materially broader promise than the brand makes, and nobody had to notice it.
+
+### Where this leaves R1
+
+Still in the SES sandbox: 200 a day, one a second, verified recipients only.
+Production access is a request with a day's turnaround and is the only thing
+between this and a real list.
+
+M17 tracking and M18 bounce handling are what remain before 1.13 runs the
+money path end to end. Both now have somewhere to attach: the `sendox-prototype`
+configuration set exists, every send records its SES message id, and
+`delivered`, `bounced` and `complained` are already in the status enum waiting
+for the SNS receiver to write them.
+
+---
+
 ## Known environment problems
 
 - **Disk pressure.** The Mac ran down to 1.2 GB free of 228 GB, which forced Docker's filesystem

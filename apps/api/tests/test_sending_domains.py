@@ -17,7 +17,8 @@ from typing import Any
 
 import pytest
 
-from sendox_api.models import SendingDomain
+from sendox_api.config import Settings
+from sendox_api.models import DomainStatus, SendingDomain
 from sendox_api.services import sending_domains as sd
 from sendox_api.services.sending_domains import DnsRecord, InvalidDomain
 
@@ -343,3 +344,61 @@ def test_the_projects_own_domain_passes_every_check() -> None:
 
     failed = [f"{f.record.name}: {f.problem}" for f in findings if not f.ok]
     assert not failed, failed
+
+
+# ------------------------------------------------- the order the check runs in
+
+
+class _StubIdentity:
+    def __init__(self, tokens: list[str], verified: bool = True) -> None:
+        self.identity = "example.test"
+        self.verified = verified
+        self.dkim_status = "SUCCESS" if verified else "PENDING"
+        self.dkim_tokens = tuple(tokens)
+        self.dkim_signing_enabled = True
+        self.dkim_hosted_zone = "dkim.amazonses.com"
+
+
+class _Session:
+    def flush(self) -> None:
+        pass
+
+
+def test_the_tokens_are_refreshed_before_dns_is_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Found by running it. The DKIM record names are built from tokens SES
+    issues, so checking DNS before refreshing them checks whatever the row
+    happened to hold — and a row holding none produced a check with no DKIM
+    records, which passed, and reported the domain verified."""
+    row = domain_row(dkim_tokens=[])
+    monkeypatch.setattr(sd.ses, "identity", lambda *_a, **_k: _StubIdentity(TOKENS))
+    monkeypatch.setattr(sd, "_lookup", lambda name, kind: [])
+
+    findings = sd.check(Settings(env="test"), _Session(), row)  # type: ignore[arg-type]
+
+    assert len(findings) == 5, "the three DKIM records must be among those checked"
+    assert row.dkim_tokens == list(TOKENS)
+
+
+def test_a_domain_with_no_dkim_tokens_is_never_verified(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`all([])` is True. Without this, a domain SES has issued no keys for
+    passes every record it has — because it has none — and goes verified."""
+    row = domain_row(dkim_tokens=[])
+    monkeypatch.setattr(sd.ses, "identity", lambda *_a, **_k: _StubIdentity([]))
+    # Both TXT records present and correct; there are simply no DKIM ones.
+    monkeypatch.setattr(
+        sd,
+        "_lookup",
+        lambda name, kind: {
+            ("example.test", "TXT"): ["v=spf1 include:amazonses.com ~all"],
+            ("_dmarc.example.test", "TXT"): ["v=DMARC1; p=none;"],
+        }.get((name, kind), []),
+    )
+
+    sd.check(Settings(env="test"), _Session(), row)  # type: ignore[arg-type]
+
+    assert row.status is not DomainStatus.VERIFIED
+    assert "DKIM" in row.note
