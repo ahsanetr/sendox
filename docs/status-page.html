@@ -261,7 +261,7 @@
       plan of intent.
     </p>
     <div class="stamp">
-      <span>snapshot 12 Oct 2026</span>
+      <span>snapshot 27 Nov 2026</span>
       <span>local development build</span>
       <span>not yet deployed</span>
       <span>due end of May 2027</span>
@@ -270,16 +270,16 @@
 
   <div class="figs">
     <div class="fig">
-      <span class="n">7<span style="color:var(--faint)">/32</span></span>
-      <span class="l">build items complete, plus 5 partial — across 6 foundation phases and 25 scope modules</span>
+      <span class="n">8<span style="color:var(--faint)">/32</span></span>
+      <span class="l">build items complete, plus 6 partial — across 6 foundation phases and 25 scope modules</span>
     </div>
     <div class="fig">
-      <span class="n">150</span>
+      <span class="n">253</span>
       <span class="l">automated tests passing, including 7 that prove workspace data cannot leak</span>
     </div>
     <div class="fig">
-      <span class="n">42<span style="color:var(--faint)">/43</span></span>
-      <span class="l">end-to-end checks against live services, run by one command; 1 skipped for optional dependencies</span>
+      <span class="n">41<span style="color:var(--faint)">/43</span></span>
+      <span class="l">end-to-end checks against live services, run by one command — 1 failing, 1 skipped</span>
     </div>
   </div>
 
@@ -297,22 +297,22 @@
 <span class="v ok">PASS</span><span class="vl">root endpoint identifies the service</span><span class="vd">v0.1.0</span>
 <span class="v ok">PASS</span><span class="vl">liveness probe</span><span class="vd"></span>
 <span class="v ok">PASS</span><span class="vl">readiness: all backing services ok</span><span class="vd"></span>
-<span class="v ok">PASS</span><span class="vl">  └ postgres                               1</span><span class="vd">1.9 ms</span>
-<span class="v ok">PASS</span><span class="vl">  └ redis                                  1</span><span class="vd">2.5 ms</span>
-<span class="v ok">PASS</span><span class="vl">  └ chromadb                               1</span><span class="vd">0.5 ms</span>
-<span class="v ok">PASS</span><span class="vl">  └ mjml                                   6</span><span class="vd">.4 ms</span>
+<span class="v ok">PASS</span><span class="vl">  └ postgres                               1</span><span class="vd">4.4 ms</span>
+<span class="v ok">PASS</span><span class="vl">  └ redis                                  1</span><span class="vd">1.7 ms</span>
+<span class="v ok">PASS</span><span class="vl">  └ chromadb                               1</span><span class="vd">0.1 ms</span>
+<span class="v ok">PASS</span><span class="vl">  └ mjml                                   5</span><span class="vd">.7 ms</span>
 
 <span class="vgroup">Build status</span>
-<span class="v ok">PASS</span><span class="vl">manifest covers all 25 scope modules</span><span class="vd">7/32 items done</span>
+<span class="v ok">PASS</span><span class="vl">manifest covers all 25 scope modules</span><span class="vd">8/32 items done</span>
 
 <span class="vgroup">Database &amp; tenant isolation</span>
-<span class="v ok">PASS</span><span class="vl">migrations applied</span><span class="vd">revision a1c4e7b20d93</span>
+<span class="v ok">PASS</span><span class="vl">migrations applied</span><span class="vd">revision d4a16c5b9e73</span>
 <span class="v ok">PASS</span><span class="vl">app session is not a superuser</span><span class="vd">role=sendox_app</span>
-<span class="v ok">PASS</span><span class="vl">every tenant-scoped table has an RLS policy</span><span class="vd">audit_logs,brand_pages,brand_profiles,contacts,events,memberships,products,shopify_stores</span>
+<span class="v ok">PASS</span><span class="vl">every tenant-scoped table has an RLS policy</span><span class="vd">audit_logs,brand_analyses,brand_pages,brand_profiles,contacts,email_renders,events,memberships,messages,products,prompt_logs,shopify_stores</span>
 <span class="v ok">PASS</span><span class="vl">tenant isolation enforced</span><span class="vd"></span>
 
 <span class="vgroup">Queue (Redis + Celery worker)</span>
-<span class="v ok">PASS</span><span class="vl">task enqueued and executed by a worker</span><span class="vd">e59fd6f1…</span>
+<span class="v bad">FAIL</span><span class="vl">task enqueued and executed by a worker</span><span class="vd">no result; is the worker running?</span>
 
 <span class="vgroup">MJML renderer</span>
 <span class="v ok">PASS</span><span class="vl">sidecar health endpoint</span><span class="vd"></span>
@@ -334,7 +334,7 @@
 
 <span class="vgroup">Shopify connect (M3)</span>
 <span class="v ok">PASS</span><span class="vl">app credentials present</span><span class="vd"></span>
-<span class="v ok">PASS</span><span class="vl">connect flow ready</span><span class="vd">https://saint-maintains-gardens-internationally.trycloudflare.com/shopify/callback</span>
+<span class="v ok">PASS</span><span class="vl">connect flow ready</span><span class="vd">https://api.sendox.online/shopify/callback</span>
 <span class="v ok">PASS</span><span class="vl">authorize URL targets the merchant&#x27;s admin</span><span class="vd">verify-store.myshopify.com</span>
 <span class="v ok">PASS</span><span class="vl">a lookalike store domain is refused</span><span class="vd"></span>
 <span class="v ok">PASS</span><span class="vl">a forged callback is rejected</span><span class="vd"></span>
@@ -360,8 +360,8 @@
 <span class="vgroup">Cleanup</span>
 <span class="v ok">PASS</span><span class="vl">test accounts removed and no longer usable</span><span class="vd"></span>
 
-<span class="vsum">Summary  42 passed, 0 failed, 1 skipped</span>
-<span class="v ok" style="padding:0">All required checks passed.</span></pre>
+<span class="vsum">Summary  41 passed, 1 failed, 1 skipped</span>
+<span class="vgroup">Some checks failed.</span></pre>
     </div>
   </section>
 
@@ -369,28 +369,29 @@
     <h2>Where the project stands</h2>
     <div class="two">
       <div>
-        <h3>Done <span class="eyebrow">7 items</span></h3>
+        <h3>Done <span class="eyebrow">8 items</span></h3>
         <ul class="yes">
           <li><b>Monorepo, compose stack, CI.</b> 8 services healthy; ruff + mypy strict + 10 tests + 3 MJML tests green</li>
           <li><b>Alembic, tenants/users schema, Postgres RLS.</b> Alembic + tenants/users/memberships/audit_logs; RLS enforced via a non-superuser app role, proven by 7 isolation tests</li>
           <li><b>Web shell + NextAuth -&gt; FastAPI JWT.</b> Web shell with navigation, session context and an httpOnly-cookie session</li>
           <li><b>Celery worker + beat round-trip.</b> Landed early with 0.1: sendox.ping enqueued from the API returns SUCCESS</li>
           <li><b>Anthropic + Chroma smoke harness.</b> Vector store client (collection per tenant) + Claude client</li>
-          <li><b>Product UI foundation — app shell and design system.</b> Dark navigation rail with lucide icons, dark canvas, Geist type</li>
+          <li><b>Product UI foundation — app shell and design system.</b> App shell, design system and screens, now rebuilt to the approved design (Sendox-Frontend-Inspo.html): light #F8FAFC canvas, white cards on a #E2E8F0 hairline at 12px, indigo #4F46E5…</li>
           <li><b>User Authentication &amp; Workspace Management.</b> Registration + email confirmation, cookie sessions, password reset, workspaces, 4 roles, invitations, activity log, GDPR account deletion</li>
+          <li><b>RAG Retrieval &amp; Prompt Assembly Pipeline.</b> Retrieval with a similarity floor and per-source dedup, a versioned prompt template library, assembly from template + brand context + catalogue facts + audience aggregates, a token…</li>
         </ul>
       </div>
       <div>
-        <h3>Started or not begun <span class="eyebrow">5 partial, 19 planned</span></h3>
+        <h3>Started or not begun <span class="eyebrow">6 partial, 17 planned</span></h3>
         <ul class="no">
-          <li><b>Design Agent &amp; MJML Email Renderer.</b> MJML render service built and working in 0.1. Layout library and AI layout selection not started</li>
+          <li><b>Copywriting Agent.</b> Copywriting Agent writing 3-5 subject variants, preheader, body as hook/value/proof/close, a CTA, and personalisation tokens in {name|fallback} form where the fallback is required by the…</li>
+          <li><b>Design Agent &amp; MJML Email Renderer.</b> Design Agent choosing between three MJML layouts — no products, one product, several — by reading the copy that was already written, with a deterministic rule that runs whenever the…</li>
           <li><b>Shopify Connection &amp; Data Synchronization.</b> OAuth install, encrypted per-store tokens, Admin API client with leaky-bucket throttling and cursor pagination, idempotent bulk import of customers/orders/products</li>
-          <li><b>Contact Database &amp; Behavioral Event Store.</b> Contacts, behavioural events and products with per-channel consent, all RLS-protected and populated by the Shopify import</li>
-          <li><b>Copywriting Agent.</b> Not started.</li>
           <li><b>AI Content Validation &amp; Approval Layer.</b> Not started.</li>
           <li><b>Campaign Engine (Email, SMS &amp; WhatsApp).</b> Not started.</li>
           <li><b>Flow Engine (Multi-Channel).</b> Not started.</li>
           <li><b>Signup Forms &amp; Subscriber Growth.</b> Not started.</li>
+          <li><b>Domain Authentication &amp; Email Send Pipeline.</b> Not started.</li>
         </ul>
       </div>
     </div>
@@ -408,7 +409,7 @@
 <li class="row done"><span class="rid">0.4</span><span class="rname">Celery worker + beat round-trip<p class="note">Landed early with 0.1: sendox.ping enqueued from the API returns SUCCESS</p></span><span class="chip done">done</span></li>
 <li class="row done"><span class="rid">0.5</span><span class="rname">Anthropic + Chroma smoke harness<p class="note">Vector store client (collection per tenant) + Claude client. Embeddings run locally via ONNX MiniLM, 384 dims, no API key</p></span><span class="chip done">done</span></li>
 <li class="row planned"><span class="rid">0.6</span><span class="rname">Long-lead items filed (SES, Shopify, SMS, WhatsApp)<p class="note">Blocks R1 sending and R3 channels. Not a coding task</p></span><span class="chip planned">planned</span></li>
-<li class="row done"><span class="rid">1.3</span><span class="rname">Product UI foundation — app shell and design system<p class="note">Dark navigation rail with lucide icons, dark canvas, Geist type. Colour, spacing and radius come from a generated design system (ui-ux-pro-max, Minimalism &amp; Swiss) persisted at design-system/sendox/MASTER.md; the default scheme is Midnight, with four alternatives switchable from the rail. Every component reads tokens — no hardcoded palette classes remain. Home leads with what needs approval rather than metrics</p></span><span class="chip done">done</span></li></ul>
+<li class="row done"><span class="rid">1.3</span><span class="rname">Product UI foundation — app shell and design system<p class="note">App shell, design system and screens, now rebuilt to the approved design (Sendox-Frontend-Inspo.html): light #F8FAFC canvas, white cards on a #E2E8F0 hairline at 12px, indigo #4F46E5 actions with #EEF2FF for active state, Inter at a 14px base, a white 240px rail and a top bar. Every component reads tokens — no hardcoded palette classes. The earlier Midnight scheme and the five-way scheme picker are removed: the design is one look, so there is nothing to pick. Chrome the design shows but the build cannot yet serve — global search, the notifications bell, the Copilot card, Strategy/Insights nav — is left out rather than mocked.</p></span><span class="chip done">done</span></li></ul>
   </section>
 
   <section class="blk">
@@ -421,16 +422,16 @@
       <section class="rel">
         <header class="relhead">
           <h3><span class="relid">R1</span> It sends</h3>
-          <p class="relmeta">22 Oct - 24 Dec 2026 · 13 modules · 6 started</p>
+          <p class="relmeta">22 Oct - 24 Dec 2026 · 13 modules · 8 started</p>
         </header>
         <ul class="rows"><li class="row done"><span class="rid">M1</span><span class="rname">User Authentication &amp; Workspace Management<p class="note">Registration + email confirmation, cookie sessions, password reset, workspaces, 4 roles, invitations, activity log, GDPR account deletion. TOTP 2FA deferred (FE-2 marks it optional)</p></span><span class="ph">1.1</span><span class="chip done">done</span></li>
 <li class="row partial"><span class="rid">M3</span><span class="rname">Shopify Connection &amp; Data Synchronization<p class="note">OAuth install, encrypted per-store tokens, Admin API client with leaky-bucket throttling and cursor pagination, idempotent bulk import of customers/orders/products. 15-minute incremental sync not started</p></span><span class="ph">1.2</span><span class="chip partial">partial</span></li>
 <li class="row partial"><span class="rid">M5</span><span class="rname">Contact Database &amp; Behavioral Event Store<p class="note">Contacts, behavioural events and products with per-channel consent, all RLS-protected and populated by the Shopify import. Tagging, CSV import/export and the contact UI not started</p></span><span class="ph">1.3</span><span class="chip partial">partial</span></li>
 <li class="row partial"><span class="rid">M6</span><span class="rname">Brand Onboarding &amp; Context Extraction<p class="note">Five-question onboarding wizard saving one step at a time; storefront crawler with sitemap discovery, robots.txt, 1 req/sec and boilerplate removal by cross-page repetition; image extraction through lazy-load and srcset markup; extracted pages persisted and inspectable in full, with per-page include/exclude that survives a re-crawl. Logo is guessed from the home page and never overwrites a correction. Asset upload to object storage and brand colour extraction not started</p></span><span class="ph">1.4</span><span class="chip partial">partial</span></li>
-<li class="row partial"><span class="rid">M7</span><span class="rname">Brand Knowledge Vectorization &amp; Storage<p class="note">Vector store, local embeddings, semantic search, and paragraph-aware chunking of crawled pages with stable ids so re-crawls overwrite. Brand-profile schema now exists (M6); knowledge-base versioning and the chunk-level inspector not started</p></span><span class="ph">1.5</span><span class="chip partial">partial</span></li>
-<li class="row planned"><span class="rid">M8</span><span class="rname">RAG Retrieval &amp; Prompt Assembly Pipeline<p class="note">Retrieval half works via the vector store client; prompt assembly and re-ranking not started</p></span><span class="ph">1.6</span><span class="chip planned">planned</span></li>
-<li class="row planned"><span class="rid">M10</span><span class="rname">Copywriting Agent</span><span class="ph">1.7</span><span class="chip planned">planned</span></li>
-<li class="row partial"><span class="rid">M11</span><span class="rname">Design Agent &amp; MJML Email Renderer<p class="note">MJML render service built and working in 0.1. Layout library and AI layout selection not started</p></span><span class="ph">1.8</span><span class="chip partial">partial</span></li>
+<li class="row partial"><span class="rid">M7</span><span class="rname">Brand Knowledge Vectorization &amp; Storage<p class="note">Vector store, local embeddings, semantic search and paragraph-aware chunking with stable ids. AI-generated brand profile (FE-4) reads the catalogue, storefront copy and the merchant&#x27;s answers and returns structured fields with per-claim evidence, explicit confidence and the contradictions between what the brand says and what its data shows; the exact prompt is stored and shown. Versioned and restorable (FE-5). Composed with the merchant&#x27;s answers into one context for the writing agents, every field keeping its source. Chunk-level inspector (FE-6) and manual override (FE-7) not started</p></span><span class="ph">1.5</span><span class="chip partial">partial</span></li>
+<li class="row done"><span class="rid">M8</span><span class="rname">RAG Retrieval &amp; Prompt Assembly Pipeline<p class="note">Retrieval with a similarity floor and per-source dedup, a versioned prompt template library, assembly from template + brand context + catalogue facts + audience aggregates, a token budget that trims the lowest-ranked chunk first, and a prompt log written and committed before the model is called so failures are inspectable too. Every draft links to the exact prompt that produced it. Cross-encoder re-ranking (FR23.17) deferred to R2 by BUILD-PLAN.</p></span><span class="ph">1.6</span><span class="chip done">done</span></li>
+<li class="row partial"><span class="rid">M10</span><span class="rname">Copywriting Agent<p class="note">Copywriting Agent writing 3-5 subject variants, preheader, body as hook/value/proof/close, a CTA, and personalisation tokens in {name|fallback} form where the fallback is required by the syntax. Output is checked on the way in: subject count and length, tokens this system can actually fill, and sources that exist in the catalogue or the crawl. Drafts cannot be promoted past `draft` because validation (M12) does not exist yet. The prompt is at v2: the first real render showed the agent starting sentences with a personalisation token, which reads as a typo to everyone whose name is not on file. Multi-tone variants and regenerate-with-feedback deferred to R2; SMS and WhatsApp copy is R3.</p></span><span class="ph">1.7</span><span class="chip partial">partial</span></li>
+<li class="row partial"><span class="rid">M11</span><span class="rname">Design Agent &amp; MJML Email Renderer<p class="note">Design Agent choosing between three MJML layouts — no products, one product, several — by reading the copy that was already written, with a deterministic rule that runs whenever the model does not and a record of which one decided. Product blocks are filled from the Shopify tables by title, never from the copy&#x27;s own recollection of a price, and link to the connected store. Brand styling injects the merchant&#x27;s colour and logo, computes the button&#x27;s label colour from contrast rather than hardcoding white, and keeps the provenance of every value. Plain text is written from the copy&#x27;s four parts rather than stripped from the HTML. The preview pane renders the compiled email in a sandboxed frame at desktop and mobile widths, beside the layout choice, its reason, and the cross-client checks. Renders are numbered and kept, so changing the layout does not destroy what was approved. The library is 3 layouts of the 12-15 FE-1 eventually wants, as BUILD-PLAN 1.8 scopes it; WhatsApp template composition (FE-8) is R3.</p></span><span class="ph">1.8</span><span class="chip partial">partial</span></li>
 <li class="row planned"><span class="rid">M12</span><span class="rname">AI Content Validation &amp; Approval Layer</span><span class="ph">1.9</span><span class="chip planned">planned</span></li>
 <li class="row planned"><span class="rid">M13</span><span class="rname">Campaign Engine (Email, SMS &amp; WhatsApp)</span><span class="ph">1.13</span><span class="chip planned">planned</span></li>
 <li class="row planned"><span class="rid">M16</span><span class="rname">Domain Authentication &amp; Email Send Pipeline</span><span class="ph">1.10</span><span class="chip planned">planned</span></li>
@@ -471,7 +472,25 @@
 
   <section class="blk">
     <h2>History</h2>
-    <ul class="commits"><li><span class="sha">f9f3dff</span><span class="csub">Phase 1.4 (M6), backend: brand profile and an inspectable crawl</span><span class="cdate">2026-10-12</span></li>
+    <ul class="commits"><li><span class="sha">39c988b</span><span class="csub">Phase 1.8 (M11): the Design Agent, and what the first render got wrong</span><span class="cdate">2026-11-27</span></li>
+<li><span class="sha">f353632</span><span class="csub">Keep the SRS drafts alongside the scope document</span><span class="cdate">2026-11-27</span></li>
+<li><span class="sha">4068941</span><span class="csub">Phases 1.6 and 1.7 (M8, M10): the pipeline, and the first email</span><span class="cdate">2026-11-27</span></li>
+<li><span class="sha">db2fc1b</span><span class="csub">The approved design, applied</span><span class="cdate">2026-11-27</span></li>
+<li><span class="sha">1fa2649</span><span class="csub">Phase 1.5 (M7 FE-4/5): the brand profile an agent writes</span><span class="cdate">2026-10-15</span></li>
+<li><span class="sha">5ecbf7d</span><span class="csub">Show the brand profile on Home, and stop keying progress off contacts</span><span class="cdate">2026-10-15</span></li>
+<li><span class="sha">a6e6d57</span><span class="csub">Seed the brand answers for the snowboard dev store</span><span class="cdate">2026-10-15</span></li>
+<li><span class="sha">663b242</span><span class="csub">The test suite deleted a real workspace, and its connected store with it</span><span class="cdate">2026-10-15</span></li>
+<li><span class="sha">f1c358f</span><span class="csub">Stop the dashboard fetching five times a second forever</span><span class="cdate">2026-10-15</span></li>
+<li><span class="sha">29e056b</span><span class="csub">Use the permanent tunnel hostname api.sendox.online</span><span class="cdate">2026-10-15</span></li>
+<li><span class="sha">da0c859</span><span class="csub">Fall back to ngrok when Cloudflare will not issue a quick tunnel</span><span class="cdate">2026-10-15</span></li>
+<li><span class="sha">cf7d3f2</span><span class="csub">Never write a tunnel URL that was never a tunnel</span><span class="cdate">2026-10-15</span></li>
+<li><span class="sha">2339bc6</span><span class="csub">Document TUNNEL_HOSTNAME, and why the domain is never compiled in</span><span class="cdate">2026-10-15</span></li>
+<li><span class="sha">843821a</span><span class="csub">Support a permanent tunnel hostname</span><span class="cdate">2026-10-15</span></li>
+<li><span class="sha">3868b5b</span><span class="csub">Detect a callback URL Shopify was never told about</span><span class="cdate">2026-10-13</span></li>
+<li><span class="sha">b732735</span><span class="csub">Stop the tunnel script leaving a stale API behind</span><span class="cdate">2026-10-13</span></li>
+<li><span class="sha">9c6ba48</span><span class="csub">Keep requested Shopify scopes identical to the app manifest</span><span class="cdate">2026-10-13</span></li>
+<li><span class="sha">f409986</span><span class="csub">Phase 1.4 (M6), UI: the five questions, and what the crawler read</span><span class="cdate">2026-10-12</span></li>
+<li><span class="sha">f9f3dff</span><span class="csub">Phase 1.4 (M6), backend: brand profile and an inspectable crawl</span><span class="cdate">2026-10-12</span></li>
 <li><span class="sha">2ff4f97</span><span class="csub">Midnight becomes the default scheme</span><span class="cdate">2026-10-12</span></li>
 <li><span class="sha">0a3d95b</span><span class="csub">Install the three design skills where Claude Code reads them</span><span class="cdate">2026-10-12</span></li>
 <li><span class="sha">0404fba</span><span class="csub">A real redesign, and the serif bug hiding under it</span><span class="cdate">2026-10-12</span></li>
