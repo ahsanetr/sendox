@@ -18,7 +18,7 @@ export default function MessagesPage() {
         title="Messages"
         description="Drafts written by the Copywriting Agent, and the exact prompt behind each one."
       />
-      <Section>
+      <Section tone="authored">
         <MessageStudio />
       </Section>
     </>

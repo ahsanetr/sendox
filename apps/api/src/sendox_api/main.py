@@ -23,6 +23,7 @@ from sendox_api.routers import (
     sending,
     shopify,
     status,
+    tracking,
     workspaces,
 )
 
@@ -92,6 +93,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(brand.router)
     app.include_router(messages.router)
     app.include_router(sending.router)
+    # Hit by mail clients, not by the web app. Root-level and unversioned:
+    # these URLs live inside emails for years.
+    app.include_router(tracking.router)
     app.include_router(shopify.router)
     app.include_router(shopify.public_router)
 

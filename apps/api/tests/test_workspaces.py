@@ -282,47 +282,62 @@ def test_deleting_an_account_keeps_workspaces_that_others_still_use(
 def test_the_suite_teardown_spares_workspaces_it_did_not_create(
     client: TestClient, settings: Settings
 ) -> None:
-    """A developer's workspace must survive a test run. One did not.
+    """A developer's workspace must survive a test run. Two did not.
 
-    The teardown deletes the suite's `@example.com` users, which cascades their
-    memberships away. It then deleted every memberless tenant — which catches a
-    real workspace whose only member was such an account, and takes its
-    connected Shopify store with it. A live store connection was destroyed that
-    way, by running the tests.
+    The teardown deletes the suite's `@example.com` users, which cascades
+    their memberships away. It then deleted every *memberless* tenant — which
+    catches a real workspace whose only member was such an account, and takes
+    its connected Shopify store with it. A live store connection was destroyed
+    that way, by running the tests.
 
-    This asserts the rule the teardown now follows: tenants that existed before
-    the session started are never deleted, memberless or not.
+    The snapshot added in response did not fix it, and this test was part of
+    why. `memberships` has FORCE'd row-level security, so a session with no
+    tenant context reads it as **empty**, and `NOT EXISTS (SELECT 1 FROM
+    memberships ...)` is therefore true of every tenant that has ever existed.
+    `tenants` carries no RLS to stop the delete landing. So the rule removed
+    everything outside its keep list — and this test, running that statement
+    with a keep list holding only its own tenant, wiped every other workspace
+    in the database on each run. It asserted the guarantee while violating it.
+
+    The teardown no longer asks about memberships. It deletes tenants that
+    were not present when the session started, and nothing else. This asserts
+    both halves of that, and keeps every bystander in the keep list so the
+    test cannot repeat the damage it was written to catch.
     """
     import sqlalchemy as sa
 
     from sendox_api.db import get_sessionmaker
 
     owner = register_and_verify(client, prefix="survivor", workspace_name="Keep Me")
-    tenant_id = first_workspace(client, owner)["id"]
+    survivor_id = first_workspace(client, owner)["id"]
 
-    # Make it memberless, exactly as cascading a deleted user would.
+    # Everything present now stands in for the session-start snapshot.
     with get_sessionmaker(settings)() as session:
-        session.execute(sa.text("DELETE FROM memberships WHERE tenant_id = :t"), {"t": tenant_id})
+        pre_existing = [str(r[0]) for r in session.execute(sa.text("SELECT id FROM tenants"))]
+    assert survivor_id in pre_existing
+
+    # A workspace created after that snapshot is the suite's own litter.
+    newcomer = register_and_verify(client, prefix="newcomer", workspace_name="Throwaway")
+    newcomer_id = first_workspace(client, newcomer)["id"]
+
+    # Make the survivor memberless, exactly as cascading a deleted user would.
+    # Under the old rule this is precisely what condemned it.
+    with get_sessionmaker(settings)() as session:
+        session.execute(sa.text("DELETE FROM memberships WHERE tenant_id = :t"), {"t": survivor_id})
         session.commit()
 
-    # Run the teardown's own statement, with the guard the fixture applies.
+    # The teardown's statement, verbatim.
     with get_sessionmaker(settings)() as session:
         session.execute(
-            sa.text(
-                "DELETE FROM tenants t WHERE NOT EXISTS "
-                "(SELECT 1 FROM memberships m WHERE m.tenant_id = t.id) "
-                "AND t.id <> ALL(:keep)"
-            ),
-            {"keep": [tenant_id]},
+            sa.text("DELETE FROM tenants WHERE id <> ALL(:keep)"),
+            {"keep": pre_existing},
         )
         session.commit()
+        remaining = {str(r[0]) for r in session.execute(sa.text("SELECT id FROM tenants"))}
 
-        survived = session.execute(
-            sa.text("SELECT count(*) FROM tenants WHERE id = :t"), {"t": tenant_id}
-        ).scalar()
-
-    assert survived == 1, "a pre-existing workspace was deleted by the purge"
+    assert survivor_id in remaining, "a pre-existing workspace was deleted by the purge"
+    assert newcomer_id not in remaining, "the suite's own tenant was left behind"
 
     with get_sessionmaker(settings)() as session:
-        session.execute(sa.text("DELETE FROM tenants WHERE id = :t"), {"t": tenant_id})
+        session.execute(sa.text("DELETE FROM tenants WHERE id = :t"), {"t": survivor_id})
         session.commit()

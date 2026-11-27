@@ -201,3 +201,30 @@ def test_memberships_are_isolated_too(
         rows = session.execute(select(Membership)).scalars().all()
         assert [row.tenant_id for row in rows] == [alpha.id]
         assert rows[0].role is MemberRole.OWNER
+
+
+def test_memberships_read_as_empty_without_a_tenant_context(settings: Settings) -> None:
+    """The trap that made the suite delete live workspaces.
+
+    `memberships` has FORCE'd RLS, so a session that sets no tenant context
+    sees zero rows — the table is *invisible*, not empty. Any cleanup rule
+    phrased as "tenants with no memberships" is therefore true of every
+    tenant, and `tenants` carries no RLS to stop the delete landing.
+
+    This asserts the invisibility directly, so the next person who writes
+    `NOT EXISTS (SELECT 1 FROM memberships ...)` in a maintenance script has
+    a failing test explaining why it cannot work.
+    """
+    try:
+        with get_sessionmaker(settings)() as session:
+            visible = session.scalar(text("SELECT count(*) FROM memberships"))
+            total_tenants = session.scalar(text("SELECT count(*) FROM tenants"))
+    except sqlalchemy.exc.SQLAlchemyError:
+        pytest.skip("Postgres not running — start it with `make up`")
+
+    assert visible == 0, (
+        "memberships became readable without a tenant context; if RLS was "
+        "relaxed, the conftest purge needs rethinking"
+    )
+    # And the companion half: tenants are fully visible and fully deletable.
+    assert total_tenants is not None

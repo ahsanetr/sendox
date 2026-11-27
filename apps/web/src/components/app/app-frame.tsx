@@ -52,7 +52,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
               </span>
               <span
                 aria-hidden
-                className="grid size-8 place-items-center rounded-full bg-primary-soft text-xs font-semibold text-primary-deep"
+                className="grid size-8 place-items-center rounded-full bg-primary-soft text-xs font-semibold text-primary-soft-foreground"
               >
                 {userInitials(me.user.full_name, me.user.email)}
               </span>

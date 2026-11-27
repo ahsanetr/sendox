@@ -17,7 +17,7 @@ export default function SendingPage() {
         title="Sending"
         description="Prove to Gmail that mail from your domain is really yours. Nothing can be sent until this is done."
       />
-      <Section>
+      <Section tone="teal">
         <DomainWizard />
       </Section>
     </>

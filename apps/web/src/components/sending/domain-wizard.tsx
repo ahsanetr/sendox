@@ -68,7 +68,7 @@ export function DomainWizard() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="stagger flex flex-col gap-4">
       <Quota data={data} />
 
       <div className="panel p-5">

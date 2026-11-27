@@ -5,27 +5,36 @@
 @custom-variant dark (&:is(.dark *));
 
 /* ---------------------------------------------------------------------------
-   Sendox tokens — taken from the approved design, Sendox-Frontend-Inspo.html.
+   Sendox tokens — the matcha / ink / aqua scheme.
 
-   That file is a ten-screen bundle (dashboard, strategy, message review, brand
-   onboarding, contacts, campaign builder, flows, copilot, insights, login). Its
-   values are read off the markup rather than re-derived, because the point of
-   an approved design is that the product matches it:
+   Three Pantone colours, and the contrast numbers decide how each is used:
 
-     ground  #F8FAFC   cards  #FFFFFF on a #E2E8F0 hairline, 12px radius
-     text    #0F172A   muted  #64748B   secondary #334155 / #475569
-     accent  #4F46E5   link/active #4338CA   active tint #EEF2FF
-     type    Inter, 14px base, h1 26/700 at -0.02em
+     matcha  #8BBE1F  Pantone 10327 C   2.21:1 on white — never text on light
+     ink     #17382B  Pantone 5605 C   12.83:1 on white — every piece of text
+     aqua    #5FE3CD  Pantone 3533 C    1.57:1 on white — never text on light
 
-   One departure, and it is deliberate: the design shows no elevation anywhere —
-   separation is a border and whitespace, never a shadow. The earlier Midnight
-   scheme and the five-way scheme picker are gone; this is the only look, so
-   there is no `data-scheme` attribute and nothing to run before first paint.
+   So matcha and aqua are *fills*, and a fill always carries ink-coloured text:
+   ink on matcha is 5.79:1 and ink on aqua is 8.16:1, both clearing AA for body.
+   That is also what the brand's own Pantone card does — dark green type on the
+   bright blocks, never the reverse.
 
-   Form controls carry a darker edge (#CBD5E1) than panels (#E2E8F0). That is in
-   the design and it is right: a control you can type into should read as a
-   different kind of object from the card it sits on, which is why --input is
-   not --border.
+   The consequence worth stating loudly, because it is the thing a later edit
+   will get wrong: --primary-foreground is the INK, not white. A matcha button
+   with white text is unreadable and looks fine in a screenshot.
+
+     ground  #F5F7F3   cards  #FFFFFF on a #DFE6DC hairline, 12px radius
+     text    #17382B   subtle #44594D   muted #5D6E64
+     action  #8BBE1F with ink on it     active tint #F0F6E2
+     type    Plus Jakarta Sans, 14px base, h1 29/800 at -0.032em
+
+   Separation is still a hairline and whitespace plus a shadow tinted with the
+   canvas hue rather than black — a grey shadow on a green-tinted ground reads
+   as dirt. Form controls keep a darker edge (--input) than panels (--border):
+   a control you type into should read as a different kind of object from the
+   card it sits on.
+
+   Supersedes the indigo scheme taken from Sendox-Frontend-Inspo.html. See the
+   DEVLOG for why, and docs/design-directions/ for the three it was chosen from.
 --------------------------------------------------------------------------- */
 :root {
   color-scheme: light;
@@ -38,74 +47,106 @@
      system stack rather than a second downloaded family. */
   --font-mono-stack: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  --background: #f8fafc;
-  --canvas: #f8fafc;
-  --foreground: #0f172a;
+  --background: #f5f7f3;
+  --canvas: #f5f7f3;
+  --foreground: #17382b;
   --card: #ffffff;
-  --card-foreground: #0f172a;
+  --card-foreground: #17382b;
   --popover: #ffffff;
-  --popover-foreground: #0f172a;
-  --surface-sunken: #f8fafc;
+  --popover-foreground: #17382b;
+  --surface-sunken: #edf1ea;
 
-  --primary: #4f46e5;
-  --primary-foreground: #ffffff;
+  --primary: #8bbe1f;
+  --primary-foreground: #17382b;
   /* The pressed/link step. Buttons darken to this rather than filtering the
      fill, because brightness() on indigo goes grey before it goes dark. */
-  --primary-strong: #4338ca;
-  --primary-deep: #3730a3;
-  --primary-soft: #eef2ff;
-  --primary-soft-foreground: #4338ca;
+  /* The hover step gets BRIGHTER and the pressed step barely darkens.
+     Darkening is the reflex and it is wrong here: the label on this button
+     is the ink, so a darker fill moves toward the text and the label fades.
+     Measured — ink on the rest fill is 5.79:1, on the old hover 4.45:1 and
+     on the old pressed 2.96:1, so the button became unreadable exactly while
+     somebody was clicking it. These two hold 6.51:1 and 5.16:1.
+     Neither is a text colour; `--primary-soft-foreground` is. */
+  --primary-strong: #95c926;
+  --primary-deep: #84b31c;
+  --primary-soft: #f0f6e2;
+  --primary-soft-foreground: #44600f;
   /* The softest indigo wash, used behind AI-written panels in the design. */
-  --primary-wash: #f5f7ff;
+  --primary-wash: #f8fbf1;
 
-  --secondary: #f1f5f9;
-  --secondary-foreground: #0f172a;
-  --accent: #eef2ff;
-  --accent-foreground: #4338ca;
-  --muted: #f1f5f9;
-  --muted-foreground: #64748b;
-  --subtle-foreground: #475569;
+  --secondary: #edf1ea;
+  --secondary-foreground: #17382b;
+  --accent: #e4faf5;
+  --accent-foreground: #0b6350;
+  --muted: #edf1ea;
+  --muted-foreground: #5d6e64;
+  --subtle-foreground: #44594d;
 
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --input: #cbd5e1;
-  --ring: #4f46e5;
+  --border: #dfe6dc;
+  --border-strong: #c6d2c3;
+  --input: #c6d2c3;
+  --ring: #8bbe1f;
 
-  --positive: #16a34a;
-  --positive-soft: #dcfce7;
-  --positive-soft-foreground: #166534;
-  --attention: #d97706;
-  --attention-soft: #fef3c7;
-  --attention-soft-foreground: #92400e;
-  --destructive: #dc2626;
-  --destructive-soft: #fee2e2;
-  --destructive-soft-foreground: #991b1b;
+  /* ── the supporting hues ──────────────────────────────────────────────
+     The three Pantones alone left most screens greyscale: matcha only turns
+     up on buttons and active nav, aqua only on status chips, so a page with
+     neither — the Brand screen — had no colour in it at all.
+
+     `--teal` is the piece that was missing: a dark form of aqua that *can*
+     be text (6.07:1 on white). It gives the aqua side of the palette a voice
+     in labels, icons and section markers, where aqua itself is unusable.
+
+     `--authored` marks what an agent wrote rather than what a person did. It
+     is the one semantic this product has that nothing else expresses, and it
+     earns a colour of its own. Flat, never a gradient. */
+  --teal: #0b6f60;
+  --teal-soft: #e4faf5;
+  --teal-foreground: #ffffff;
+  --authored: #6b3f6e;
+  --authored-soft: #f5eef6;
+
+  --positive: #0b6350;
+  --positive-soft: #e4faf5;
+  --positive-soft-foreground: #0b6350;
+  --attention: #a85a16;
+  --attention-soft: #fbefe3;
+  --attention-soft-foreground: #7d4210;
+  --destructive: #bb3025;
+  --destructive-soft: #fbe9e7;
+  --destructive-soft-foreground: #8c2118;
 
   /* The rail is white in this design, not a dark slab: it is the same surface
      as a card, held apart from the canvas by its right edge alone. */
-  --sidebar: #ffffff;
-  --sidebar-foreground: #334155;
-  --sidebar-primary: #4f46e5;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #eef2ff;
-  --sidebar-accent-foreground: #4338ca;
-  --sidebar-border: #e2e8f0;
-  --sidebar-ring: #4f46e5;
+  --sidebar: #f5f7f3;
+  --sidebar-foreground: #44594d;
+  --sidebar-primary: #8bbe1f;
+  --sidebar-primary-foreground: #17382b;
+  /* The selected item is the matcha itself, not its wash — a pale tint
+     reads as hover, not as "you are here". Ink on it is 5.79:1. */
+  --sidebar-accent: #8bbe1f;
+  --sidebar-accent-foreground: #17382b;
+  --sidebar-border: #dfe6dc;
+  --sidebar-ring: #8bbe1f;
 
   /* The indigo field behind the sign-in argument and the "plan ready" banner. */
-  --brand-deep: #1e1b4b;
-  --brand-deep-raised: #312e81;
+  --brand-deep: #17382b;
+  --brand-deep-raised: #1f4a39;
   --brand-deep-foreground: #ffffff;
-  --brand-deep-muted: #c7d2fe;
+  --brand-deep-muted: #b9d4c7;
 
-  --chart-1: #4f46e5;
-  --chart-2: #10b981;
-  --chart-3: #a5b4fc;
-  --chart-4: #d97706;
-  --chart-5: #64748b;
+  --chart-1: #8bbe1f;
+  --chart-2: #5fe3cd;
+  --chart-3: #17382b;
+  --chart-4: #a85a16;
+  --chart-5: #5d6e64;
 }
 
 @theme inline {
+  --color-teal: var(--teal);
+  --color-teal-soft: var(--teal-soft);
+  --color-teal-foreground: var(--teal-foreground);
+  --color-authored: var(--authored);
+  --color-authored-soft: var(--authored-soft);
   --color-positive: var(--positive);
   --color-positive-soft: var(--positive-soft);
   --color-positive-soft-foreground: var(--positive-soft-foreground);
@@ -186,11 +227,127 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  /* A panel is a white surface on a hairline, 12px — no shadow anywhere in the
-     approved design, so none here. On this ground the border is enough, and a
-     lift under every card is what makes an interface look like a template. */
+  /* A panel is a white surface on a hairline, 12px, with a shadow tinted by
+     the canvas rather than black. A grey shadow over a green-tinted ground
+     reads as dirt; carrying the hue is what makes the lift look like light
+     instead of grime. Kept shallow — it separates the card from the ground,
+     it does not try to float it. */
   .panel {
     @apply rounded-xl border border-border bg-card;
+    box-shadow:
+      0 1px 2px rgba(23, 56, 43, 0.04),
+      0 8px 22px -12px rgba(23, 56, 43, 0.14);
+  }
+
+  /* Pressed feedback. Every button in the app gets it from one rule rather
+     than each component remembering. */
+  button:not(:disabled):active,
+  [role="button"]:not([aria-disabled="true"]):active {
+    transform: scale(0.985);
+  }
+  button,
+  [role="button"] {
+    transition:
+      transform 120ms ease,
+      background-color 200ms ease,
+      border-color 200ms ease,
+      color 200ms ease;
+  }
+
+  /* ── motion ──────────────────────────────────────────────────────────
+     Transform and opacity only, so every one of these is composited and
+     none of them triggers layout. Entry is staggered rather than everything
+     mounting at once: a screen that appears all at the same instant reads as
+     a screenshot, and the stagger is what tells the eye the order to read in.
+
+     The curve is a soft overshoot-free ease-out. Springs look good on a
+     marketing page and feel unserious on a control that sends email.
+  ------------------------------------------------------------------- */
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  /* A bar that is still moving. Used only while a send is in flight — a
+     shimmer on a finished bar is decoration pretending to be status. */
+  @keyframes drift {
+    to {
+      background-position: -200% 0;
+    }
+  }
+
+  .rise {
+    animation: rise 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .fade-in {
+    animation: fade 300ms ease both;
+  }
+
+  /* Children cascade. Eight steps is enough for any column in this app and
+     stops the last card arriving a second after the first. */
+  .stagger > * {
+    animation: rise 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .stagger > *:nth-child(1) { animation-delay: 0ms; }
+  .stagger > *:nth-child(2) { animation-delay: 45ms; }
+  .stagger > *:nth-child(3) { animation-delay: 90ms; }
+  .stagger > *:nth-child(4) { animation-delay: 135ms; }
+  .stagger > *:nth-child(5) { animation-delay: 180ms; }
+  .stagger > *:nth-child(6) { animation-delay: 225ms; }
+  .stagger > *:nth-child(7) { animation-delay: 270ms; }
+  .stagger > *:nth-child(n + 8) { animation-delay: 300ms; }
+
+  /* Meters and progress bars grow to their value instead of appearing at it,
+     so a number that changed is visibly a number that changed. */
+  .meter-fill {
+    transition: width 760ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .in-flight {
+    background-image: linear-gradient(
+      90deg,
+      var(--primary) 0%,
+      var(--accent) 45%,
+      var(--primary) 90%
+    );
+    background-size: 200% 100%;
+    animation: drift 1.5s linear infinite;
+  }
+
+  /* Rows lift a hair under the cursor. Two pixels is enough to register as a
+     response and small enough not to shift the text under the eye. */
+  .lift {
+    transition:
+      transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 180ms ease,
+      box-shadow 180ms ease;
+  }
+  .lift:hover {
+    transform: translateY(-2px);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 
   .row-hover {
@@ -210,8 +367,10 @@
     @apply mx-auto w-full max-w-[77.5rem];
   }
 
-  /* Links read indigo and darken rather than underline, as in the design. */
+  /* Links read in the deep matcha and darken rather than underline. The
+     matcha itself is 2.2:1 on white and unusable as text, so the link colour
+     is the darkened step, never --primary. */
   .prose-link {
-    @apply font-medium text-primary-strong transition-colors hover:text-primary-deep;
+    @apply font-medium text-primary-soft-foreground transition-colors hover:text-foreground;
   }
 }

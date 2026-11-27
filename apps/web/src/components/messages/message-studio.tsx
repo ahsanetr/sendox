@@ -22,6 +22,7 @@ import {
   type MessageDetail,
   type MessageList,
   type PromptRecord,
+  type EngagementDetail,
   type SendRunDetail,
   type ValidationDetail,
   type ValidationFinding,
@@ -90,6 +91,7 @@ export function MessageStudio() {
   const [validation, setValidation] = useState<ValidationDetail | null>(null);
   const [checking, setChecking] = useState(false);
   const [run, setRun] = useState<SendRunDetail | null>(null);
+  const [engagement, setEngagement] = useState<EngagementDetail | null>(null);
   const [sending, setSending] = useState(false);
 
   async function open(messageId: string) {
@@ -99,6 +101,7 @@ export function MessageStudio() {
     setSubjectIndex(0);
     setRender(null);
     setValidation(null);
+    setEngagement(null);
     setTab("copy");
     setSelected(await getMessage(workspaceId, messageId));
     // Separately, and after: a draft that has never been rendered or checked
@@ -111,6 +114,7 @@ export function MessageStudio() {
     setRender(built.render);
     setValidation(checked.validation);
     setRun(dispatched.run);
+    setEngagement(dispatched.engagement);
   }
 
   /** Start a dispatch, or control one that is running.
@@ -143,9 +147,15 @@ export function MessageStudio() {
     if (!workspaceId || !selected) return;
     for (let i = 0; i < 200; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 1500));
-      const latest = (await getSendRun(workspaceId, selected.id)).run;
+      const detail = await getSendRun(workspaceId, selected.id);
+      const latest = detail.run;
       setRun(latest);
-      if (!latest || ["sent", "failed", "stopped", "paused"].includes(latest.status)) return;
+      setEngagement(detail.engagement);
+      if (
+        !latest ||
+        ["sent", "failed", "stopped", "paused"].includes(latest.status)
+      )
+        return;
     }
   }
 
@@ -243,13 +253,17 @@ export function MessageStudio() {
             placeholder="The first cold snap has arrived — write to people who have never bought from us"
             className="h-10 min-w-64 flex-1 rounded-lg border border-input bg-card px-3 outline-none transition placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/25 disabled:opacity-50"
           />
-          <Button onClick={() => void write()} disabled={busy || goal.trim().length < 3}>
+          <Button
+            onClick={() => void write()}
+            disabled={busy || goal.trim().length < 3}
+          >
             {busy ? "Writing…" : "Write a draft"}
           </Button>
         </div>
         <p className="mt-1.5 text-xs text-muted-foreground">
-          The agent reads your brand answers, what it learned from your storefront and
-          your catalogue, then writes. It takes about fifteen seconds.
+          The agent reads your brand answers, what it learned from your
+          storefront and your catalogue, then writes. It takes about fifteen
+          seconds.
         </p>
         {list?.ready === false && (
           <p className="mt-3 rounded-lg bg-attention-soft px-3 py-2 text-[0.8125rem] text-attention-soft-foreground">
@@ -263,13 +277,13 @@ export function MessageStudio() {
         )}
       </div>
 
-      <div className="flex flex-wrap items-start gap-4">
+      <div className="stagger flex flex-wrap items-start gap-4">
         <section
           aria-label="Drafts"
           className="panel min-w-0 flex-[1_1_15rem] overflow-hidden"
           style={{ maxWidth: "20rem" }}
         >
-          <h3 className="border-b border-border bg-surface-sunken px-4 py-3 text-xs font-medium text-muted-foreground">
+          <h3 className="border-b border-border bg-authored-soft px-4 py-3 text-xs font-semibold text-authored">
             Drafts
           </h3>
           {(list?.messages.length ?? 0) === 0 ? (
@@ -284,13 +298,17 @@ export function MessageStudio() {
                     type="button"
                     aria-pressed={selected?.id === message.id}
                     onClick={() => void open(message.id)}
-                    className={`flex w-full cursor-pointer flex-col gap-1 px-4 py-3 text-left transition-colors duration-200 ${
-                      selected?.id === message.id ? "bg-primary-soft" : "hover:bg-surface-sunken"
+                    className={`lift flex w-full cursor-pointer flex-col gap-1 px-4 py-3 text-left ${
+                      selected?.id === message.id
+                        ? "bg-primary-soft shadow-[inset_3px_0_0_var(--primary)]"
+                        : "hover:bg-surface-sunken"
                     }`}
                   >
                     <span className="flex items-center gap-2">
                       <Pill tone="neutral">{message.channel}</Pill>
-                      <Pill tone={message.warnings.length ? "attention" : "accent"}>
+                      <Pill
+                        tone={message.warnings.length ? "attention" : "accent"}
+                      >
                         {message.status}
                       </Pill>
                     </span>
@@ -331,6 +349,7 @@ export function MessageStudio() {
               checking={checking}
               onDecide={(action, note) => void decide(action, note)}
               run={run}
+              engagement={engagement}
               sending={sending}
               onDispatch={(action) => void dispatch(action)}
             />
@@ -346,7 +365,9 @@ export function MessageStudio() {
         )}
       </div>
 
-      {showPrompt && prompt && <PromptPanel record={prompt} onClose={() => setShowPrompt(false)} />}
+      {showPrompt && prompt && (
+        <PromptPanel record={prompt} onClose={() => setShowPrompt(false)} />
+      )}
     </div>
   );
 }
@@ -378,9 +399,16 @@ function Preview({
   ];
 
   return (
-    <section aria-label="Preview" className="panel min-w-0 flex-[999_1_26rem] overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface-sunken px-4 py-2.5">
-        <div role="tablist" aria-label="How to view this draft" className="flex gap-1">
+    <section
+      aria-label="Preview"
+      className="panel min-w-0 flex-[999_1_26rem] overflow-hidden"
+    >
+      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-authored-soft px-4 py-2.5">
+        <div
+          role="tablist"
+          aria-label="How to view this draft"
+          className="flex gap-1"
+        >
           {(
             [
               ["copy", "Copy"],
@@ -395,7 +423,7 @@ function Preview({
               onClick={() => onTab(value)}
               className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 tab === value
-                  ? "bg-primary-soft text-primary-soft-foreground"
+                  ? "bg-primary font-semibold text-primary-foreground"
                   : "text-muted-foreground hover:bg-muted"
               }`}
             >
@@ -403,7 +431,7 @@ function Preview({
             </button>
           ))}
         </div>
-        <Pill tone="accent">
+        <Pill tone="authored">
           <Sparkles className="mr-1 size-3" aria-hidden />
           AI-generated
         </Pill>
@@ -445,7 +473,8 @@ function CopyPreview({
           {brandName} &lt;hello@your-domain&gt;
         </p>
         <p className="mt-1 text-base font-semibold">
-          {message.subject_previews[subjectIndex] ?? message.subject_previews[0]}
+          {message.subject_previews[subjectIndex] ??
+            message.subject_previews[0]}
         </p>
         <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">
           {message.preheader_preview}
@@ -466,7 +495,9 @@ function CopyPreview({
           </span>
         )}
         {message.cta.url && (
-          <p className="mt-2 truncate text-xs text-muted-foreground">{message.cta.url}</p>
+          <p className="mt-2 truncate text-xs text-muted-foreground">
+            {message.cta.url}
+          </p>
         )}
       </div>
     </>
@@ -500,11 +531,14 @@ function EmailPreview({
   if (!render) {
     return (
       <div className="px-5 py-10 text-center">
-        <LayoutTemplate className="mx-auto size-6 text-muted-foreground" aria-hidden />
+        <LayoutTemplate
+          className="mx-auto size-6 text-muted-foreground"
+          aria-hidden
+        />
         <p className="mt-3 text-[0.8125rem] text-muted-foreground">
-          This draft has not been built into an email yet. The Design Agent picks a
-          layout from the three in the library, fills the product blocks from your
-          catalogue and applies your brand styling.
+          This draft has not been built into an email yet. The Design Agent
+          picks a layout from the three in the library, fills the product blocks
+          from your catalogue and applies your brand styling.
         </p>
         <div className="mt-4 flex justify-center">
           <Button onClick={onBuild} disabled={rendering}>
@@ -533,7 +567,7 @@ function EmailPreview({
               onClick={() => setViewport(value)}
               className={`flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 viewport === value
-                  ? "bg-primary-soft text-primary-soft-foreground"
+                  ? "bg-primary font-semibold text-primary-foreground"
                   : "text-muted-foreground hover:bg-muted"
               }`}
             >
@@ -543,8 +577,8 @@ function EmailPreview({
           ))}
         </div>
         <span className="ml-auto text-xs text-muted-foreground">
-          {width}px · {(render.html_bytes / 1024).toFixed(0)}KB · {render.layout.id} v
-          {render.layout.version}
+          {width}px · {(render.html_bytes / 1024).toFixed(0)}KB ·{" "}
+          {render.layout.id} v{render.layout.version}
         </span>
       </div>
       <div className="flex justify-center overflow-auto bg-surface-sunken p-4">
@@ -564,8 +598,8 @@ function EmailPreview({
           email cut off mid-sentence with no explanation reads as a bug in
           the email rather than a bounded preview. */}
       <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
-        Scroll inside the frame to see the rest. It is a sandboxed preview, so it
-        cannot resize itself to the email.
+        Scroll inside the frame to see the rest. It is a sandboxed preview, so
+        it cannot resize itself to the email.
       </p>
     </>
   );
@@ -585,6 +619,7 @@ function Rail({
   checking,
   onDecide,
   run,
+  engagement,
   sending,
   onDispatch,
 }: {
@@ -600,13 +635,14 @@ function Rail({
   checking: boolean;
   onDecide: (action: "check" | "approve" | "reject", note?: string) => void;
   run: SendRunDetail | null;
+  engagement: EngagementDetail | null;
   sending: boolean;
   onDispatch: (action: "start" | "pause" | "resume" | "stop") => void;
 }) {
   return (
     <aside
       aria-label="Checks and sources"
-      className="flex min-w-0 flex-[1_1_18rem] flex-col gap-4"
+      className="stagger flex min-w-0 flex-[1_1_18rem] flex-col gap-4"
       style={{ maxWidth: "24rem" }}
     >
       {/* First in the rail, because it answers the reviewer's first question.
@@ -619,6 +655,7 @@ function Rail({
         checking={checking}
         onDecide={onDecide}
         run={run}
+        engagement={engagement}
         sending={sending}
         onDispatch={onDispatch}
       />
@@ -673,7 +710,10 @@ function Rail({
             </p>
             <ul className="mt-1 flex flex-col gap-1">
               {message.sources.map((source) => (
-                <li key={source} className="truncate text-xs text-subtle-foreground">
+                <li
+                  key={source}
+                  className="truncate text-xs text-subtle-foreground"
+                >
                   {source}
                 </li>
               ))}
@@ -697,16 +737,23 @@ function Rail({
 }
 
 /** What the model was given, in full. The M8 exit criterion made visible. */
-function PromptPanel({ record, onClose }: { record: PromptRecord; onClose: () => void }) {
+function PromptPanel({
+  record,
+  onClose,
+}: {
+  record: PromptRecord;
+  onClose: () => void;
+}) {
   const { retrieval } = record;
   return (
     <section aria-label="The prompt" className="panel overflow-hidden">
-      <div className="flex flex-wrap items-center gap-3 border-b border-border bg-surface-sunken px-4 py-3">
+      <div className="flex flex-wrap items-center gap-3 border-b border-border bg-teal-soft px-4 py-3">
         <h3 className="text-[0.8125rem] font-semibold">
           Prompt · {record.template.id} v{record.template.version}
         </h3>
         <span className="text-xs text-muted-foreground">
-          {record.tokens.input.toLocaleString()} in / {record.tokens.output.toLocaleString()} out
+          {record.tokens.input.toLocaleString()} in /{" "}
+          {record.tokens.output.toLocaleString()} out
           {" · "}
           estimated {record.tokens.estimated.toLocaleString()} of a{" "}
           {(record.tokens.budget ?? 0).toLocaleString()} budget
@@ -724,11 +771,14 @@ function PromptPanel({ record, onClose }: { record: PromptRecord; onClose: () =>
       <div className="grid gap-4 p-4 lg:grid-cols-[18rem_1fr]">
         <div className="flex flex-col gap-3">
           <div>
-            <p className="text-xs font-medium text-muted-foreground">Retrieved</p>
+            <p className="text-xs font-medium text-muted-foreground">
+              Retrieved
+            </p>
             <p className="mt-1 text-[0.8125rem]">
               {retrieval.kept} of {retrieval.considered} chunks cleared the{" "}
               {retrieval.threshold} similarity floor
-              {retrieval.below_threshold > 0 && `, ${retrieval.below_threshold} did not`}
+              {retrieval.below_threshold > 0 &&
+                `, ${retrieval.below_threshold} did not`}
               {retrieval.duplicate_sources > 0 &&
                 `, ${retrieval.duplicate_sources} dropped as duplicate sources`}
               .
@@ -737,10 +787,12 @@ function PromptPanel({ record, onClose }: { record: PromptRecord; onClose: () =>
           <ul className="flex flex-col gap-1.5">
             {retrieval.chunks.map((chunk) => (
               <li key={chunk.id} className="flex items-baseline gap-2 text-xs">
-                <span className="tabular font-semibold text-primary-strong">
+                <span className="tabular font-semibold text-primary-soft-foreground">
                   {chunk.similarity.toFixed(2)}
                 </span>
-                <span className="truncate text-subtle-foreground">{chunk.source}</span>
+                <span className="truncate text-subtle-foreground">
+                  {chunk.source}
+                </span>
               </li>
             ))}
           </ul>
@@ -751,7 +803,10 @@ function PromptPanel({ record, onClose }: { record: PromptRecord; onClose: () =>
               </p>
               <ul className="mt-1 flex flex-col gap-1">
                 {record.trimmed.map((chunk) => (
-                  <li key={chunk.id} className="truncate text-xs text-muted-foreground">
+                  <li
+                    key={chunk.id}
+                    className="truncate text-xs text-muted-foreground"
+                  >
                     {chunk.similarity.toFixed(2)} · {chunk.source}
                   </li>
                 ))}
@@ -786,7 +841,6 @@ function Block({ label, text }: { label: string; text: string }) {
   );
 }
 
-
 /** Which layout, who chose it, why, and what it was styled with.
  *
  *  "Who chose it" leads because it changes how the rest reads. A layout the
@@ -818,9 +872,14 @@ function LayoutPanel({
         <LayoutTemplate className="size-4 text-muted-foreground" aria-hidden />
         <h3 className="text-[0.8125rem] font-semibold">
           {render.layout.id}
-          <span className="font-normal text-muted-foreground"> v{render.layout.version}</span>
+          <span className="font-normal text-muted-foreground">
+            {" "}
+            v{render.layout.version}
+          </span>
         </h3>
-        {render.confidence && <Pill tone="neutral">{render.confidence} confidence</Pill>}
+        {render.confidence && (
+          <Pill tone="neutral">{render.confidence} confidence</Pill>
+        )}
       </div>
       <p className="mt-2 text-xs text-muted-foreground">{chose}</p>
       {render.reason && (
@@ -836,7 +895,10 @@ function LayoutPanel({
           </p>
           <ul className="mt-1 flex flex-col gap-1">
             {render.products.map((product) => (
-              <li key={product.title} className="truncate text-xs text-subtle-foreground">
+              <li
+                key={product.title}
+                className="truncate text-xs text-subtle-foreground"
+              >
                 {product.title} · {product.price}
               </li>
             ))}
@@ -844,22 +906,36 @@ function LayoutPanel({
         </>
       )}
 
-      <p className="mt-3 text-xs font-medium text-muted-foreground">Brand styling</p>
-      <div className="mt-1 flex items-center gap-2 text-xs text-subtle-foreground">
-        <span
-          aria-hidden
-          className="inline-block size-4 rounded border border-border"
-          style={{ background: styling.primary }}
-        />
-        <span>
-          {styling.primary}{" "}
-          {styling.sources.primary === "merchant" ? "from your brand" : "our default"}
-          {" · "}
-          {styling.cta_contrast.toFixed(1)}:1 on the button
-        </span>
-      </div>
+      {/* Absent on a render the Design Agent did not write — the column's
+          default is an empty object. A provenance caption is not worth
+          taking the page down for, so it simply does not appear. */}
+      {styling.primary && (
+        <>
+          <p className="mt-3 text-xs font-medium text-muted-foreground">
+            Brand styling
+          </p>
+          <div className="mt-1 flex items-center gap-2 text-xs text-subtle-foreground">
+            <span
+              aria-hidden
+              className="inline-block size-4 rounded border border-border"
+              style={{ background: styling.primary }}
+            />
+            <span>
+              {styling.primary}{" "}
+              {styling.sources?.primary === "merchant"
+                ? "from your brand"
+                : "our default"}
+              {styling.cta_contrast !== undefined &&
+                ` · ${styling.cta_contrast.toFixed(1)}:1 on the button`}
+            </span>
+          </div>
+        </>
+      )}
 
-      <label htmlFor="layout-override" className="mt-4 block text-xs font-medium text-muted-foreground">
+      <label
+        htmlFor="layout-override"
+        className="mt-4 block text-xs font-medium text-muted-foreground"
+      >
         Build it again with
       </label>
       <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -917,6 +993,7 @@ function ValidationPanel({
   checking,
   onDecide,
   run,
+  engagement,
   sending,
   onDispatch,
 }: {
@@ -926,6 +1003,7 @@ function ValidationPanel({
   checking: boolean;
   onDecide: (action: "check" | "approve" | "reject", note?: string) => void;
   run: SendRunDetail | null;
+  engagement: EngagementDetail | null;
   sending: boolean;
   onDispatch: (action: "start" | "pause" | "resume" | "stop") => void;
 }) {
@@ -950,9 +1028,13 @@ function ValidationPanel({
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-[0.8125rem] font-semibold">Checks</h3>
         {validation && (
-          <Pill tone={verdictTone[validation.verdict]}>{verdictLabel[validation.verdict]}</Pill>
+          <Pill tone={verdictTone[validation.verdict]}>
+            {verdictLabel[validation.verdict]}
+          </Pill>
         )}
-        {message.status !== "draft" && <Pill tone="neutral">{message.status}</Pill>}
+        {message.status !== "draft" && (
+          <Pill tone="neutral">{message.status}</Pill>
+        )}
       </div>
 
       {!validation ? (
@@ -972,16 +1054,22 @@ function ValidationPanel({
         <>
           {validation.findings.length === 0 ? (
             <p className="mt-2 flex gap-2 text-[0.8125rem] text-subtle-foreground">
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-positive" aria-hidden />
+              <CheckCircle2
+                className="mt-0.5 size-4 shrink-0 text-positive"
+                aria-hidden
+              />
               <span>
-                Every claim in this email is backed by your catalogue or your own
-                pages, and nothing in it reads as spam.
+                Every claim in this email is backed by your catalogue or your
+                own pages, and nothing in it reads as spam.
               </span>
             </p>
           ) : (
             <ul className="mt-2 flex flex-col gap-3">
               {validation.findings.map((finding, index) => (
-                <FindingRow key={`${finding.check}-${index}`} finding={finding} />
+                <FindingRow
+                  key={`${finding.check}-${index}`}
+                  finding={finding}
+                />
               ))}
             </ul>
           )}
@@ -993,7 +1081,8 @@ function ValidationPanel({
               htmlFor="decision-note"
               className="block text-xs font-medium text-muted-foreground"
             >
-              Why? {/* Optional on approval, and the most useful text here on
+              Why?{" "}
+              {/* Optional on approval, and the most useful text here on
                         rejection: it is the only signal the agents get about
                         what a person would not put their name to. */}
             </label>
@@ -1012,10 +1101,18 @@ function ValidationPanel({
               >
                 Approve
               </Button>
-              <Button variant="quiet" onClick={() => onDecide("reject", note)} disabled={checking}>
+              <Button
+                variant="quiet"
+                onClick={() => onDecide("reject", note)}
+                disabled={checking}
+              >
                 Reject
               </Button>
-              <Button variant="quiet" onClick={() => onDecide("check")} disabled={checking}>
+              <Button
+                variant="quiet"
+                onClick={() => onDecide("check")}
+                disabled={checking}
+              >
                 {checking ? "Checking…" : "Check again"}
               </Button>
             </div>
@@ -1034,6 +1131,7 @@ function ValidationPanel({
           <DispatchPanel
             approved={message.status === "approved"}
             run={run}
+            engagement={engagement}
             sending={sending}
             onDispatch={onDispatch}
           />
@@ -1048,8 +1146,13 @@ function ValidationPanel({
           <ul className="mt-1.5 flex flex-col gap-2">
             {agentNotes.map((warning) => (
               <li key={warning} className="flex gap-2 text-xs">
-                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-attention" aria-hidden />
-                <span className="leading-snug text-subtle-foreground">{warning}</span>
+                <AlertTriangle
+                  className="mt-0.5 size-3.5 shrink-0 text-attention"
+                  aria-hidden
+                />
+                <span className="leading-snug text-subtle-foreground">
+                  {warning}
+                </span>
               </li>
             ))}
           </ul>
@@ -1080,14 +1183,22 @@ function FindingRow({ finding }: { finding: ValidationFinding }) {
     <li className="flex gap-2">
       <Icon className={`mt-0.5 size-4 shrink-0 ${tone}`} aria-hidden />
       <div className="min-w-0">
-        <p className="text-[0.8125rem] leading-snug font-medium">{finding.summary}</p>
+        <p className="text-[0.8125rem] leading-snug font-medium">
+          {finding.summary}
+        </p>
+        {/* The quote is a sentence from the email, not a machine value.
+            Monospace made the brand's own copy look like a stack trace; mono
+            is for ids, hex codes and DNS records, never for something a
+            person wrote. Set apart by a rule and italics instead. */}
         {finding.quote && (
-          <p className="mt-0.5 truncate font-mono text-xs text-subtle-foreground">
+          <p className="mt-1 border-l-2 border-attention/40 pl-2.5 text-xs leading-relaxed text-subtle-foreground italic">
             “{finding.quote}”
           </p>
         )}
         {finding.detail && (
-          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{finding.detail}</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+            {finding.detail}
+          </p>
         )}
       </div>
     </li>
@@ -1119,13 +1230,15 @@ function Confidence({ validation }: { validation: ValidationDetail }) {
       <ul className="mt-1.5 flex flex-col gap-1.5">
         {rows.map(([label, score, weight]) => (
           <li key={label} className="flex items-center gap-2 text-xs">
-            <span className="w-28 shrink-0 text-subtle-foreground">{label}</span>
+            <span className="w-28 shrink-0 text-subtle-foreground">
+              {label}
+            </span>
             <span
               aria-hidden
               className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"
             >
               <span
-                className="block h-full rounded-full bg-primary"
+                className="meter-fill block h-full rounded-full bg-primary"
                 style={{ width: `${Math.round(score * 100)}%` }}
               />
             </span>
@@ -1144,7 +1257,6 @@ function Confidence({ validation }: { validation: ValidationDetail }) {
   );
 }
 
-
 /** Starting a send, and stopping one (M16 FE-7).
  *
  *  Only appears once the message is approved, because until then there is
@@ -1160,11 +1272,13 @@ function Confidence({ validation }: { validation: ValidationDetail }) {
 function DispatchPanel({
   approved,
   run,
+  engagement,
   sending,
   onDispatch,
 }: {
   approved: boolean;
   run: SendRunDetail | null;
+  engagement: EngagementDetail | null;
   sending: boolean;
   onDispatch: (action: "start" | "pause" | "resume" | "stop") => void;
 }) {
@@ -1184,8 +1298,8 @@ function DispatchPanel({
       <div className="mt-4 border-t border-border pt-3">
         <p className="text-xs font-medium text-muted-foreground">Send</p>
         <p className="mt-1 text-[0.8125rem] text-subtle-foreground">
-          Goes to every contact who has consented to email, from your authenticated
-          domain, at the rate Amazon allows.
+          Goes to every contact who has consented to email, from your
+          authenticated domain, at the rate Amazon allows.
         </p>
         <div className="mt-2">
           <Button onClick={() => onDispatch("start")} disabled={sending}>
@@ -1213,9 +1327,12 @@ function DispatchPanel({
         </span>
       </div>
 
-      <span aria-hidden className="mt-2 block h-1.5 overflow-hidden rounded-full bg-muted">
+      <span
+        aria-hidden
+        className="mt-2 block h-1.5 overflow-hidden rounded-full bg-muted"
+      >
         <span
-          className="block h-full rounded-full bg-primary transition-[width] duration-500"
+          className={`meter-fill block h-full rounded-full ${live ? "in-flight" : "bg-primary"}`}
           style={{ width: `${percent}%` }}
         />
       </span>
@@ -1227,20 +1344,32 @@ function DispatchPanel({
             {run.suppressed} skipped
           </li>
         )}
-        {run.failed > 0 && <li className="text-destructive">{run.failed} failed</li>}
+        {run.failed > 0 && (
+          <li className="text-destructive">{run.failed} failed</li>
+        )}
       </ul>
 
       {run.stop_reason && (
-        <p className="mt-1.5 text-xs text-attention-soft-foreground">{run.stop_reason}</p>
+        <p className="mt-1.5 text-xs text-attention-soft-foreground">
+          {run.stop_reason}
+        </p>
       )}
 
       <div className="mt-3 flex flex-wrap gap-2">
         {live && (
           <>
-            <Button variant="quiet" onClick={() => onDispatch("pause")} disabled={sending}>
+            <Button
+              variant="quiet"
+              onClick={() => onDispatch("pause")}
+              disabled={sending}
+            >
               Pause
             </Button>
-            <Button variant="quiet" onClick={() => onDispatch("stop")} disabled={sending}>
+            <Button
+              variant="quiet"
+              onClick={() => onDispatch("stop")}
+              disabled={sending}
+            >
               <Square className="mr-2 size-3.5" aria-hidden />
               Stop
             </Button>
@@ -1251,7 +1380,11 @@ function DispatchPanel({
             <Button onClick={() => onDispatch("resume")} disabled={sending}>
               Resume
             </Button>
-            <Button variant="quiet" onClick={() => onDispatch("stop")} disabled={sending}>
+            <Button
+              variant="quiet"
+              onClick={() => onDispatch("stop")}
+              disabled={sending}
+            >
               Stop for good
             </Button>
           </>
@@ -1260,10 +1393,111 @@ function DispatchPanel({
 
       {run.status === "paused" && (
         <p className="mt-2 text-xs text-muted-foreground">
-          Paused keeps the queue. Stopping cancels everyone still waiting and cannot
-          be resumed.
+          Paused keeps the queue. Stopping cancels everyone still waiting and
+          cannot be resumed.
         </p>
       )}
+
+      {engagement && engagement.delivered > 0 && (
+        <Engagement report={engagement} />
+      )}
+    </div>
+  );
+}
+
+/** What the recipients did (M17).
+ *
+ *  Three figures, and the third is the one most products hide. Opens and
+ *  clicks are counted per person, not per event; the machine traffic — image
+ *  proxies and mail scanners fetching the pixel on delivery — is shown as its
+ *  own line rather than added to the open rate, because including it inflates
+ *  the number by an amount that depends on which mail clients this particular
+ *  audience uses. A merchant comparing two campaigns would be comparing their
+ *  subscribers' phones.
+ *
+ *  Nothing appears until something has been delivered. A row of 0% on a
+ *  campaign sent ninety seconds ago reads as a failure rather than as a
+ *  measurement that has not happened yet.
+ */
+function Engagement({ report }: { report: EngagementDetail }) {
+  const percent = (value: number) => `${Math.round(value * 100)}%`;
+
+  return (
+    <div className="mt-4 border-t border-border pt-3">
+      <p className="text-xs font-medium text-muted-foreground">Engagement</p>
+
+      {/* Two columns, not three. The rail is about 300px wide and a third
+          card turns "Click to open" into four wrapped lines. That figure is
+          a sentence rather than a tile, which also suits it: it is the one
+          rate whose denominator has to be said out loud. */}
+      <dl className="mt-2 grid grid-cols-2 gap-2">
+        <Figure
+          label="Opened"
+          value={percent(report.open_rate)}
+          detail={`${report.openers} of ${report.delivered}`}
+        />
+        <Figure
+          label="Clicked"
+          value={percent(report.click_rate)}
+          detail={`${report.clickers} ${report.clickers === 1 ? "person" : "people"}`}
+        />
+      </dl>
+
+      {report.openers > 0 && (
+        <p className="mt-2 text-xs text-subtle-foreground">
+          <span className="tabular font-semibold">
+            {percent(report.click_to_open)}
+          </span>{" "}
+          of the people who opened it clicked something.
+        </p>
+      )}
+
+      {report.machine_opens > 0 && (
+        <p className="mt-1.5 text-xs text-muted-foreground">
+          A further {report.machine_opens}{" "}
+          {report.machine_opens === 1 ? "open" : "opens"} came from a mail
+          provider loading images by itself, which Apple Mail and Gmail do
+          before anyone reads the message. Not counted above.
+        </p>
+      )}
+
+      {report.links.length > 0 && (
+        <ul className="stagger mt-3 flex flex-col gap-1.5 border-t border-border pt-2.5">
+          {report.links.map((link) => (
+            <li
+              key={link.position}
+              className="flex items-baseline gap-2 text-[0.8125rem]"
+            >
+              <span className="tabular w-6 shrink-0 text-right font-semibold text-teal">
+                {link.people}
+              </span>
+              <span className="min-w-0 flex-1 truncate" title={link.url}>
+                {link.label || link.url}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function Figure({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+}) {
+  return (
+    <div className="rounded-lg bg-surface-sunken px-2.5 py-2">
+      <dt className="text-[0.6875rem] font-medium tracking-[0.02em] text-muted-foreground uppercase">
+        {label}
+      </dt>
+      <dd className="tabular mt-0.5 text-lg leading-none font-bold">{value}</dd>
+      <dd className="mt-1 text-[0.6875rem] text-muted-foreground">{detail}</dd>
     </div>
   );
 }

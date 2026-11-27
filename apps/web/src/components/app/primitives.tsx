@@ -30,23 +30,52 @@ export function Figures({
   );
 }
 
+/** Each section heading carries a short coloured rule.
+ *
+ *  Without it the palette only reached screens that happen to have a button
+ *  or a status chip on them, and a page like Brand — which has neither — came
+ *  out greyscale. The marker is the cheapest place to put colour that is
+ *  structural rather than decorative: it marks where a section starts, which
+ *  is a thing the eye wants anyway.
+ *
+ *  `tone` is the section's kind, not a free choice of colour. Leaving it
+ *  unset gives the default, so no caller has to think about it.
+ */
 export function Section({
   title,
   description,
   action,
+  tone = "primary",
   children,
 }: {
   title?: string;
   description?: string;
   action?: ReactNode;
+  tone?: "primary" | "teal" | "authored" | "attention" | "neutral";
   children: ReactNode;
 }) {
+  const marker = {
+    primary: "bg-primary",
+    teal: "bg-teal",
+    authored: "bg-authored",
+    attention: "bg-attention",
+    neutral: "bg-border-strong",
+  }[tone];
+
   return (
     <section className="px-8 pt-6">
       {(title || description || action) && (
         <div className="mb-3.5 flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">
-            {title && <h2 className="text-base font-semibold">{title}</h2>}
+            {title && (
+              <h2 className="flex items-center gap-2.5 text-base font-semibold">
+                <span
+                  aria-hidden
+                  className={`inline-block h-[1.0625rem] w-[3px] shrink-0 rounded-full ${marker}`}
+                />
+                {title}
+              </h2>
+            )}
             {description && (
               <p className="max-w-prose text-[0.8125rem] leading-relaxed text-muted-foreground">
                 {description}
@@ -79,8 +108,8 @@ export function EmptyState({
 }) {
   return (
     <div className="panel flex flex-col items-center px-8 py-12 text-center">
-      <div className="grid size-12 place-items-center rounded-xl bg-primary-soft">
-        <Icon className="size-5 text-primary-strong" aria-hidden strokeWidth={2} />
+      <div className="grid size-12 place-items-center rounded-xl bg-teal-soft">
+        <Icon className="size-5 text-teal" aria-hidden strokeWidth={2} />
       </div>
       <p className="mt-4 font-semibold">{headline}</p>
       <p className="mt-1.5 max-w-sm leading-relaxed text-muted-foreground">{body}</p>
@@ -95,7 +124,7 @@ export function Pill({
   tone = "neutral",
   children,
 }: {
-  tone?: "neutral" | "positive" | "attention" | "critical" | "accent";
+  tone?: "neutral" | "positive" | "attention" | "critical" | "accent" | "teal" | "authored";
   children: ReactNode;
 }) {
   const tones = {
@@ -104,6 +133,8 @@ export function Pill({
     attention: "bg-attention-soft text-attention-soft-foreground",
     critical: "bg-destructive-soft text-destructive-soft-foreground",
     accent: "bg-primary-soft text-primary-soft-foreground",
+    teal: "bg-teal-soft text-teal",
+    authored: "bg-authored-soft text-authored",
   } as const;
   return (
     <span

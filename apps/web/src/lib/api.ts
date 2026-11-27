@@ -170,7 +170,8 @@ export const getReadiness = () => request<Readiness>("/health/ready");
 
 export const getBuildStatus = () => request<BuildStatus>("/status/modules");
 
-export const getDatabaseStatus = () => request<DatabaseStatus>("/status/database");
+export const getDatabaseStatus = () =>
+  request<DatabaseStatus>("/status/database");
 
 export const renderSampleEmail = (mjml?: string) =>
   request<RenderResult>("/dev/mjml/render", {
@@ -206,7 +207,6 @@ export const enqueuePing = (payload: string) =>
 
 export const getTask = (taskId: string) =>
   request<TaskResult>(`/dev/tasks/${taskId}`);
-
 
 // ------------------------------------------------------------------ accounts
 
@@ -268,7 +268,11 @@ export const register = (body: {
   password: string;
   full_name?: string;
   workspace_name?: string;
-}) => request<RegisterResult>("/auth/register", { method: "POST", body: JSON.stringify(body) });
+}) =>
+  request<RegisterResult>("/auth/register", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 
 export const verifyEmail = (token: string) =>
   request<{ user: Me["user"] }>("/auth/verify-email", {
@@ -282,13 +286,15 @@ export const login = (email: string, password: string) =>
     body: JSON.stringify({ email, password }),
   });
 
-export const logout = () => request<{ status: string }>("/auth/logout", { method: "POST" });
+export const logout = () =>
+  request<{ status: string }>("/auth/logout", { method: "POST" });
 
 export const deleteAccount = () =>
-  request<{ status: string; workspaces_deleted: number; memberships_removed: number }>(
-    "/auth/me",
-    { method: "DELETE" },
-  );
+  request<{
+    status: string;
+    workspaces_deleted: number;
+    memberships_removed: number;
+  }>("/auth/me", { method: "DELETE" });
 
 // ---------------------------------------------------------------- workspaces
 
@@ -307,7 +313,8 @@ export const updateWorkspace = (
     body: JSON.stringify(body),
   });
 
-export const getMembers = (id: string) => request<Member[]>(`/workspaces/${id}/members`);
+export const getMembers = (id: string) =>
+  request<Member[]>(`/workspaces/${id}/members`);
 
 export const setMemberRole = (id: string, userId: string, role: MemberRole) =>
   request<{ status: string }>(`/workspaces/${id}/members/${userId}`, {
@@ -316,7 +323,9 @@ export const setMemberRole = (id: string, userId: string, role: MemberRole) =>
   });
 
 export const removeMember = (id: string, userId: string) =>
-  request<{ status: string }>(`/workspaces/${id}/members/${userId}`, { method: "DELETE" });
+  request<{ status: string }>(`/workspaces/${id}/members/${userId}`, {
+    method: "DELETE",
+  });
 
 export const getInvitations = (id: string) =>
   request<Invitation[]>(`/workspaces/${id}/invitations`);
@@ -328,19 +337,28 @@ export const inviteMember = (id: string, email: string, role: MemberRole) =>
   );
 
 export const acceptInvitation = (token: string) =>
-  request<{ status: string; workspace: { id: string; name: string }; role: MemberRole }>(
-    "/invitations/accept",
-    { method: "POST", body: JSON.stringify({ token }) },
-  );
+  request<{
+    status: string;
+    workspace: { id: string; name: string };
+    role: MemberRole;
+  }>("/invitations/accept", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
 
 export const previewInvitation = (token: string) =>
-  request<{ email: string; role: MemberRole; workspace: string | null; expires_at: string }>(
-    "/invitations/preview",
-    { method: "POST", body: JSON.stringify({ token }) },
-  );
+  request<{
+    email: string;
+    role: MemberRole;
+    workspace: string | null;
+    expires_at: string;
+  }>("/invitations/preview", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
 
-export const getAudit = (id: string) => request<AuditEntry[]>(`/workspaces/${id}/audit`);
-
+export const getAudit = (id: string) =>
+  request<AuditEntry[]>(`/workspaces/${id}/audit`);
 
 // -------------------------------------------------------------------- Shopify
 
@@ -402,7 +420,6 @@ export const syncShopifyStore = (workspaceId: string, storeId: string) =>
 export const getImportedData = (workspaceId: string) =>
   request<ImportedData>(`/workspaces/${workspaceId}/shopify/data`);
 
-
 // ---------------------------------------------------------------- Brand (M6)
 
 export type BrandTone = "warm" | "playful" | "direct" | "luxury" | "technical";
@@ -425,7 +442,12 @@ export type BrandProfile = {
 export type BrandProfilePatch = Partial<
   Pick<
     BrandProfile,
-    "what_you_sell" | "audience" | "tone" | "never_say" | "voice_notes" | "logo_url"
+    | "what_you_sell"
+    | "audience"
+    | "tone"
+    | "never_say"
+    | "voice_notes"
+    | "logo_url"
   >
 > & { brand_colors?: string[] };
 
@@ -449,7 +471,10 @@ export type BrandPages = {
 export const getBrandProfile = (workspaceId: string) =>
   request<BrandProfile>(`/workspaces/${workspaceId}/brand/profile`);
 
-export const saveBrandProfile = (workspaceId: string, patch: BrandProfilePatch) =>
+export const saveBrandProfile = (
+  workspaceId: string,
+  patch: BrandProfilePatch,
+) =>
   request<{ complete: boolean; completed_at: string | null }>(
     `/workspaces/${workspaceId}/brand/profile`,
     { method: "PUT", body: JSON.stringify(patch) },
@@ -473,14 +498,18 @@ export const setBrandPageExcluded = (
     { method: "POST", body: JSON.stringify({ excluded }) },
   );
 
-
 // ------------------------------------------------- Brand analysis (M7 FE-4/5)
 
 export type BrandAnalysisBody = {
   positioning?: string | null;
   sells?: string[];
   does_not_sell?: string[];
-  price_positioning?: { summary?: string; low?: number; high?: number; typical?: number };
+  price_positioning?: {
+    summary?: string;
+    low?: number;
+    high?: number;
+    typical?: number;
+  };
   product_themes?: string[];
   audience?: string | null;
   tone?: string | null;
@@ -548,7 +577,13 @@ export type MessageWarning = string;
 
 export type MessageSummary = {
   id: string;
-  status: "draft" | "validating" | "needs_review" | "approved" | "rejected" | "failed";
+  status:
+    | "draft"
+    | "validating"
+    | "needs_review"
+    | "approved"
+    | "rejected"
+    | "failed";
   channel: "email" | "sms" | "whatsapp";
   goal: string;
   subject: string | null;
@@ -628,7 +663,12 @@ export type PromptRecord = {
   prompt: string;
   response: string;
   model: string;
-  tokens: { estimated: number; budget: number | null; input: number; output: number };
+  tokens: {
+    estimated: number;
+    budget: number | null;
+    input: number;
+    output: number;
+  };
   latency_ms: number;
   retrieval: {
     query: string;
@@ -652,7 +692,9 @@ export const getMessage = (workspaceId: string, messageId: string) =>
   request<MessageDetail>(`/workspaces/${workspaceId}/messages/${messageId}`);
 
 export const getMessagePrompt = (workspaceId: string, messageId: string) =>
-  request<PromptRecord>(`/workspaces/${workspaceId}/messages/${messageId}/prompt`);
+  request<PromptRecord>(
+    `/workspaces/${workspaceId}/messages/${messageId}/prompt`,
+  );
 
 export const writeMessage = (
   workspaceId: string,
@@ -689,14 +731,21 @@ export type EmailRenderDetail = {
   text: string;
   mjml: string;
   html_bytes: number;
+  /** What the Design Agent applied, with provenance.
+   *
+   *  Every field is optional because the column's default is an empty object:
+   *  a render written by anything other than the designer — a fixture, a
+   *  migration, a future caller — has no styling, and a type that promised
+   *  otherwise took the whole Messages page down with it.
+   */
   styling: {
-    brand_name: string;
-    primary: string;
-    primary_text: string;
-    logo_url: string | null;
-    font_stack: string;
-    sources: Record<string, string>;
-    cta_contrast: number;
+    brand_name?: string;
+    primary?: string;
+    primary_text?: string;
+    logo_url?: string | null;
+    font_stack?: string;
+    sources?: Record<string, string>;
+    cta_contrast?: number;
   };
   products: RenderedProduct[];
   warnings: string[];
@@ -709,11 +758,18 @@ export const getRender = (workspaceId: string, messageId: string) =>
     `/workspaces/${workspaceId}/messages/${messageId}/render`,
   );
 
-export const renderMessage = (workspaceId: string, messageId: string, layout?: string) =>
-  request<EmailRenderDetail>(`/workspaces/${workspaceId}/messages/${messageId}/render`, {
-    method: "POST",
-    body: JSON.stringify({ layout: layout ?? null }),
-  });
+export const renderMessage = (
+  workspaceId: string,
+  messageId: string,
+  layout?: string,
+) =>
+  request<EmailRenderDetail>(
+    `/workspaces/${workspaceId}/messages/${messageId}/render`,
+    {
+      method: "POST",
+      body: JSON.stringify({ layout: layout ?? null }),
+    },
+  );
 
 /* --------------------------------------------------------------- validation
  *
@@ -771,21 +827,38 @@ export const getValidation = (workspaceId: string, messageId: string) =>
   );
 
 export const validateMessage = (workspaceId: string, messageId: string) =>
-  request<ValidationDetail>(`/workspaces/${workspaceId}/messages/${messageId}/validation`, {
-    method: "POST",
-  });
+  request<ValidationDetail>(
+    `/workspaces/${workspaceId}/messages/${messageId}/validation`,
+    {
+      method: "POST",
+    },
+  );
 
-export const approveMessage = (workspaceId: string, messageId: string, note = "") =>
-  request<ValidationDetail>(`/workspaces/${workspaceId}/messages/${messageId}/approve`, {
-    method: "POST",
-    body: JSON.stringify({ note }),
-  });
+export const approveMessage = (
+  workspaceId: string,
+  messageId: string,
+  note = "",
+) =>
+  request<ValidationDetail>(
+    `/workspaces/${workspaceId}/messages/${messageId}/approve`,
+    {
+      method: "POST",
+      body: JSON.stringify({ note }),
+    },
+  );
 
-export const rejectMessage = (workspaceId: string, messageId: string, note = "") =>
-  request<ValidationDetail>(`/workspaces/${workspaceId}/messages/${messageId}/reject`, {
-    method: "POST",
-    body: JSON.stringify({ note }),
-  });
+export const rejectMessage = (
+  workspaceId: string,
+  messageId: string,
+  note = "",
+) =>
+  request<ValidationDetail>(
+    `/workspaces/${workspaceId}/messages/${messageId}/reject`,
+    {
+      method: "POST",
+      body: JSON.stringify({ note }),
+    },
+  );
 
 /* ---------------------------------------------------------------- sending
  *
@@ -856,6 +929,41 @@ export type SendRunDetail = {
   sandbox?: boolean;
 };
 
+/** What the recipients of a run did with it (M17).
+ *
+ *  `openers` and `clickers` are people; `opens` and `clicks` are events. The
+ *  distinction is not pedantry — one subscriber opening an email four times
+ *  is not four opens for a merchant deciding whether a subject line worked.
+ *
+ *  `machine_opens` is the traffic from Gmail's image proxy, Apple's Mail
+ *  Privacy Protection and corporate mail scanners, all of which fetch images
+ *  on delivery with no human involved. It is reported beside the real figure
+ *  rather than folded into it: including it inflates the open rate by a
+ *  factor that varies with the audience's choice of mail client, so two
+ *  identical campaigns would report differently.
+ *
+ *  The rates are computed by the API, so there is only one implementation of
+ *  "which denominator" to get wrong.
+ */
+export type EngagementDetail = {
+  delivered: number;
+  opens: number;
+  openers: number;
+  machine_opens: number;
+  clicks: number;
+  clickers: number;
+  open_rate: number;
+  click_rate: number;
+  click_to_open: number;
+  links: {
+    position: number;
+    url: string;
+    label: string;
+    clicks: number;
+    people: number;
+  }[];
+};
+
 export const getSending = (workspaceId: string) =>
   request<SendingOverview>(`/workspaces/${workspaceId}/sending`);
 
@@ -877,10 +985,16 @@ export const setSender = (
   fromAddress: string,
   fromName: string,
 ) =>
-  request<SendingDomainDetail>(`/workspaces/${workspaceId}/sending/domains/${domainId}`, {
-    method: "PATCH",
-    body: JSON.stringify({ from_address: fromAddress, from_name: fromName || null }),
-  });
+  request<SendingDomainDetail>(
+    `/workspaces/${workspaceId}/sending/domains/${domainId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({
+        from_address: fromAddress,
+        from_name: fromName || null,
+      }),
+    },
+  );
 
 export const removeSendingDomain = (workspaceId: string, domainId: string) =>
   request<void>(`/workspaces/${workspaceId}/sending/domains/${domainId}`, {
@@ -888,13 +1002,18 @@ export const removeSendingDomain = (workspaceId: string, domainId: string) =>
   });
 
 export const getSendRun = (workspaceId: string, messageId: string) =>
-  request<{ run: SendRunDetail | null }>(`/workspaces/${workspaceId}/sending/runs/${messageId}`);
+  request<{ run: SendRunDetail | null; engagement: EngagementDetail | null }>(
+    `/workspaces/${workspaceId}/sending/runs/${messageId}`,
+  );
 
 export const startSendRun = (workspaceId: string, messageId: string) =>
-  request<SendRunDetail>(`/workspaces/${workspaceId}/sending/runs/${messageId}`, {
-    method: "POST",
-    body: JSON.stringify({ confirm: true }),
-  });
+  request<SendRunDetail>(
+    `/workspaces/${workspaceId}/sending/runs/${messageId}`,
+    {
+      method: "POST",
+      body: JSON.stringify({ confirm: true }),
+    },
+  );
 
 export const controlSendRun = (
   workspaceId: string,
@@ -902,7 +1021,10 @@ export const controlSendRun = (
   action: "pause" | "resume" | "stop",
   reason = "",
 ) =>
-  request<SendRunDetail>(`/workspaces/${workspaceId}/sending/runs/${runId}/${action}`, {
-    method: "POST",
-    body: action === "stop" ? JSON.stringify({ reason }) : undefined,
-  });
+  request<SendRunDetail>(
+    `/workspaces/${workspaceId}/sending/runs/${runId}/${action}`,
+    {
+      method: "POST",
+      body: action === "stop" ? JSON.stringify({ reason }) : undefined,
+    },
+  );

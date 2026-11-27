@@ -60,27 +60,30 @@ def _purge_test_data() -> Iterator[None]:
     try:
         with get_sessionmaker(settings)() as session:
             # Deleting a user cascades to memberships, email tokens and audit
-            # entries; tenants are not owned by a user, so orphans go after.
+            # entries. Tenants are not owned by a user, so they go separately.
             session.execute(
                 text("DELETE FROM users WHERE email LIKE :pattern"),
                 {"pattern": f"%@{TEST_EMAIL_DOMAIN}"},
             )
-            if pre_existing:
-                session.execute(
-                    text(
-                        "DELETE FROM tenants t WHERE NOT EXISTS "
-                        "(SELECT 1 FROM memberships m WHERE m.tenant_id = t.id) "
-                        "AND t.id <> ALL(:keep)"
-                    ),
-                    {"keep": list(pre_existing)},
-                )
-            else:
-                session.execute(
-                    text(
-                        "DELETE FROM tenants t WHERE NOT EXISTS "
-                        "(SELECT 1 FROM memberships m WHERE m.tenant_id = t.id)"
-                    )
-                )
+            # Only tenants that appeared *during* this run are removed.
+            #
+            # The previous rule was "delete tenants with no memberships", and
+            # it could not work: `memberships` has FORCE'd row-level security,
+            # this session sets no tenant context, so the table reads as empty
+            # and `NOT EXISTS (SELECT 1 FROM memberships ...)` was true for
+            # every row. `tenants` carries no RLS, so the suite deleted every
+            # tenant it had not snapshotted — including live ones created
+            # between runs. That is the same failure as the incident in the
+            # DEVLOG, re-entered through a different door, and the snapshot
+            # added last time was hiding it rather than fixing it.
+            #
+            # Do not reintroduce a memberships check here without first giving
+            # this session a tenant context; from here that table is invisible,
+            # not empty.
+            session.execute(
+                text("DELETE FROM tenants WHERE id <> ALL(:keep)"),
+                {"keep": list(pre_existing)},
+            )
             session.commit()
     except sqlalchemy.exc.SQLAlchemyError:
         return

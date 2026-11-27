@@ -297,10 +297,20 @@ def _product_card(product: ProductBlock, styling: Styling, *, wide: bool) -> str
         if url
         else ""
     )
+    # The title is a link too, and it is the first one in the card. Three cards
+    # with a lone "View" each is a screen reader announcing "View, View, View"
+    # with nothing to distinguish them, and — once M17 is counting clicks — a
+    # report with three identical rows. A link whose text is the product name
+    # fixes both, and it is also what people instinctively click.
+    title = (
+        f'<a href="{esc(url)}" style="color:inherit;text-decoration:none">{esc(product.title)}</a>'
+        if url
+        else esc(product.title)
+    )
     return f"""      <mj-column padding="0px 12px 24px">
 {image}
         <mj-text font-size="16px" font-weight="bold" padding="0px 0px 4px">
-          {esc(product.title)}
+          {title}
         </mj-text>
         <mj-text font-size="14px" color="{styling.muted}" padding="0px 0px 8px">
           {esc(product.price)}

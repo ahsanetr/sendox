@@ -19,6 +19,7 @@ from sendox_api.models.send import TERMINAL, RunStatus, Send, SendRun, SendStatu
 from sendox_api.models.sending_domain import DomainStatus, SendingDomain
 from sendox_api.models.shopify_store import ShopifyStore
 from sendox_api.models.tenant import Tenant
+from sendox_api.models.tracking import EventKind, TrackedLink, TrackingEvent
 from sendox_api.models.user import User
 from sendox_api.models.validation import Validation, Verdict
 
@@ -36,6 +37,7 @@ __all__ = [
     "EmailRender",
     "EmailToken",
     "Event",
+    "EventKind",
     "EventType",
     "Invitation",
     "LayoutChoiceSource",
@@ -55,6 +57,8 @@ __all__ = [
     "ShopifyStore",
     "Tenant",
     "TenantScoped",
+    "TrackedLink",
+    "TrackingEvent",
     "User",
     "Validation",
     "Verdict",

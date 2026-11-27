@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Sendox Studio — tokens</title>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --ink:#17382b; --matcha:#8bbe1f; --aqua:#5fe3cd;
+    --matcha-deep:#79a618; --matcha-wash:#f0f6e2; --aqua-wash:#e4faf5;
+    --ink-soft:#44594d; --ink-mute:#5d6e64;
+    --canvas:#f5f7f3; --card:#fff; --sunk:#edf1ea; --line:#dfe6dc; --line-2:#c6d2c3;
+    --clay:#a85a16; --clay-wash:#fbefe3; --clay-fg:#7d4210;
+    --red:#bb3025; --red-wash:#fbe9e7; --red-fg:#8c2118;
+    --lift:0 1px 2px rgba(23,56,43,.04), 0 8px 22px -12px rgba(23,56,43,.14);
+    --ui:"Plus Jakarta Sans",system-ui,sans-serif; --mono:"JetBrains Mono",monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--canvas);color:var(--ink);font:400 14px/1.6 var(--ui);
+       font-variant-numeric:tabular-nums;padding:48px 56px 80px;width:1440px}
+  h1{font:800 34px/1.1 var(--ui);letter-spacing:-.034em;margin-bottom:6px}
+  .lede{color:var(--ink-mute);max-width:70ch;margin-bottom:40px}
+  h2{font:800 15px var(--ui);letter-spacing:-.01em;margin:0 0 14px;padding-bottom:9px;border-bottom:1px solid var(--line)}
+  section{margin-bottom:44px}
+  .grid{display:grid;gap:14px}
+
+  .sw{border-radius:14px;overflow:hidden;box-shadow:var(--lift);background:var(--card)}
+  .sw .chip{height:96px}
+  .sw .meta{padding:11px 13px}
+  .sw b{display:block;font:700 13.5px var(--ui)}
+  .sw code{font:400 11px var(--mono);color:var(--ink-mute);display:block;margin-top:1px}
+  .sw small{display:block;font-size:11px;color:var(--ink-mute);margin-top:6px;line-height:1.45}
+
+  table{width:100%;border-collapse:collapse;background:var(--card);border-radius:14px;overflow:hidden;box-shadow:var(--lift)}
+  th,td{text-align:left;padding:10px 14px;font-size:12.5px;border-bottom:1px solid var(--line)}
+  th{font:700 11px var(--ui);letter-spacing:.04em;text-transform:uppercase;color:var(--ink-mute);background:var(--sunk)}
+  tr:last-child td{border-bottom:0}
+  td.n{font:400 12px var(--mono);text-align:right}
+  .pass{color:#0b6350;font-weight:700}
+  .fail{color:var(--red-fg);font-weight:700}
+
+  .type .row{display:flex;align-items:baseline;gap:20px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .type .row:last-child{border-bottom:0}
+  .type .tag{width:130px;flex-shrink:0;font:400 11px var(--mono);color:var(--ink-mute)}
+
+  .comp{background:var(--card);border-radius:14px;box-shadow:var(--lift);padding:20px;display:flex;
+        flex-wrap:wrap;gap:12px;align-items:center}
+  button,.btn{font:700 13px var(--ui);border:0;border-radius:9px;cursor:pointer;padding:11px 20px}
+  .b-primary{background:var(--matcha);color:var(--ink)}
+  .b-quiet{background:var(--sunk);color:var(--ink-soft);font-weight:600;padding:9px 15px}
+  .b-dark{background:var(--ink);color:#fff}
+  .b-danger{background:var(--red-wash);color:var(--red-fg)}
+  .pill{display:inline-flex;align-items:center;border-radius:5px;padding:3px 8px;font:700 10.5px var(--ui)}
+  .p-ok{background:var(--aqua);color:var(--ink)}
+  .p-go{background:var(--matcha);color:var(--ink)}
+  .p-warn{background:var(--clay-wash);color:var(--clay-fg)}
+  .p-bad{background:var(--red-wash);color:var(--red-fg)}
+  .p-mute{background:var(--sunk);color:var(--ink-mute)}
+  .field{border:1px solid var(--line-2);border-radius:9px;padding:11px 14px;font:400 14px var(--ui);
+         background:var(--canvas);min-width:260px}
+  .field.focus{border-color:var(--matcha);box-shadow:0 0 0 3px var(--matcha-wash);background:var(--card)}
+
+  .note{background:var(--clay-wash);border-left:3px solid var(--clay);border-radius:0 10px 10px 0;
+        padding:13px 16px;font-size:13px;color:var(--ink-soft);max-width:78ch}
+  .note b{color:var(--ink)}
+</style>
+</head>
+<body>
+  <h1>Sendox Studio</h1>
+  <p class="lede">The design system the app is built on. Three Pantone colours, one typeface, and
+     the contrast arithmetic that decides where each colour is allowed to go.</p>
+
+  <section>
+    <h2>The three</h2>
+    <div class="grid" style="grid-template-columns:repeat(3,1fr)">
+      <div class="sw"><div class="chip" style="background:#8bbe1f"></div>
+        <div class="meta"><b>Matcha</b><code>#8BBE1F · Pantone 10327 C</code>
+        <small>The action colour. Buttons, active nav, meters. Always carries ink-coloured text — it is 2.21:1 on white and cannot be text on a light ground.</small></div></div>
+      <div class="sw"><div class="chip" style="background:#17382b"></div>
+        <div class="meta"><b>Ink</b><code>#17382B · Pantone 5605 C</code>
+        <small>Every piece of text, and the dark surfaces. 12.83:1 on white, so it carries body copy anywhere.</small></div></div>
+      <div class="sw"><div class="chip" style="background:#5fe3cd"></div>
+        <div class="meta"><b>Aqua</b><code>#5FE3CD · Pantone 3533 C</code>
+        <small>Positive states and soft fills. 1.57:1 on white — a fill, never text.</small></div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Why matcha and aqua are fills</h2>
+    <table>
+      <tr><th>Pairing</th><th>Ratio</th><th>Verdict</th><th>Where it is used</th></tr>
+      <tr><td>Matcha text on white</td><td class="n">2.21</td><td class="fail">fails</td><td>Never. This is the rule.</td></tr>
+      <tr><td>Aqua text on white</td><td class="n">1.57</td><td class="fail">fails</td><td>Never.</td></tr>
+      <tr><td>Ink on matcha</td><td class="n">5.79</td><td class="pass">AA body</td><td>Every primary button and CTA</td></tr>
+      <tr><td>Ink on aqua</td><td class="n">8.16</td><td class="pass">AA body</td><td>The approved and sent chips</td></tr>
+      <tr><td>Ink on canvas</td><td class="n">11.90</td><td class="pass">AA body</td><td>All body copy</td></tr>
+      <tr><td>Subtle on card</td><td class="n">7.55</td><td class="pass">AA body</td><td>Secondary paragraphs</td></tr>
+      <tr><td>Muted on sunken</td><td class="n">4.74</td><td class="pass">AA body</td><td>Captions and labels</td></tr>
+      <tr><td>White on ink</td><td class="n">12.83</td><td class="pass">AA body</td><td>The inverted send block</td></tr>
+    </table>
+    <div class="note" style="margin-top:14px"><b>The consequence a later edit will get wrong:</b>
+      <code style="font-family:var(--mono);font-size:12px">--primary-foreground</code> is the ink, not white.
+      A matcha button with white text is unreadable and looks fine in a screenshot.</div>
+  </section>
+
+  <section class="type">
+    <h2>Type — Plus Jakarta Sans</h2>
+    <div style="background:var(--card);border-radius:14px;box-shadow:var(--lift);padding:8px 20px">
+      <div class="row"><span class="tag">h1 · 29/800 −.032em</span><span style="font:800 29px/1.15 var(--ui);letter-spacing:-.032em">Messages</span></div>
+      <div class="row"><span class="tag">h2 · 23/700 −.025em</span><span style="font:700 23px/1.25 var(--ui);letter-spacing:-.025em">The first cold snap is here</span></div>
+      <div class="row"><span class="tag">body · 14/1.6</span><span>Drafts written by the Copywriting Agent, and the exact prompt behind each one.</span></div>
+      <div class="row"><span class="tag">small · 11.5</span><span style="font-size:11.5px;color:var(--ink-mute)">sent to 1 · 2 minutes ago</span></div>
+      <div class="row"><span class="tag">mono · 11.5</span><span style="font:400 11.5px var(--mono);color:var(--ink-soft)">o7xfog2rnyh7...._domainkey · 420.00 GBP · #0f766e</span></div>
+      <div class="row"><span class="tag">quote · 12 italic</span><span style="font:italic 400 12px var(--ui);color:var(--ink-soft);border-left:2px solid rgba(168,90,22,.4);padding-left:10px">“Technical layers for British hill weather”</span></div>
+    </div>
+    <div class="note" style="margin-top:14px">Mono is for machine values — ids, hex codes, DNS records, prices.
+      Anything a <b>person wrote</b> is set in the UI face. A quoted sentence from the brand's own email in
+      monospace reads as a stack trace.</div>
+  </section>
+
+  <section>
+    <h2>Components</h2>
+    <div class="comp">
+      <button class="b-primary">Write a draft</button>
+      <button class="b-quiet">Pause</button>
+      <button class="b-dark">Approve</button>
+      <button class="b-danger">Stop</button>
+      <span class="field">Placeholder text</span>
+      <span class="field focus">Focused field</span>
+      <span class="pill p-ok">approved</span>
+      <span class="pill p-go">sending</span>
+      <span class="pill p-warn">needs review</span>
+      <span class="pill p-bad">blocked</span>
+      <span class="pill p-mute">draft</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>Surfaces and motion</h2>
+    <table>
+      <tr><th>Token</th><th>Value</th><th>Note</th></tr>
+      <tr><td>canvas</td><td class="n">#F5F7F3</td><td>Off-white tinted toward the greens</td></tr>
+      <tr><td>card</td><td class="n">#FFFFFF</td><td>14px radius, hairline, tinted lift</td></tr>
+      <tr><td>border</td><td class="n">#DFE6DC</td><td>Panels</td></tr>
+      <tr><td>input</td><td class="n">#C6D2C3</td><td>Darker than a panel: a control you type into is a different kind of object</td></tr>
+      <tr><td>shadow</td><td class="n">rgba(23,56,43,.14)</td><td>Carries the canvas hue — a grey shadow on a green ground reads as dirt</td></tr>
+      <tr><td>entry</td><td class="n">440ms · cubic-bezier(.22,1,.36,1)</td><td>translateY(10px) + opacity, staggered 45ms</td></tr>
+      <tr><td>meters</td><td class="n">760ms</td><td>Bars grow to their value rather than appearing at it</td></tr>
+      <tr><td>press</td><td class="n">scale(.985) · 120ms</td><td>Every button, from one rule</td></tr>
+    </table>
+    <div class="note" style="margin-top:14px">No springs. They look good on a marketing page and feel unserious
+      on a control that sends email to real people. Everything respects
+      <code style="font-family:var(--mono);font-size:12px">prefers-reduced-motion</code>.</div>
+  </section>
+</body>
+</html>

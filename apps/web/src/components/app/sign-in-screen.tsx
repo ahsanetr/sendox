@@ -76,8 +76,15 @@ export function SignInScreen() {
         className="hidden flex-[1_1_26rem] flex-col gap-10 bg-brand-deep p-12 text-brand-deep-foreground lg:flex"
       >
         <div className="flex items-center gap-2.5">
+          {/* The mark sits inside the dark panel, so an uncoloured icon
+              inherits white — and white on matcha is 2.2:1. The ink is the
+              only thing that reads on the action colour. */}
           <span className="grid size-[34px] place-items-center rounded-[0.5625rem] bg-primary">
-            <Send className="size-[1.125rem]" strokeWidth={2.2} aria-hidden />
+            <Send
+              className="size-[1.125rem] text-primary-foreground"
+              strokeWidth={2.2}
+              aria-hidden
+            />
           </span>
           <span className="text-xl font-bold tracking-[-0.02em]">Sendox</span>
         </div>
@@ -99,8 +106,15 @@ export function SignInScreen() {
             "Nothing is sent until you have approved it",
           ].map((line) => (
             <li key={line} className="flex items-start gap-3">
-              <span className="mt-px grid size-6 shrink-0 place-items-center rounded-full bg-brand-deep-raised">
-                <Check className="size-3.5" strokeWidth={2.5} aria-hidden />
+              {/* Matcha on the dark panel, with the ink check on it. The
+                  disc was brand-deep-raised, which is a shade of the panel it
+                  sits on — 1.3:1, so the tick read as a smudge. */}
+              <span className="mt-px grid size-6 shrink-0 place-items-center rounded-full bg-primary">
+                <Check
+                  className="size-3.5 text-primary-foreground"
+                  strokeWidth={3}
+                  aria-hidden
+                />
               </span>
               <span className="leading-relaxed text-brand-deep-muted">{line}</span>
             </li>
@@ -146,7 +160,7 @@ export function SignInScreen() {
           {pendingToken ? (
             <div className="flex flex-col items-start gap-4">
               <span className="grid size-12 place-items-center rounded-xl bg-primary-soft">
-                <MailCheck className="size-6 text-primary-strong" aria-hidden />
+                <MailCheck className="size-6 text-primary-soft-foreground" aria-hidden />
               </span>
               <h2 className="text-2xl font-bold tracking-[-0.02em]">Check your inbox</h2>
               <p className="leading-relaxed text-subtle-foreground">

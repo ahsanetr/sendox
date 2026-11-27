@@ -93,6 +93,22 @@ class Settings(BaseSettings):
     # set. Without one, nothing downstream of a send is observable.
     ses_configuration_set: str | None = None
 
+    # Tracking (M17). Opens and clicks are measured by our own endpoints
+    # rather than SES event publishing: SES reports an open for the account,
+    # not for the subscriber, and the product needs to say which contact
+    # clicked which link.
+    tracking_enabled: bool = True
+    # Origin the pixel and click links point at. Must be publicly reachable
+    # from a mail client, which `api_base_url` is not in development — an
+    # untunnelled localhost simply records nothing, which is the right
+    # failure for a dev machine.
+    #
+    # Deliberately separate so it can later be a CNAME on the merchant's own
+    # sending domain. A link whose host does not match the From domain is a
+    # mild spam signal and looks like a redirector to anyone who hovers it;
+    # aligning them is R2 work, and this is the setting it will use.
+    tracking_base_url: str | None = None
+
     # Hard ceiling on one dispatch, independent of the SES quota. The quota
     # protects Amazon; this protects the merchant from a mistake in an audience
     # filter, and it is deliberately low until there is a campaign engine with
@@ -176,6 +192,12 @@ class Settings(BaseSettings):
         """
         base = (self.public_base_url or self.api_base_url).rstrip("/")
         return f"{base}/shopify/callback"
+
+    @property
+    def tracking_origin(self) -> str:
+        """Where tracking links point. Public if anything here is."""
+        base = self.tracking_base_url or self.public_base_url or self.api_base_url
+        return base.rstrip("/")
 
     @property
     def cors_origin_list(self) -> list[str]:

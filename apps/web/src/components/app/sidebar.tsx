@@ -100,7 +100,7 @@ export function Sidebar() {
                   }}
                   className={`block w-full cursor-pointer truncate px-3 py-2.5 text-left text-[0.8125rem] transition-colors duration-200 hover:bg-surface-sunken ${
                     workspace.id === activeWorkspace?.id
-                      ? "font-semibold text-primary-strong"
+                      ? "font-semibold text-primary-soft-foreground"
                       : "text-subtle-foreground"
                   }`}
                 >
@@ -177,7 +177,16 @@ function NavLink({
           : "font-medium text-sidebar-foreground hover:bg-surface-sunken"
       }`}
     >
-      <Icon className="size-[1.125rem] shrink-0" aria-hidden strokeWidth={2} />
+      {/* The icon carries the colour, the label carries the weight. Ten
+          identically grey icons read as furniture; tinting them is what makes
+          the rail scannable without shouting. */}
+      <Icon
+        className={`size-[1.125rem] shrink-0 transition-colors duration-200 ${
+          active ? "text-sidebar-accent-foreground" : "text-teal/70"
+        }`}
+        aria-hidden
+        strokeWidth={2}
+      />
       {item.label}
     </Link>
   );

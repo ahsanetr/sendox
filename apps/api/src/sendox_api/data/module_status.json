@@ -75,7 +75,7 @@
       "name": "Product UI foundation — app shell and design system",
       "release": "R1",
       "status": "done",
-      "note": "App shell, design system and screens, now rebuilt to the approved design (Sendox-Frontend-Inspo.html): light #F8FAFC canvas, white cards on a #E2E8F0 hairline at 12px, indigo #4F46E5 actions with #EEF2FF for active state, Inter at a 14px base, a white 240px rail and a top bar. Every component reads tokens — no hardcoded palette classes. The earlier Midnight scheme and the five-way scheme picker are removed: the design is one look, so there is nothing to pick. Chrome the design shows but the build cannot yet serve — global search, the notifications bell, the Copilot card, Strategy/Insights nav — is left out rather than mocked."
+      "note": "App shell, design system and screens. The indigo scheme taken from Sendox-Frontend-Inspo.html has been superseded by Studio: a matcha / ink / aqua palette (Pantone 10327 C, 5605 C, 3533 C) on a #F5F7F3 ground, Plus Jakarta Sans in place of Inter, 14px radii, shadows tinted with the canvas hue, and a motion layer — staggered entry, meters that grow to their value, pressed feedback, all honouring prefers-reduced-motion. Chosen from three directions built as working mockups first; see docs/design-directions/. The contrast arithmetic drives the whole scheme: matcha and aqua fail as text on light (2.2:1 and 1.6:1) so they are fills that always carry ink-coloured text, and --primary-foreground is the ink, not white. Every component still reads tokens — no hardcoded palette classes. Chrome the product cannot yet serve is still left out rather than mocked."
     }
   ],
   "modules": [
