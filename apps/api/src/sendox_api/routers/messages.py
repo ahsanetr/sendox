@@ -9,7 +9,8 @@ log.
 `/messages/{id}/render` is the third: the Design Agent turning a draft into
 email. It is a POST because it is not idempotent — every call stores a new
 numbered render — and the GET beside it serves the latest one, which is what a
-page load wants.
+page load wants. `/validation`, `/approve` and `/reject` follow the same shape,
+and they are the only route by which a message leaves `draft`.
 
 Generation is synchronous here and queued in the worker (`sendox.write_message`)
 when the caller asks for it. Both paths exist on purpose: a merchant pressing
@@ -31,7 +32,14 @@ from sendox_api.clients import claude
 from sendox_api.clients.mjml import MjmlRenderError
 from sendox_api.db import tenant_session
 from sendox_api.dependencies import SettingsDep, Workspace
-from sendox_api.models import EmailRender, MemberRole, Message, MessageChannel, PromptLog
+from sendox_api.models import (
+    EmailRender,
+    MemberRole,
+    Message,
+    MessageChannel,
+    PromptLog,
+    Validation,
+)
 from sendox_api.services import (
     copywriter,
     designer,
@@ -39,6 +47,7 @@ from sendox_api.services import (
     generation,
     personalisation,
     prompts,
+    validation,
 )
 from sendox_api.services.copywriter import Brief
 from sendox_api.services.errors import InsufficientRole
@@ -328,3 +337,121 @@ async def render_message(
                 detail=f"the MJML render service is unreachable: {exc}",
             ) from exc
         return _render_detail(row)
+
+
+# ------------------------------------------------------------------ validation
+
+
+class DecisionIn(BaseModel):
+    """A person's note on why they approved or rejected.
+
+    Optional on approval and worth asking for on rejection: it is the only
+    signal the agents ever get about what a human would not put their name to.
+    """
+
+    note: str = Field(default="", max_length=2000)
+
+
+def _validation_detail(row: Validation, prompt_log: PromptLog | None = None) -> dict[str, Any]:
+    return validation.as_detail(row, prompt_log)
+
+
+@router.get("/{message_id}/validation", summary="The latest validation of this draft")
+async def read_validation(
+    message_id: uuid.UUID, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    """`{"validation": null}` when it has not been checked. Not a 404.
+
+    A draft that has not been validated is a normal state, and a client forced
+    to treat it as an error logs it as one.
+    """
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        message = session.get(Message, message_id)
+        if message is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such message")
+        row = validation.latest(session, message_id)
+        if row is None:
+            return {"validation": None}
+        prompt_log = session.get(PromptLog, row.prompt_log_id) if row.prompt_log_id else None
+        return {"validation": _validation_detail(row, prompt_log)}
+
+
+@router.post(
+    "/{message_id}/validation",
+    status_code=status.HTTP_201_CREATED,
+    summary="Run every check over this draft",
+)
+async def validate_message(
+    message_id: uuid.UUID, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    """Runs with or without a model, and says which.
+
+    No 503 when the key is missing: the shape-based claim checks, the spam
+    lexicon and the compliance filter all still run, and the result is an
+    honest `incomplete` rather than a refusal. Refusing would leave the
+    merchant with no information at all, which is worse than partial
+    information clearly labelled as partial.
+    """
+    _require_editor(workspace, "validating a message")
+
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        message = session.get(Message, message_id)
+        if message is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such message")
+        row = await validation.validate(
+            settings, session, workspace.tenant_id, message, requested_by=workspace.user_id
+        )
+        prompt_log = session.get(PromptLog, row.prompt_log_id) if row.prompt_log_id else None
+        return _validation_detail(row, prompt_log)
+
+
+@router.post("/{message_id}/approve", summary="Record that a person will send this")
+async def approve_message(
+    message_id: uuid.UUID, payload: DecisionIn, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    """Approval needs the ADMIN role, not EDITOR.
+
+    Writing a draft and clearing it to be sent are different acts. An editor
+    may produce anything they like; saying it may go to the brand's list is
+    the decision somebody is accountable for, and FR23.21 hangs on it being a
+    deliberate human one.
+    """
+    try:
+        workspace.require(MemberRole.ADMIN)
+    except InsufficientRole as exc:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail=f"approving requires the {exc.required} role; you are {exc.actual}",
+        ) from exc
+
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        message = session.get(Message, message_id)
+        if message is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such message")
+        try:
+            row = validation.approve(session, message, by=workspace.user_id, note=payload.note)
+        except validation.NotApprovable as exc:
+            # 409 rather than 403: the caller has the right to approve, the
+            # email is in the wrong state. Those need different fixes and a
+            # 403 would send somebody to look at their permissions.
+            raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        return _validation_detail(row)
+
+
+@router.post("/{message_id}/reject", summary="Record that a person will not send this")
+async def reject_message(
+    message_id: uuid.UUID, payload: DecisionIn, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    """Editors may reject. Declining to send has no blast radius, and making
+    people wait for an admin to say no is how bad drafts get approved."""
+    _require_editor(workspace, "rejecting a message")
+
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        message = session.get(Message, message_id)
+        if message is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such message")
+        try:
+            row = validation.reject(session, message, by=workspace.user_id, note=payload.note)
+        except validation.NotApprovable as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        return _validation_detail(row)

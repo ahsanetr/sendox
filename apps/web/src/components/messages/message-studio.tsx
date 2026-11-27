@@ -2,10 +2,13 @@
 
 import {
   AlertTriangle,
+  CheckCircle2,
   FileSearch,
+  Info,
   LayoutTemplate,
   Mail,
   Monitor,
+  ShieldAlert,
   Smartphone,
   Sparkles,
 } from "lucide-react";
@@ -17,11 +20,17 @@ import {
   type MessageDetail,
   type MessageList,
   type PromptRecord,
+  type ValidationDetail,
+  type ValidationFinding,
+  approveMessage,
   getMessage,
   getMessagePrompt,
   getMessages,
   getRender,
+  getValidation,
+  rejectMessage,
   renderMessage,
+  validateMessage,
   writeMessage,
 } from "@/lib/api";
 import { useSession } from "@/lib/session";
@@ -72,6 +81,8 @@ export function MessageStudio() {
   const [render, setRender] = useState<EmailRenderDetail | null>(null);
   const [rendering, setRendering] = useState(false);
   const [tab, setTab] = useState<"copy" | "email">("copy");
+  const [validation, setValidation] = useState<ValidationDetail | null>(null);
+  const [checking, setChecking] = useState(false);
 
   async function open(messageId: string) {
     if (!workspaceId) return;
@@ -79,11 +90,41 @@ export function MessageStudio() {
     setPrompt(null);
     setSubjectIndex(0);
     setRender(null);
+    setValidation(null);
     setTab("copy");
     setSelected(await getMessage(workspaceId, messageId));
-    // Separately, and after: a draft that has never been rendered is the
-    // normal case, and the copy should not wait on finding that out.
-    setRender((await getRender(workspaceId, messageId)).render);
+    // Separately, and after: a draft that has never been rendered or checked
+    // is the normal case, and the copy should not wait on finding that out.
+    const [built, checked] = await Promise.all([
+      getRender(workspaceId, messageId),
+      getValidation(workspaceId, messageId),
+    ]);
+    setRender(built.render);
+    setValidation(checked.validation);
+  }
+
+  /** Run every check, or record a human decision about what they found. */
+  async function decide(action: "check" | "approve" | "reject", note = "") {
+    if (!workspaceId || !selected) return;
+    setChecking(true);
+    setError(null);
+    try {
+      const call =
+        action === "check"
+          ? validateMessage(workspaceId, selected.id)
+          : action === "approve"
+            ? approveMessage(workspaceId, selected.id, note)
+            : rejectMessage(workspaceId, selected.id, note);
+      setValidation(await call);
+      // The status lives on the message and the list shows it, so the list is
+      // now stale in a way a person would notice.
+      setSelected(await getMessage(workspaceId, selected.id));
+      refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setChecking(false);
+    }
   }
 
   /** Build the email. `layout` set means the merchant overrode the agent. */
@@ -110,6 +151,7 @@ export function MessageStudio() {
       setSelected(draft);
       setSubjectIndex(0);
       setRender(null);
+      setValidation(null);
       setTab("copy");
       setGoal("");
       refresh();
@@ -238,6 +280,9 @@ export function MessageStudio() {
               rendering={rendering}
               layouts={list?.layouts ?? []}
               onBuild={(layout) => void build(layout)}
+              validation={validation}
+              checking={checking}
+              onDecide={(action, note) => void decide(action, note)}
             />
           </>
         ) : (
@@ -486,6 +531,9 @@ function Rail({
   rendering,
   layouts,
   onBuild,
+  validation,
+  checking,
+  onDecide,
 }: {
   message: MessageDetail;
   subjectIndex: number;
@@ -495,6 +543,9 @@ function Rail({
   rendering: boolean;
   layouts: EmailLayoutInfo[];
   onBuild: (layout?: string) => void;
+  validation: ValidationDetail | null;
+  checking: boolean;
+  onDecide: (action: "check" | "approve" | "reject", note?: string) => void;
 }) {
   return (
     <aside
@@ -502,6 +553,17 @@ function Rail({
       className="flex min-w-0 flex-[1_1_18rem] flex-col gap-4"
       style={{ maxWidth: "24rem" }}
     >
+      {/* First in the rail, because it answers the reviewer's first question.
+          Everything below it — which subject, which layout, where the facts
+          came from — only matters if this email can go at all. */}
+      <ValidationPanel
+        message={message}
+        render={render}
+        validation={validation}
+        checking={checking}
+        onDecide={onDecide}
+      />
+
       <fieldset className="panel p-4">
         <legend className="px-1 text-[0.8125rem] font-semibold">
           Subject lines · {message.subject_variants.length}
@@ -537,32 +599,6 @@ function Rail({
           onBuild={onBuild}
         />
       )}
-
-      <div className="panel p-4">
-        <h3 className="text-[0.8125rem] font-semibold">Checks</h3>
-        {/* The copy's warnings and the render's, in one list. They are found
-            at different moments by different agents, but a person reviewing a
-            draft has one question — what is wrong with this — and splitting
-            the answer across two panels buries half of it. */}
-        {[...message.warnings, ...(render?.warnings ?? [])].length === 0 ? (
-          <p className="mt-2 text-[0.8125rem] text-muted-foreground">
-            Nothing flagged. Fact-checking against Shopify, spam scoring and the
-            approval queue arrive with module 12 — until then nothing can be sent.
-          </p>
-        ) : (
-          <ul className="mt-2 flex flex-col gap-2">
-            {[...message.warnings, ...(render?.warnings ?? [])].map((warning) => (
-              <li key={warning} className="flex gap-2 text-[0.8125rem]">
-                <AlertTriangle
-                  className="mt-0.5 size-4 shrink-0 text-attention"
-                  aria-hidden
-                />
-                <span className="leading-snug text-subtle-foreground">{warning}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
 
       <div className="panel p-4">
         <h3 className="text-[0.8125rem] font-semibold">Why this message</h3>
@@ -793,6 +829,246 @@ function LayoutPanel({
       <p className="mt-2 text-xs text-muted-foreground">
         Every build is kept. This is version {render.version} of this draft.
       </p>
+    </div>
+  );
+}
+
+/** What the checks found, and the decision a person makes about it (M12 FE-6).
+ *
+ *  The panel is ordered the way a reviewer works rather than the way the data
+ *  arrives: the verdict first, because it determines whether the rest is worth
+ *  reading; then what was found, blockers at the top; then the score and what
+ *  it is made of, for somebody who wants to argue with it; then the decision.
+ *
+ *  Approve is disabled rather than hidden when the checks blocked the email.
+ *  Hiding it would leave a reviewer looking for a button and concluding the
+ *  feature is broken; a disabled button beside the reason is the thing that
+ *  teaches them what has to change.
+ *
+ *  The copy's own warnings and the render's sit underneath, unchanged. They
+ *  are not findings — nobody is blocked by them and no verdict counts them —
+ *  but they are things the agents noticed about their own output, and a
+ *  reviewer looking for what is wrong with this email wants them in the same
+ *  column.
+ */
+function ValidationPanel({
+  message,
+  render,
+  validation,
+  checking,
+  onDecide,
+}: {
+  message: MessageDetail;
+  render: EmailRenderDetail | null;
+  validation: ValidationDetail | null;
+  checking: boolean;
+  onDecide: (action: "check" | "approve" | "reject", note?: string) => void;
+}) {
+  const [note, setNote] = useState("");
+  const agentNotes = [...message.warnings, ...(render?.warnings ?? [])];
+
+  const verdictTone = {
+    clean: "positive",
+    review: "attention",
+    blocked: "critical",
+    incomplete: "attention",
+  } as const;
+  const verdictLabel = {
+    clean: "Nothing found",
+    review: "Needs a look",
+    blocked: "Blocked",
+    incomplete: "Not fully checked",
+  } as const;
+
+  return (
+    <div className="panel p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-[0.8125rem] font-semibold">Checks</h3>
+        {validation && (
+          <Pill tone={verdictTone[validation.verdict]}>{verdictLabel[validation.verdict]}</Pill>
+        )}
+        {message.status !== "draft" && <Pill tone="neutral">{message.status}</Pill>}
+      </div>
+
+      {!validation ? (
+        <>
+          <p className="mt-2 text-[0.8125rem] text-muted-foreground">
+            This draft has not been checked. The checks look for claims your
+            catalogue cannot back up, language that costs deliverability, and
+            copy that does not sound like your own pages.
+          </p>
+          <div className="mt-3">
+            <Button onClick={() => onDecide("check")} disabled={checking}>
+              {checking ? "Checking…" : "Run the checks"}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          {validation.findings.length === 0 ? (
+            <p className="mt-2 flex gap-2 text-[0.8125rem] text-subtle-foreground">
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-positive" aria-hidden />
+              <span>
+                Every claim in this email is backed by your catalogue or your own
+                pages, and nothing in it reads as spam.
+              </span>
+            </p>
+          ) : (
+            <ul className="mt-2 flex flex-col gap-3">
+              {validation.findings.map((finding, index) => (
+                <FindingRow key={`${finding.check}-${index}`} finding={finding} />
+              ))}
+            </ul>
+          )}
+
+          <Confidence validation={validation} />
+
+          <div className="mt-4 border-t border-border pt-3">
+            <label
+              htmlFor="decision-note"
+              className="block text-xs font-medium text-muted-foreground"
+            >
+              Why? {/* Optional on approval, and the most useful text here on
+                        rejection: it is the only signal the agents get about
+                        what a person would not put their name to. */}
+            </label>
+            <textarea
+              id="decision-note"
+              rows={2}
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder="Optional on approval. On rejection, what was wrong with it."
+              className="mt-1 w-full resize-y rounded-lg border border-input bg-card px-2.5 py-1.5 text-[0.8125rem] outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/25"
+            />
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button
+                onClick={() => onDecide("approve", note)}
+                disabled={checking || !validation.approvable}
+              >
+                Approve
+              </Button>
+              <Button variant="quiet" onClick={() => onDecide("reject", note)} disabled={checking}>
+                Reject
+              </Button>
+              <Button variant="quiet" onClick={() => onDecide("check")} disabled={checking}>
+                {checking ? "Checking…" : "Check again"}
+              </Button>
+            </div>
+            {!validation.approvable && (
+              <p className="mt-2 text-xs text-destructive-soft-foreground">
+                {validation.verdict === "incomplete"
+                  ? "Some checks could not run, so this counts as unchecked. Fix that and run them again."
+                  : "Approval is blocked until what is listed above is fixed."}
+              </p>
+            )}
+            <p className="mt-2 text-xs text-muted-foreground">
+              Approving marks it ready. Sending needs the delivery pipeline, which
+              arrives with module 16.
+            </p>
+          </div>
+        </>
+      )}
+
+      {agentNotes.length > 0 && (
+        <div className="mt-4 border-t border-border pt-3">
+          <p className="text-xs font-medium text-muted-foreground">
+            Also noticed while writing and building
+          </p>
+          <ul className="mt-1.5 flex flex-col gap-2">
+            {agentNotes.map((warning) => (
+              <li key={warning} className="flex gap-2 text-xs">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-attention" aria-hidden />
+                <span className="leading-snug text-subtle-foreground">{warning}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One finding. The quote matters as much as the summary: a reviewer told
+ *  "a price could not be verified" without being told which price re-reads
+ *  the whole email, and they will not — they will approve it. */
+function FindingRow({ finding }: { finding: ValidationFinding }) {
+  const Icon =
+    finding.severity === "blocker"
+      ? ShieldAlert
+      : finding.severity === "warning"
+        ? AlertTriangle
+        : Info;
+  const tone =
+    finding.severity === "blocker"
+      ? "text-destructive"
+      : finding.severity === "warning"
+        ? "text-attention"
+        : "text-muted-foreground";
+
+  return (
+    <li className="flex gap-2">
+      <Icon className={`mt-0.5 size-4 shrink-0 ${tone}`} aria-hidden />
+      <div className="min-w-0">
+        <p className="text-[0.8125rem] leading-snug font-medium">{finding.summary}</p>
+        {finding.quote && (
+          <p className="mt-0.5 truncate font-mono text-xs text-subtle-foreground">
+            “{finding.quote}”
+          </p>
+        )}
+        {finding.detail && (
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{finding.detail}</p>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** The score, with what it is made of.
+ *
+ *  Shown broken down rather than as one number, because one number invites
+ *  "the AI said 0.72" and the breakdown invites "the voice score is low, and
+ *  here is why". The weights are shown too: they are this product's opinion
+ *  about which failure costs most, and an opinion presented as arithmetic
+ *  should be legible.
+ */
+function Confidence({ validation }: { validation: ValidationDetail }) {
+  const rows: [string, number, number][] = [
+    ["Claims stand up", validation.scores.claims, validation.weights.claims],
+    ["Sounds like you", validation.scores.voice, validation.weights.voice],
+    ["Will get delivered", validation.scores.spam, validation.weights.spam],
+  ];
+  return (
+    <div className="mt-4 border-t border-border pt-3">
+      <div className="flex items-baseline justify-between">
+        <p className="text-xs font-medium text-muted-foreground">Confidence</p>
+        <p className="tabular text-sm font-semibold">
+          {(validation.confidence * 100).toFixed(0)}%
+        </p>
+      </div>
+      <ul className="mt-1.5 flex flex-col gap-1.5">
+        {rows.map(([label, score, weight]) => (
+          <li key={label} className="flex items-center gap-2 text-xs">
+            <span className="w-28 shrink-0 text-subtle-foreground">{label}</span>
+            <span
+              aria-hidden
+              className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"
+            >
+              <span
+                className="block h-full rounded-full bg-primary"
+                style={{ width: `${Math.round(score * 100)}%` }}
+              />
+            </span>
+            <span className="tabular w-20 shrink-0 text-right whitespace-nowrap text-muted-foreground">
+              {(score * 100).toFixed(0)}% · ×{weight}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {validation.checks_skipped.length > 0 && (
+        <p className="mt-2 text-xs text-attention-soft-foreground">
+          Did not run: {validation.checks_skipped.join(", ")}
+        </p>
+      )}
     </div>
   );
 }

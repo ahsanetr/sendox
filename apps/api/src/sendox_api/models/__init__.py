@@ -18,6 +18,7 @@ from sendox_api.models.prompt_log import PromptLog, PromptStatus
 from sendox_api.models.shopify_store import ShopifyStore
 from sendox_api.models.tenant import Tenant
 from sendox_api.models.user import User
+from sendox_api.models.validation import Validation, Verdict
 
 __all__ = [
     "AuditLog",
@@ -46,4 +47,6 @@ __all__ = [
     "Tenant",
     "TenantScoped",
     "User",
+    "Validation",
+    "Verdict",
 ]

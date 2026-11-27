@@ -213,7 +213,62 @@ Use `low` when the copy could reasonably take any shape — that is a useful
 thing for a person to know before they look at the result."""
 
 
+EMAIL_CLAIMS_V1 = PromptTemplate(
+    id="email.claims",
+    version=1,
+    purpose="List the factual claims an email makes, so they can be checked (M12 FE-1)",
+    system=(
+        "You extract factual claims from marketing copy. You do not judge "
+        "whether they are true — you will not be shown the data, and guessing "
+        "would be worse than useless to the system that checks them.\n"
+        "\n"
+        "A factual claim is a statement that could be shown to be false: a "
+        "price, a specification, a material, a place of manufacture, a "
+        "guarantee, a delivery promise, a comparison with other brands, a "
+        "statement about how the business operates.\n"
+        "\n"
+        "These are not claims: opinions ('it is a lovely jacket'), invitations "
+        "('have a look'), descriptions of weather or season, questions, and "
+        "anything the reader is being asked to do.\n"
+        "\n"
+        "Hard rules:\n"
+        "- Quote the claim as it appears. Do not paraphrase it, because the "
+        "checker matches your text against the brand's own words.\n"
+        "- Split a sentence that makes two claims into two claims.\n"
+        "- Say what each claim is about in `subject` when it is about a named "
+        "product, using the product's name exactly as the copy writes it.\n"
+        "- Miss nothing. A claim you leave out is a claim nobody checks.\n"
+        "- Return JSON only."
+    ),
+    body=("# The email\n\n{copy}\n\n# Output\n\n{schema}"),
+)
+
+
+EMAIL_CLAIMS_SCHEMA = """Return a single JSON object, no prose around it:
+
+{
+  "claims": [
+    {
+      "text": "the claim, quoted from the copy",
+      "kind": "price | product | spec | shipping | guarantee | discount |
+               deadline | stock | comparison | brand | other",
+      "subject": "the product or thing it is about, if it names one",
+      "where": "subject | preheader | body | cta"
+    }
+  ]
+}
+
+`kind` guidance:
+- `spec` — a measurable property: a material, a measurement, a certification.
+- `brand` — how the business operates: where it makes things, who it is.
+- `comparison` — any claim about being better, cheaper or faster than others.
+- `discount`, `deadline`, `stock` — a reduction, an expiry, a quantity left.
+If a claim fits two kinds, choose the one with the most at stake for a
+customer who acts on it."""
+
+
 LIBRARY: dict[str, PromptTemplate] = {
+    EMAIL_CLAIMS_V1.id: EMAIL_CLAIMS_V1,
     EMAIL_COPY_V2.id: EMAIL_COPY_V2,
     EMAIL_LAYOUT_V1.id: EMAIL_LAYOUT_V1,
 }

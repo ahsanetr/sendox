@@ -271,10 +271,10 @@
   <div class="figs">
     <div class="fig">
       <span class="n">8<span style="color:var(--faint)">/32</span></span>
-      <span class="l">build items complete, plus 6 partial — across 6 foundation phases and 25 scope modules</span>
+      <span class="l">build items complete, plus 7 partial — across 6 foundation phases and 25 scope modules</span>
     </div>
     <div class="fig">
-      <span class="n">253</span>
+      <span class="n">314</span>
       <span class="l">automated tests passing, including 7 that prove workspace data cannot leak</span>
     </div>
     <div class="fig">
@@ -297,18 +297,18 @@
 <span class="v ok">PASS</span><span class="vl">root endpoint identifies the service</span><span class="vd">v0.1.0</span>
 <span class="v ok">PASS</span><span class="vl">liveness probe</span><span class="vd"></span>
 <span class="v ok">PASS</span><span class="vl">readiness: all backing services ok</span><span class="vd"></span>
-<span class="v ok">PASS</span><span class="vl">  └ postgres                               1</span><span class="vd">4.4 ms</span>
-<span class="v ok">PASS</span><span class="vl">  └ redis                                  1</span><span class="vd">1.7 ms</span>
-<span class="v ok">PASS</span><span class="vl">  └ chromadb                               1</span><span class="vd">0.1 ms</span>
-<span class="v ok">PASS</span><span class="vl">  └ mjml                                   5</span><span class="vd">.7 ms</span>
+<span class="v ok">PASS</span><span class="vl">  └ postgres                               1</span><span class="vd">1.0 ms</span>
+<span class="v ok">PASS</span><span class="vl">  └ redis                                  1</span><span class="vd">1.5 ms</span>
+<span class="v ok">PASS</span><span class="vl">  └ chromadb                               9</span><span class="vd">.2 ms</span>
+<span class="v ok">PASS</span><span class="vl">  └ mjml                                   5</span><span class="vd">.1 ms</span>
 
 <span class="vgroup">Build status</span>
 <span class="v ok">PASS</span><span class="vl">manifest covers all 25 scope modules</span><span class="vd">8/32 items done</span>
 
 <span class="vgroup">Database &amp; tenant isolation</span>
-<span class="v ok">PASS</span><span class="vl">migrations applied</span><span class="vd">revision d4a16c5b9e73</span>
+<span class="v ok">PASS</span><span class="vl">migrations applied</span><span class="vd">revision e5b27d4f1a98</span>
 <span class="v ok">PASS</span><span class="vl">app session is not a superuser</span><span class="vd">role=sendox_app</span>
-<span class="v ok">PASS</span><span class="vl">every tenant-scoped table has an RLS policy</span><span class="vd">audit_logs,brand_analyses,brand_pages,brand_profiles,contacts,email_renders,events,memberships,messages,products,prompt_logs,shopify_stores</span>
+<span class="v ok">PASS</span><span class="vl">every tenant-scoped table has an RLS policy</span><span class="vd">audit_logs,brand_analyses,brand_pages,brand_profiles,contacts,email_renders,events,memberships,messages,products,prompt_logs,shopify_stores,validations</span>
 <span class="v ok">PASS</span><span class="vl">tenant isolation enforced</span><span class="vd"></span>
 
 <span class="vgroup">Queue (Redis + Celery worker)</span>
@@ -382,16 +382,16 @@
         </ul>
       </div>
       <div>
-        <h3>Started or not begun <span class="eyebrow">6 partial, 17 planned</span></h3>
+        <h3>Started or not begun <span class="eyebrow">7 partial, 16 planned</span></h3>
         <ul class="no">
           <li><b>Copywriting Agent.</b> Copywriting Agent writing 3-5 subject variants, preheader, body as hook/value/proof/close, a CTA, and personalisation tokens in {name|fallback} form where the fallback is required by the…</li>
           <li><b>Design Agent &amp; MJML Email Renderer.</b> Design Agent choosing between three MJML layouts — no products, one product, several — by reading the copy that was already written, with a deterministic rule that runs whenever the…</li>
-          <li><b>Shopify Connection &amp; Data Synchronization.</b> OAuth install, encrypted per-store tokens, Admin API client with leaky-bucket throttling and cursor pagination, idempotent bulk import of customers/orders/products</li>
-          <li><b>AI Content Validation &amp; Approval Layer.</b> Not started.</li>
+          <li><b>AI Content Validation &amp; Approval Layer.</b> Hallucination detection in two layers: a shape pass that finds prices, discounts, deadlines and stock counts without a model, and a model pass that extracts the claims with no shape</li>
           <li><b>Campaign Engine (Email, SMS &amp; WhatsApp).</b> Not started.</li>
           <li><b>Flow Engine (Multi-Channel).</b> Not started.</li>
           <li><b>Signup Forms &amp; Subscriber Growth.</b> Not started.</li>
           <li><b>Domain Authentication &amp; Email Send Pipeline.</b> Not started.</li>
+          <li><b>Engagement &amp; Performance Tracking.</b> Not started.</li>
         </ul>
       </div>
     </div>
@@ -422,7 +422,7 @@
       <section class="rel">
         <header class="relhead">
           <h3><span class="relid">R1</span> It sends</h3>
-          <p class="relmeta">22 Oct - 24 Dec 2026 · 13 modules · 8 started</p>
+          <p class="relmeta">22 Oct - 24 Dec 2026 · 13 modules · 9 started</p>
         </header>
         <ul class="rows"><li class="row done"><span class="rid">M1</span><span class="rname">User Authentication &amp; Workspace Management<p class="note">Registration + email confirmation, cookie sessions, password reset, workspaces, 4 roles, invitations, activity log, GDPR account deletion. TOTP 2FA deferred (FE-2 marks it optional)</p></span><span class="ph">1.1</span><span class="chip done">done</span></li>
 <li class="row partial"><span class="rid">M3</span><span class="rname">Shopify Connection &amp; Data Synchronization<p class="note">OAuth install, encrypted per-store tokens, Admin API client with leaky-bucket throttling and cursor pagination, idempotent bulk import of customers/orders/products. 15-minute incremental sync not started</p></span><span class="ph">1.2</span><span class="chip partial">partial</span></li>
@@ -432,7 +432,7 @@
 <li class="row done"><span class="rid">M8</span><span class="rname">RAG Retrieval &amp; Prompt Assembly Pipeline<p class="note">Retrieval with a similarity floor and per-source dedup, a versioned prompt template library, assembly from template + brand context + catalogue facts + audience aggregates, a token budget that trims the lowest-ranked chunk first, and a prompt log written and committed before the model is called so failures are inspectable too. Every draft links to the exact prompt that produced it. Cross-encoder re-ranking (FR23.17) deferred to R2 by BUILD-PLAN.</p></span><span class="ph">1.6</span><span class="chip done">done</span></li>
 <li class="row partial"><span class="rid">M10</span><span class="rname">Copywriting Agent<p class="note">Copywriting Agent writing 3-5 subject variants, preheader, body as hook/value/proof/close, a CTA, and personalisation tokens in {name|fallback} form where the fallback is required by the syntax. Output is checked on the way in: subject count and length, tokens this system can actually fill, and sources that exist in the catalogue or the crawl. Drafts cannot be promoted past `draft` because validation (M12) does not exist yet. The prompt is at v2: the first real render showed the agent starting sentences with a personalisation token, which reads as a typo to everyone whose name is not on file. Multi-tone variants and regenerate-with-feedback deferred to R2; SMS and WhatsApp copy is R3.</p></span><span class="ph">1.7</span><span class="chip partial">partial</span></li>
 <li class="row partial"><span class="rid">M11</span><span class="rname">Design Agent &amp; MJML Email Renderer<p class="note">Design Agent choosing between three MJML layouts — no products, one product, several — by reading the copy that was already written, with a deterministic rule that runs whenever the model does not and a record of which one decided. Product blocks are filled from the Shopify tables by title, never from the copy&#x27;s own recollection of a price, and link to the connected store. Brand styling injects the merchant&#x27;s colour and logo, computes the button&#x27;s label colour from contrast rather than hardcoding white, and keeps the provenance of every value. Plain text is written from the copy&#x27;s four parts rather than stripped from the HTML. The preview pane renders the compiled email in a sandboxed frame at desktop and mobile widths, beside the layout choice, its reason, and the cross-client checks. Renders are numbered and kept, so changing the layout does not destroy what was approved. The library is 3 layouts of the 12-15 FE-1 eventually wants, as BUILD-PLAN 1.8 scopes it; WhatsApp template composition (FE-8) is R3.</p></span><span class="ph">1.8</span><span class="chip partial">partial</span></li>
-<li class="row planned"><span class="rid">M12</span><span class="rname">AI Content Validation &amp; Approval Layer</span><span class="ph">1.9</span><span class="chip planned">planned</span></li>
+<li class="row partial"><span class="rid">M12</span><span class="rname">AI Content Validation &amp; Approval Layer<p class="note">Hallucination detection in two layers: a shape pass that finds prices, discounts, deadlines and stock counts without a model, and a model pass that extracts the claims with no shape. Both feed one verifier that checks against the Shopify tables, the crawled pages and the merchant&#x27;s own answers, matching per sentence with every number required to agree exactly. A claim nothing can back up is a blocker, not a warning: there is no discount, deadline or stock table to check against, and the cost of being wrong is a merchant honouring a price they never set. A spam lexicon that exempts phrases the brand&#x27;s own copy uses, structural signals (shouting, exclamations), and a short absolute compliance list for profanity and regulated medical, financial and health claims. A brand-voice score measured against the brand&#x27;s own internal similarity rather than an invented threshold, never a blocker. Confidence is a weighted average — claims 0.5, voice 0.3, spam 0.2 — reported but never acted on alone. Validation never writes `approved`: it produces a verdict and a person decides, approval needs the ADMIN role, and a blocked or incomplete validation refuses approval in the service rather than the router. A check that could not run makes the whole validation `incomplete`, which is unapprovable. Auto-approve (FE-7) is deferred: it is defined over trusted flows and flows are M14 in R2. Channel-specific compliance (FE-8) is R3.</p></span><span class="ph">1.9</span><span class="chip partial">partial</span></li>
 <li class="row planned"><span class="rid">M13</span><span class="rname">Campaign Engine (Email, SMS &amp; WhatsApp)</span><span class="ph">1.13</span><span class="chip planned">planned</span></li>
 <li class="row planned"><span class="rid">M16</span><span class="rname">Domain Authentication &amp; Email Send Pipeline</span><span class="ph">1.10</span><span class="chip planned">planned</span></li>
 <li class="row planned"><span class="rid">M17</span><span class="rname">Engagement &amp; Performance Tracking</span><span class="ph">1.11</span><span class="chip planned">planned</span></li>
@@ -472,7 +472,8 @@
 
   <section class="blk">
     <h2>History</h2>
-    <ul class="commits"><li><span class="sha">39c988b</span><span class="csub">Phase 1.8 (M11): the Design Agent, and what the first render got wrong</span><span class="cdate">2026-11-27</span></li>
+    <ul class="commits"><li><span class="sha">825b70f</span><span class="csub">Regenerate the status page for 1.8</span><span class="cdate">2026-11-27</span></li>
+<li><span class="sha">39c988b</span><span class="csub">Phase 1.8 (M11): the Design Agent, and what the first render got wrong</span><span class="cdate">2026-11-27</span></li>
 <li><span class="sha">f353632</span><span class="csub">Keep the SRS drafts alongside the scope document</span><span class="cdate">2026-11-27</span></li>
 <li><span class="sha">4068941</span><span class="csub">Phases 1.6 and 1.7 (M8, M10): the pipeline, and the first email</span><span class="cdate">2026-11-27</span></li>
 <li><span class="sha">db2fc1b</span><span class="csub">The approved design, applied</span><span class="cdate">2026-11-27</span></li>

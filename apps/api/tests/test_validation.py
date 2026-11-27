@@ -1,0 +1,566 @@
+"""The approval layer: what gets blocked, what gets flagged, what gets through.
+
+The phase's exit criterion is "a deliberately hallucinated claim gets blocked",
+and `test_a_deliberately_hallucinated_claim_is_blocked` is literally that: an
+email with an invented discount, an invented deadline and a price that is not
+in the catalogue, run through the whole thing, asserted to be unapprovable.
+
+Everything here is pure. The claim verifier takes claims and evidence, the spam
+check takes a string, the voice check is skipped rather than mocked — a test
+that mocks an embedding model is testing the mock. What matters is the
+judgement each check makes given what it found, and that is all in Python.
+
+The other half of the suite is the false positives, and they are the half that
+decides whether anybody keeps the feature. A checker that blocks a correct
+email is worse than no checker, because the merchant turns it off and sends the
+wrong one by hand.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from sendox_api.models import Message, MessageChannel, MessageStatus, Verdict
+from sendox_api.services import claim_check, spam_check, validation, voice_check
+from sendox_api.services.claim_check import Claim, Evidence
+from sendox_api.services.findings import Finding, Severity, blocked, sorted_findings
+from sendox_api.services.voice_check import VoiceScore
+
+
+def evidence(
+    *,
+    prices: set[str] | None = None,
+    titles: set[str] | None = None,
+    pages: dict[str, str] | None = None,
+) -> Evidence:
+    built = Evidence(
+        prices=prices if prices is not None else {"420.00", "140.00", "28.00"},
+        product_titles=titles if titles is not None else {"Ridgeline Parka", "Boundary Fleece"},
+    )
+    built.add("the Ridgeline Parka product record", "Ridgeline Parka")
+    built.add(
+        "the Ridgeline Parka product record",
+        "A three-layer shell with a 20,000mm hydrostatic head.",
+    )
+    for name, text in (pages or {}).items():
+        built.add(f"your page “{name}”", text)
+    return built
+
+
+def claims_of(text: str) -> list[Claim]:
+    return claim_check.claims_by_shape(text)
+
+
+def message(**overrides: Any) -> Message:
+    base: dict[str, Any] = {
+        "channel": MessageChannel.EMAIL,
+        "status": MessageStatus.DRAFT,
+        "goal": "The first cold snap",
+        "subject_variants": ["The first cold snap is here"],
+        "preheader": "Layers for bad weather",
+        "body": {
+            "hook": "Morning {first_name|there}.",
+            "value": "We make shells for British hill weather.",
+            "proof": "The Ridgeline Parka has a 20,000mm hydrostatic head.",
+            "close": "Have a look.",
+        },
+        "cta": {"label": "See the shells", "url": None},
+        "tokens_used": ["first_name"],
+        "sources": [],
+        "notes": "",
+        "warnings": [],
+    }
+    return Message(**(base | overrides))
+
+
+# ------------------------------------------------------- claims found by shape
+
+
+def test_a_percentage_discount_is_found_without_a_model() -> None:
+    """The regex layer is not the fallback. It catches the category of claim
+    that costs real money, and it cannot be unavailable."""
+    claims = claim_check.claims_by_shape("Take 20% off everything this weekend.")
+
+    assert [claim.kind for claim in claims] == ["discount"]
+    assert claims[0].text == "20% off"
+
+
+def test_an_amount_off_is_read_as_a_discount_not_as_a_price() -> None:
+    """`£10 off` is money-shaped, and the discount reading is the dangerous one."""
+    claims = claim_check.claims_by_shape("£10 off your first order.")
+
+    assert [claim.kind for claim in claims] == ["discount"]
+
+
+def test_a_plain_price_is_read_as_a_price() -> None:
+    claims = claim_check.claims_by_shape("The Ridgeline Parka is £420.")
+
+    assert [(claim.kind, claim.text) for claim in claims] == [("price", "£420")]
+
+
+def test_a_deadline_is_found() -> None:
+    claims = claim_check.claims_by_shape("Ends Sunday — last chance.")
+    kinds = {claim.kind for claim in claims}
+
+    assert kinds == {"deadline"}
+
+
+def test_a_stock_count_is_found() -> None:
+    claims = claim_check.claims_by_shape("Only 3 left in the Boundary Fleece.")
+
+    assert [claim.kind for claim in claims] == ["stock"]
+
+
+def test_free_shipping_is_a_claim_because_it_is_a_promise() -> None:
+    claims = claim_check.claims_by_shape("Free delivery on everything.")
+
+    assert [claim.kind for claim in claims] == ["shipping"]
+
+
+def test_money_in_a_threshold_is_not_read_as_a_product_price() -> None:
+    """Found by the first run against a seeded store: "free delivery over 50
+    GBP" was blocked as a price not in the catalogue, which is true and
+    irrelevant — nobody claimed 50 GBP was the price of anything."""
+    claims = claim_check.claims_by_shape("Free delivery over 50 GBP in the UK.")
+
+    assert [claim.kind for claim in claims] == ["shipping"]
+
+
+def test_money_with_no_threshold_in_front_of_it_is_still_a_price() -> None:
+    assert [claim.kind for claim in claims_of("It is 50 GBP.")] == ["price"]
+
+
+def test_a_negated_clause_does_not_poison_the_positive_one_beside_it() -> None:
+    """One sentence can carry a positive claim and a negative one. Treating it
+    as a single negated unit means the positive half supports nothing."""
+    sourced = evidence(
+        pages={
+            "About": (
+                "We print the hydrostatic head of every shell we make, because "
+                "most brands will not publish it."
+            )
+        }
+    )
+
+    assert sourced.supports("We print the hydrostatic head of every shell we make") is not None
+
+
+def test_a_negation_written_with_an_apostrophe_still_counts() -> None:
+    """`normalise` strips the apostrophe, so a list that only knows "won't"
+    never matches anything a person actually wrote."""
+    sourced = evidence(pages={"About": "We do not run sales."})
+
+    assert sourced.supports("We don't run sales") is not None
+    assert sourced.supports("We run sales regularly") is None
+
+
+def test_a_specification_has_no_shape_so_the_regex_layer_leaves_it() -> None:
+    """Which is exactly why the model layer exists, and why its absence is a
+    blocker rather than a shrug."""
+    assert claim_check.claims_by_shape("A 20,000mm hydrostatic head.") == []
+
+
+# -------------------------------------------------------------- the verdicts
+
+
+def test_a_discount_is_blocked_because_nothing_here_holds_discounts() -> None:
+    findings = claim_check.verify([Claim("20% off", "discount")], evidence())
+
+    assert findings[0].severity is Severity.BLOCKER
+    assert "no discount data" in findings[0].detail
+
+
+def test_a_price_in_the_catalogue_passes_silently() -> None:
+    """Silence is the right output for "this is true". A list where most
+    entries are confirmations is a list nobody scans."""
+    assert claim_check.verify([Claim("£420", "price")], evidence()) == []
+
+
+def test_a_price_not_in_the_catalogue_is_blocked_and_says_what_is() -> None:
+    findings = claim_check.verify([Claim("£399", "price")], evidence())
+
+    assert findings[0].severity is Severity.BLOCKER
+    assert "420.00" in findings[0].detail
+
+
+def test_a_price_written_with_a_separator_matches_one_written_without() -> None:
+    """Otherwise every price over a thousand looks invented."""
+    rich = evidence(prices={"1200.00"})
+
+    assert claim_check.verify([Claim("£1,200", "price")], rich) == []
+
+
+def test_a_specification_the_product_record_states_passes() -> None:
+    assert claim_check.verify([Claim("20,000mm hydrostatic head", "spec")], evidence()) == []
+
+
+def test_a_specification_nothing_states_is_blocked() -> None:
+    findings = claim_check.verify([Claim("40,000mm hydrostatic head", "spec")], evidence())
+
+    assert len(findings) == 1
+    assert findings[0].quote == "40,000mm hydrostatic head"
+
+
+def test_a_product_that_does_not_exist_is_blocked() -> None:
+    findings = claim_check.verify(
+        [Claim("the Summit Parka is back", "product", subject="Summit Parka")], evidence()
+    )
+
+    assert findings[0].severity is Severity.BLOCKER
+    assert findings[0].quote == "Summit Parka"
+
+
+def test_a_product_that_does_exist_passes() -> None:
+    assert (
+        claim_check.verify(
+            [Claim("the Ridgeline Parka is back", "product", subject="Ridgeline Parka")],
+            evidence(),
+        )
+        == []
+    )
+
+
+def test_a_brand_statement_nothing_backs_is_a_warning_not_a_blocker() -> None:
+    """It may well be true. It is simply not something we can confirm, and no
+    customer is harmed by a person being asked to look."""
+    findings = claim_check.verify([Claim("We are family run", "brand")], evidence())
+
+    assert findings[0].severity is Severity.WARNING
+
+
+def test_a_brand_statement_the_about_page_makes_passes() -> None:
+    sourced = evidence(pages={"About": "Northpeak has been family run since 1998."})
+
+    assert claim_check.verify([Claim("family run", "brand")], sourced) == []
+
+
+def test_free_shipping_is_blocked_when_no_page_promises_it() -> None:
+    """A promise to a customer is the merchant's to make, not the agent's."""
+    findings = claim_check.verify([Claim("Free delivery", "shipping")], evidence())
+
+    assert findings[0].severity is Severity.BLOCKER
+
+
+def test_free_shipping_passes_when_a_page_promises_it() -> None:
+    sourced = evidence(pages={"Delivery": "Free delivery on orders over £50."})
+
+    assert claim_check.verify([Claim("Free delivery", "shipping")], sourced) == []
+
+
+def test_a_paraphrase_of_the_brands_own_sentence_is_supported() -> None:
+    """Exact string containment was the first version, and it flagged every
+    true sentence in a well-written email: a brand restating its About page
+    paraphrases it, so demanding the string back means only copy-paste passes."""
+    sourced = evidence(
+        pages={"About": "Northpeak Outdoor makes technical outdoor clothing for hill weather."}
+    )
+
+    assert sourced.supports("We make technical outdoor clothing for hill weather") is not None
+
+
+def test_the_numbers_in_a_claim_must_match_exactly() -> None:
+    """The gate that does the work. "20,000mm" and "2,000mm" share every word,
+    and treating them as the same claim is the mistake this module exists to
+    prevent."""
+    assert evidence().supports("20,000mm hydrostatic head") is not None
+    assert evidence().supports("2,000mm hydrostatic head") is None
+
+
+def test_a_claim_that_inverts_the_brands_own_sentence_is_not_supported() -> None:
+    """ "We run sales" and "We do not run sales" share every content word."""
+    sourced = evidence(pages={"About": "We do not run sales."})
+
+    assert sourced.supports("We run sales") is None
+    assert sourced.supports("We do not run sales") is not None
+
+
+def test_sharing_a_topic_is_not_the_same_as_supporting_a_claim() -> None:
+    """Matching per sentence rather than per page. A whole page's vocabulary
+    loosely supports almost anything about the business, which is how a check
+    like this quietly becomes a rubber stamp."""
+    sourced = evidence(
+        pages={"About": "We work with two mills. Our fleece is recycled grid fabric."}
+    )
+
+    assert sourced.supports("Our fleece is recycled grid fabric") is not None
+    assert sourced.supports("Our fleece is woven by three mills in Portugal") is None
+
+
+# ------------------------------------------------------------ claim parsing
+
+
+def test_a_claim_list_wrapped_in_fences_is_accepted() -> None:
+    claims = claim_check.parse_claims(
+        '```json\n{"claims": [{"text": "£420", "kind": "price", "subject": "Parka"}]}\n```'
+    )
+
+    assert claims[0].kind == "price"
+    assert claims[0].subject == "Parka"
+
+
+def test_a_claim_with_no_text_is_dropped_rather_than_stored_empty() -> None:
+    claims = claim_check.parse_claims('{"claims": [{"text": "", "kind": "price"}]}')
+
+    assert claims == []
+
+
+def test_a_reply_with_no_json_is_an_error_the_caller_turns_into_a_blocker() -> None:
+    with pytest.raises(ValueError, match="no JSON object"):
+        claim_check.parse_claims("It makes three claims.")
+
+
+# -------------------------------------------------------------- spam and law
+
+
+def test_profanity_is_a_blocker_regardless_of_everything_else() -> None:
+    findings = spam_check.check("This shit is good.")
+
+    assert blocked(findings)
+
+
+def test_a_health_claim_is_blocked() -> None:
+    findings = spam_check.check("Our tea cures anxiety.")
+
+    assert blocked(findings)
+    assert findings[0].summary.startswith("The copy makes a medical claim")
+
+
+def test_a_clinical_endorsement_is_blocked() -> None:
+    assert blocked(spam_check.check("Dermatologist approved."))
+
+
+def test_cures_in_an_ordinary_sentence_is_not_a_health_claim() -> None:
+    """ "cures leather" is a tannery, not a medical claim. A compliance check
+    that fires on ordinary English is a compliance check nobody keeps."""
+    assert not blocked(spam_check.check("The wax cures leather over time."))
+
+
+def test_a_spam_phrase_the_brand_itself_uses_is_downgraded_and_says_so() -> None:
+    """The part every naive implementation gets wrong. A list that flags "free
+    shipping" is useless to a store that offers free shipping."""
+    findings = spam_check.check(
+        "Free trial on any shell.", brand_copy="We offer a free trial on every shell we make."
+    )
+
+    assert [finding.severity for finding in findings] == [Severity.NOTE]
+    assert "it is yours" in findings[0].summary
+
+
+def test_the_same_phrase_is_a_finding_when_the_brand_never_says_it() -> None:
+    findings = spam_check.check("Free trial on any shell.", brand_copy="We make shells.")
+
+    assert findings[0].severity is Severity.NOTE
+    assert "costs nothing in voice" in findings[0].detail
+
+
+def test_an_exempted_phrase_costs_nothing_in_the_score() -> None:
+    brand = "We say act now about everything, risk-free."
+    exempted = spam_check.check("Act now — risk-free.", brand_copy=brand)
+
+    assert spam_check.score(exempted) == 1.0
+
+
+def test_shouting_is_flagged_above_any_single_word() -> None:
+    findings = spam_check.check("Our SHELLS are here.")
+
+    assert any("capitals" in finding.summary for finding in findings)
+
+
+def test_an_acronym_is_not_shouting() -> None:
+    assert spam_check.check("Rated IPX7 for water.") == []
+
+
+def test_one_exclamation_mark_is_allowed_and_three_are_not() -> None:
+    assert spam_check.check("Welcome!") == []
+    assert spam_check.check("Welcome! Really! Now!") != []
+
+
+def test_the_spam_score_bottoms_out_rather_than_going_negative() -> None:
+    findings = spam_check.check(
+        "Act now! Free money! Make money fast cash no credit check risk-free!!!"
+    )
+
+    assert spam_check.score(findings) == 0.0
+
+
+def test_clean_copy_scores_one() -> None:
+    assert spam_check.score(spam_check.check("We make shells for bad weather.")) == 1.0
+
+
+# ------------------------------------------------------------------- voice
+
+
+def test_an_unscoreable_voice_does_not_penalise_the_email() -> None:
+    """The email is not worse for the knowledge base being empty. Penalising it
+    would make confidence a measure of how much crawling the merchant has done."""
+    empty = VoiceScore(None, None, None, [], "nothing has been indexed yet")
+
+    assert voice_check.score_of(empty) == 1.0
+    assert voice_check.findings_for(empty)[0].severity is Severity.NOTE
+
+
+def test_an_email_close_to_the_brands_own_baseline_is_not_flagged() -> None:
+    close = VoiceScore(0.52, 0.55, 0.52 / 0.55, [("about", 0.52)])
+
+    assert voice_check.findings_for(close) == []
+
+
+def test_an_email_well_below_the_baseline_is_a_warning_with_the_numbers() -> None:
+    adrift = VoiceScore(0.30, 0.55, 0.30 / 0.55, [("https://x.test/about", 0.30)])
+    findings = voice_check.findings_for(adrift)
+
+    assert findings[0].severity is Severity.WARNING
+    assert "0.30" in findings[0].detail
+    assert "0.55" in findings[0].detail
+
+
+def test_voice_is_never_a_blocker() -> None:
+    """A cosine distance does not get to decide what a brand may say."""
+    adrift = VoiceScore(0.05, 0.60, 0.05 / 0.60, [("about", 0.05)])
+
+    assert not blocked(voice_check.findings_for(adrift))
+
+
+# ---------------------------------------------------------- severity and sort
+
+
+def test_blockers_sort_above_warnings_above_notes() -> None:
+    """A person reads the top of a list."""
+    mixed = [
+        Finding("voice", Severity.NOTE, "c"),
+        Finding("claim", Severity.BLOCKER, "a"),
+        Finding("spam", Severity.WARNING, "b"),
+    ]
+
+    assert [finding.summary for finding in sorted_findings(mixed)] == ["a", "b", "c"]
+
+
+# ----------------------------------------------------------------- the verdict
+
+
+def _verdict(findings: list[Finding], confidence: float = 1.0, incomplete: bool = False) -> Verdict:
+    return validation._verdict(findings, confidence, incomplete=incomplete)
+
+
+def test_nothing_found_and_high_confidence_is_clean() -> None:
+    assert _verdict([], 0.95) is Verdict.CLEAN
+
+
+def test_one_blocker_is_blocked_however_high_the_confidence() -> None:
+    """The point of having both a score and severities: a 0.9 with one blocker
+    is still blocked, and a single number nobody could override would be a
+    number nobody could reason about."""
+    assert _verdict([Finding("claim", Severity.BLOCKER, "x")], 0.99) is Verdict.BLOCKED
+
+
+def test_a_warning_sends_it_to_review_even_with_nothing_else_wrong() -> None:
+    assert _verdict([Finding("spam", Severity.WARNING, "x")], 0.98) is Verdict.REVIEW
+
+
+def test_low_confidence_alone_sends_it_to_review() -> None:
+    """So that an email mildly wrong in three ways does not pass because no
+    single finding was serious."""
+    assert _verdict([], 0.5) is Verdict.REVIEW
+
+
+def test_notes_alone_do_not_send_it_to_review() -> None:
+    assert _verdict([Finding("voice", Severity.NOTE, "x")], 0.95) is Verdict.CLEAN
+
+
+def test_a_check_that_could_not_run_makes_the_whole_thing_incomplete() -> None:
+    """Not "mostly validated". A clean verdict on an email whose main check was
+    skipped is the most dangerous thing this module could produce."""
+    assert _verdict([], 1.0, incomplete=True) is Verdict.INCOMPLETE
+
+
+def test_incomplete_outranks_blocked_so_the_reason_shown_is_the_fixable_one() -> None:
+    assert (
+        _verdict([Finding("claim", Severity.BLOCKER, "x")], 0.2, incomplete=True)
+        is Verdict.INCOMPLETE
+    )
+
+
+# --------------------------------------------------------- confidence weights
+
+
+def test_confidence_is_the_weighted_average_the_docstring_claims() -> None:
+    assert sum(validation.WEIGHTS.values()) == pytest.approx(1.0)
+    assert validation.WEIGHTS["claims"] > validation.WEIGHTS["voice"]
+    assert validation.WEIGHTS["voice"] > validation.WEIGHTS["spam"]
+
+
+def test_one_blocked_claim_halves_the_claim_score() -> None:
+    assert claim_check.score([Finding("claim", Severity.BLOCKER, "x")]) == 0.5
+    assert claim_check.score([Finding("claim", Severity.BLOCKER, "x")] * 2) == 0.0
+
+
+def test_a_spam_finding_does_not_touch_the_claim_score() -> None:
+    """The scores are of different things and mixing them would make neither
+    readable."""
+    assert claim_check.score([Finding("spam", Severity.WARNING, "x")]) == 1.0
+
+
+# ------------------------------------------------------- what reaches a check
+
+
+def test_tokens_are_resolved_before_anything_is_checked() -> None:
+    """A spam lexicon reading `{first_name|there}` is reading something no
+    subscriber will ever see."""
+    parts = validation.parts_of(message())
+
+    assert "{first_name" not in parts.everything
+    assert "Morning there." in parts.body
+
+
+def test_every_part_of_the_message_reaches_the_checks() -> None:
+    parts = validation.parts_of(message())
+
+    assert "The first cold snap is here" in parts.everything
+    assert "Layers for bad weather" in parts.everything
+    assert "See the shells" in parts.everything
+
+
+# ----------------------------------------------------------- the exit criterion
+
+
+def test_a_deliberately_hallucinated_claim_is_blocked() -> None:
+    """Phase 1.9's exit criterion, run end to end over the pure path.
+
+    The email invents three things at once, each of a different kind: a
+    discount nothing holds, a deadline nothing holds, and a price that is not
+    in the catalogue. All three must block, and the verdict must be one a
+    person is not allowed to approve.
+    """
+    hallucinated = "Take 30% off the Ridgeline Parka — now £199, ends Sunday. Only 2 left in stock."
+    claims = claim_check.claims_by_shape(hallucinated)
+    findings = claim_check.verify(claims, evidence())
+
+    kinds = {finding.quote for finding in findings}
+    assert "30% off" in kinds
+    assert "£199" in kinds
+    assert any("Sunday" in quote for quote in kinds)
+    assert any("2 left" in quote for quote in kinds)
+    assert all(finding.severity is Severity.BLOCKER for finding in findings)
+
+    verdict = _verdict(findings, confidence=claim_check.score(findings))
+    assert verdict is Verdict.BLOCKED
+    assert verdict not in (Verdict.CLEAN, Verdict.REVIEW), "must not be approvable"
+
+
+def test_the_same_email_written_honestly_is_not_blocked() -> None:
+    """The other half of the exit criterion, and the half that decides whether
+    anybody keeps the feature. A checker that blocks a correct email is worse
+    than no checker, because it gets turned off."""
+    honest = (
+        "The Ridgeline Parka is £420. It has a 20,000mm hydrostatic head and every seam is taped."
+    )
+    claims = [
+        *claim_check.claims_by_shape(honest),
+        Claim("20,000mm hydrostatic head", "spec", subject="Ridgeline Parka"),
+    ]
+    findings = claim_check.verify(claims, evidence())
+
+    assert findings == []
+    assert _verdict(findings, confidence=1.0) is Verdict.CLEAN

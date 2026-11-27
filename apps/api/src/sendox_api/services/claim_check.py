@@ -1,0 +1,741 @@
+"""Does the email say anything that is not true? (scope M12 FE-1, FR23.22)
+
+This is the check the module exists for. Everything else here improves an
+email; this one decides whether it may be sent at all.
+
+**Two layers, and the cheap one is not the fallback.** A regex pass finds the
+claims whose *shape* gives them away — money, percentages off, stock counts,
+deadlines — and it runs always. A model pass extracts the claims that have no
+shape: a specification, a statement about how the brand operates, a comparison.
+Both feed the same verifier. The regex layer is not a degraded mode: it catches
+exactly the category of claim that costs a merchant money, and it catches it
+without a network call, which means it cannot be unavailable at the moment it
+matters.
+
+**The model extracts; code decides.** The same split as the Design Agent, for a
+stronger reason here. Asking a model "is this email truthful?" asks it to
+grade its own homework with no data to grade against. Asking it "what factual
+claims does this text make?" is a reading-comprehension task it is good at, and
+leaves the verdict to a comparison against the Shopify tables, which is the
+only place the truth lives.
+
+**An unverifiable claim is a blocker, not a warning.** There is no data in this
+system about discounts, deadlines, or stock. An email saying "20% off until
+Sunday" is not *probably* wrong — it is unsupported by anything, and the cost
+of being wrong is a merchant honouring a price they never set, or a customer
+told a deadline that was invented. Severity is about consequence (see
+`findings`), and the consequence here is unbounded.
+
+**Validation that could not run is not validation.** If the extractor cannot
+reach the model, that is a blocker in its own right. FR23.21 says unvalidated
+content is never sent, and an email that passed only half its checks is
+unvalidated. Reporting it as clean would be the single most dangerous thing
+this module could do.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from sendox_api.clients import claude
+from sendox_api.config import Settings
+from sendox_api.models import BrandPage, BrandProfile, Product, PromptLog
+from sendox_api.services import generation, prompt_assembly, prompts, retrieval
+from sendox_api.services.findings import Finding, Severity
+
+log = structlog.get_logger(__name__)
+
+AGENT = "claim-checker"
+
+# Claim kinds whose truth this system holds no data about at all. Not "we
+# looked and did not find it" — there is no table to look in.
+UNHOLDABLE = {"discount", "deadline", "stock"}
+
+# Kinds where an unsupported claim is a promise to a customer, so a blocker
+# even though a page we have not crawled might have backed it up.
+COMMERCIAL = {"price", "shipping", "guarantee"} | UNHOLDABLE
+
+# A number with optional thousands separators, which must sit *between*
+# digits. Written as its own fragment because `\d[\d,]*` — the obvious
+# spelling — swallows the comma in "£199, ends Sunday" and quotes the claim
+# back to the merchant with punctuation that is not part of it.
+AMOUNT = r"\d+(?:,\d{3})*(?:\.\d{1,2})?"
+
+MONEY = re.compile(rf"(?:[£$€]\s?{AMOUNT})|(?:{AMOUNT}\s?(?:GBP|USD|EUR))")
+PERCENT_OFF = re.compile(r"\d+\s?%\s*(?:off|discount|reduction)", re.IGNORECASE)
+AMOUNT_OFF = re.compile(rf"[£$€]\s?{AMOUNT}\s*off\b", re.IGNORECASE)
+STOCK = re.compile(
+    r"\b(?:only\s+\d+\s+(?:left|remaining)|\d+\s+in\s+stock|last\s+\d+\b|selling\s+out)",
+    re.IGNORECASE,
+)
+DEADLINE = re.compile(
+    r"\b(?:ends?\s+(?:today|tonight|tomorrow|this\s+\w+|on\s+\w+|\w+day)"
+    r"|until\s+(?:midnight|\w+day|\d{1,2}\s+\w+)"
+    r"|\d+\s+(?:hours?|days?)\s+(?:left|remaining|to\s+go)"
+    r"|last\s+chance)",
+    re.IGNORECASE,
+)
+FREE_SHIPPING = re.compile(r"\bfree\s+(?:shipping|delivery|returns?|postage)\b", re.IGNORECASE)
+
+# Money that follows one of these is a condition, not a product's price:
+# "free delivery over 50 GBP" names a threshold, and checking 50 against the
+# product catalogue blocks an email for a price nobody claimed. Found by the
+# first run against a seeded store, which did exactly that.
+THRESHOLD_BEFORE = re.compile(
+    r"\b(?:over|above|under|below|spend|spending|from|minimum|min|up\s+to|worth)\s*$",
+    re.IGNORECASE,
+)
+# How far back to look. Long enough for "orders over ", short enough that a
+# nearby unrelated "from" cannot reach the next sentence's price.
+THRESHOLD_WINDOW = 24
+
+# Numbers written with thousands separators have to compare equal to the same
+# number without them, or "20,000mm" never matches a description saying
+# "20000mm" and every specification looks invented.
+# `\b` after the three digits is wrong: in "20,000mm" there is no boundary
+# between the last 0 and the m, so the comma survived, `normalise` turned it
+# into a space, and the claim's own number became the two tokens "20" and
+# "000mm". A negative lookahead for a fourth digit is what was meant.
+THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+NON_WORD = re.compile(r"[^a-z0-9%£$€.\s]")
+SPACES = re.compile(r"\s+")
+# Sentences, and the clause boundaries inside them that carry their own
+# polarity. "We print the head of every shell, because most brands will not"
+# is one sentence containing one positive claim and one negative one, and
+# treating it as a single negated unit means the positive half supports
+# nothing. Commas are deliberately not boundaries: they shred lists.
+SENTENCE = re.compile(r"(?<=[.!?;])\s+|\s+(?:because|whereas|although)\s+", re.IGNORECASE)
+NUMBER = re.compile(r"\d+(?:\.\d+)?")
+
+# Words that carry no evidence. Dropped before comparing a claim to a source,
+# because "the" appearing in both proves nothing and inflates every overlap.
+STOPWORDS: frozenset[str] = frozenset(
+    {
+        "about",
+        "after",
+        "also",
+        "another",
+        "because",
+        "been",
+        "before",
+        "being",
+        "beyond",
+        "both",
+        "each",
+        "else",
+        "even",
+        "ever",
+        "every",
+        "from",
+        "have",
+        "here",
+        "into",
+        "just",
+        "like",
+        "more",
+        "most",
+        "much",
+        "must",
+        "once",
+        "only",
+        "other",
+        "over",
+        "same",
+        "some",
+        "such",
+        "than",
+        "that",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "through",
+        "very",
+        "what",
+        "when",
+        "where",
+        "which",
+        "while",
+        "will",
+        "with",
+        "your",
+        "yours",
+        "ours",
+        "it's",
+        "its",
+        "and",
+        "but",
+        "for",
+        "are",
+        "was",
+        "were",
+        "you",
+        "our",
+        "can",
+        "all",
+        "any",
+        "has",
+        "had",
+        "not",
+    }
+)
+
+# A word has to be at least this long to count as evidence. Short words match
+# each other by accident once stems are allowed.
+MIN_WORD = 4
+
+# How much of a claim's substance a source sentence has to carry before it
+# counts as supporting it. Not 1.0: a brand restating its own About page in an
+# email is paraphrasing it, and demanding the exact string back is how every
+# true sentence in a good email gets flagged. Not 0.5 either: half a sentence
+# in common is two sentences about the same topic.
+SUPPORT_RATIO = 0.7
+
+# Negation words, checked for parity between claim and sentence. Crude, and
+# deliberately so — see `Evidence.supports`.
+# Written without apostrophes as well as with: `normalise` strips the
+# apostrophe, so "won't" arrives as the two tokens "won" and "t", and a list
+# that only knows the apostrophised spelling never matches anything a person
+# actually wrote.
+NEGATIONS: frozenset[str] = frozenset(
+    {
+        "not",
+        "never",
+        "no",
+        "none",
+        "nothing",
+        "without",
+        "cannot",
+        "dont",
+        "doesnt",
+        "wont",
+        "cant",
+        "isnt",
+        "arent",
+        "havent",
+        "wouldnt",
+    }
+)
+
+
+def normalise(text: str) -> str:
+    """Lowercase, separators removed, punctuation to spaces — except the
+    apostrophe, which is deleted.
+
+    Deleted rather than spaced because "don't" has to survive as one token.
+    Replacing it with a space gives "don" and "t", and the negation list then
+    never matches a contraction, which is how most people write a negation.
+    """
+    lowered = THOUSANDS.sub("", text.lower()).replace("'", "").replace("\u2019", "")
+    return SPACES.sub(" ", NON_WORD.sub(" ", lowered)).strip()
+
+
+def _stem(word: str) -> str:
+    """Crudest possible English stemming: drop a common inflection.
+
+    Not a linguistics exercise. "printed" has to find "print" and "makes" has
+    to find "make", and a real stemmer would be a dependency and a vocabulary
+    argument for a gain this does not need.
+    """
+    for suffix in ("ing", "ed", "es", "s"):
+        if len(word) > len(suffix) + 2 and word.endswith(suffix):
+            return word[: -len(suffix)]
+    return word
+
+
+def content_words(text: str) -> set[str]:
+    """Substantive words, with sentence punctuation taken off them.
+
+    `normalise` keeps full stops so decimals survive, which means a word at
+    the end of a sentence arrives as "head." and matches nothing.
+    """
+    words: set[str] = set()
+    for raw in normalise(text).split():
+        word = raw.strip(".")
+        # Negations are excluded here and handled by the parity gate instead.
+        # Counting them as substance made a claim's own "dont" an unmatched
+        # content word, so "We dont run sales" failed to match "We do not run
+        # sales" — penalised by the very word the two sentences agree on.
+        if len(word) >= MIN_WORD and word not in STOPWORDS and word not in NEGATIONS:
+            words.add(word)
+    return words
+
+
+def numbers_in(text: str) -> set[str]:
+    """Every number in the text, separators removed and `420.00` read as `420`.
+
+    Only *fractional* zeros are trimmed. Trimming them from an integer was the
+    first version and it read 20000 as 2, which made "20,000mm hydrostatic
+    head" and "2,000mm hydrostatic head" the same number — exactly the
+    collapse the whole check exists to prevent, introduced by the code meant
+    to prevent it.
+    """
+    return {
+        (raw.rstrip("0").rstrip(".") or "0") if "." in raw else raw
+        for raw in (match.group(0) for match in NUMBER.finditer(THOUSANDS.sub("", text)))
+    }
+
+
+def _negated(text: str) -> bool:
+    return bool(NEGATIONS & set(normalise(text).split()))
+
+
+@dataclass(frozen=True, slots=True)
+class Sentence:
+    """One sentence of the brand's own material, prepared for comparison.
+
+    `flat` is the normalised form, and it is what a claim's words are matched
+    against. Matching against the raw text was the first version: a claim word
+    arrives already normalised, so "20000mm" was being looked for in a
+    sentence that still said "20,000mm" and never found.
+    """
+
+    label: str
+    text: str
+    flat: str
+    words: set[str]
+    numbers: set[str]
+    negated: bool
+
+    @classmethod
+    def build(cls, label: str, text: str) -> Sentence:
+        return cls(
+            label=label,
+            text=text,
+            flat=normalise(text),
+            words=content_words(text),
+            numbers=numbers_in(text),
+            negated=_negated(text),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Claim:
+    """One assertion the email makes, before anybody has checked it."""
+
+    text: str
+    kind: str
+    where: str = "body"
+    # What the extractor thought the claim was about, when it could say.
+    subject: str = ""
+
+    def as_log(self) -> dict[str, Any]:
+        return {"text": self.text, "kind": self.kind, "where": self.where, "subject": self.subject}
+
+
+@dataclass
+class Evidence:
+    """Everything this system can check a claim against.
+
+    Built once per validation. The corpus is normalised on the way in, because
+    every lookup normalises its needle and doing the haystack each time would
+    be the same work repeated per claim.
+    """
+
+    prices: set[str] = field(default_factory=set)
+    product_titles: set[str] = field(default_factory=set)
+    # The brand's own material, one sentence at a time. Sentences rather than
+    # pages: a whole page's vocabulary will loosely support almost any claim
+    # about the business, which is how a check like this quietly becomes a
+    # rubber stamp.
+    sentences: list[Sentence] = field(default_factory=list)
+
+    def add(self, label: str, text: str) -> None:
+        for raw in SENTENCE.split(text or ""):
+            if raw.strip():
+                self.sentences.append(Sentence.build(label, raw.strip()))
+
+    def supports(self, needle: str) -> str | None:
+        """The source sentence that backs this claim, or nothing.
+
+        Three gates, in increasing order of how often they fire.
+
+        **Every number must match exactly.** This is the one that does the
+        work. "20,000mm hydrostatic head" and "2,000mm hydrostatic head" share
+        every word, and treating them as the same claim is precisely the
+        mistake this module exists to prevent. A claim carrying a number the
+        sentence does not carry is not supported by that sentence, whatever
+        else they have in common.
+
+        **Most of the claim's content words must be present**, stems allowed,
+        at `SUPPORT_RATIO`. Exact string containment was the first version and
+        it flagged every true sentence in a well-written email: an email
+        restating the About page paraphrases it, and demanding the string back
+        verbatim means only copy-paste passes.
+
+        **Negation has to agree.** "We run sales" and "We do not run sales"
+        share every content word. The check is word-level and therefore crude,
+        which is why it is done per sentence rather than per page — at page
+        scale some sentence always contains "not" and the gate stops meaning
+        anything.
+
+        What this does **not** do is entailment. It confirms the brand's own
+        material is about the same thing, with the same numbers, in the same
+        polarity. A claim that misstates a relationship between things the
+        brand does say can still pass, which is one of the reasons a person
+        reads the email afterwards and the verdict is `review` rather than
+        `send`.
+        """
+        words = content_words(needle)
+        if not words:
+            return None
+        numbers = numbers_in(needle)
+        negated = _negated(needle)
+
+        for sentence in self.sentences:
+            if numbers and not numbers <= sentence.numbers:
+                continue
+            if negated != sentence.negated:
+                continue
+            hits = sum(1 for word in words if word in sentence.flat or _stem(word) in sentence.flat)
+            if hits / len(words) >= SUPPORT_RATIO:
+                return sentence.label
+        return None
+
+    def has_price(self, amount: str) -> bool:
+        digits = re.sub(r"[^\d.]", "", THOUSANDS.sub("", amount))
+        if not digits:
+            return False
+        try:
+            value = float(digits)
+        except ValueError:
+            return False
+        return any(abs(value - known) < 0.005 for known in self._numeric_prices())
+
+    def _numeric_prices(self) -> list[float]:
+        values: list[float] = []
+        for price in self.prices:
+            try:
+                values.append(float(price))
+            except ValueError:
+                continue
+        return values
+
+
+def gather(session: Session) -> Evidence:
+    """Everything the workspace holds that a claim could be true against."""
+    evidence = Evidence()
+
+    for product in session.scalars(select(Product)):
+        evidence.product_titles.add(product.title)
+        if product.price is not None:
+            evidence.prices.add(f"{product.price:.2f}")
+        label = f"the {product.title} product record"
+        # The title is its own sentence so that a claim naming the product
+        # does not have to share vocabulary with the description as well.
+        evidence.add(label, product.title)
+        evidence.add(label, product.description or "")
+        evidence.add(label, product.product_type or "")
+
+    for page in session.scalars(select(BrandPage)):
+        if page.excluded_at is not None:
+            continue
+        evidence.add(f"your page “{page.title or page.url}”", page.text or "")
+
+    profile = session.scalars(select(BrandProfile)).one_or_none()
+    if profile:
+        for answer in (profile.what_you_sell, profile.audience, profile.voice_notes):
+            if answer and answer.strip():
+                evidence.add("your own brand answers", answer)
+
+    return evidence
+
+
+# ------------------------------------------------------------ the regex layer
+
+
+def claims_by_shape(text: str, where: str = "body") -> list[Claim]:
+    """Claims whose form gives them away, found without a model.
+
+    This layer exists so that the category of claim that costs real money — a
+    price, a discount, a deadline, a stock count — is caught by something that
+    cannot be unavailable. It is first, not second.
+    """
+    found: list[Claim] = []
+    seen: set[str] = set()
+
+    def add(match: str, kind: str) -> None:
+        key = f"{kind}:{match.lower().strip()}"
+        if key in seen:
+            return
+        seen.add(key)
+        found.append(Claim(text=match.strip(), kind=kind, where=where))
+
+    # Discounts first: "£10 off" is money-shaped too, and the discount reading
+    # is the dangerous one, so it must claim the string before MONEY sees it.
+    for pattern, kind in ((PERCENT_OFF, "discount"), (AMOUNT_OFF, "discount")):
+        for match in pattern.finditer(text):
+            add(match.group(0), kind)
+
+    discount_spans = [match.group(0).lower() for match in AMOUNT_OFF.finditer(text)]
+    for match in MONEY.finditer(text):
+        if any(match.group(0).lower() in span for span in discount_spans):
+            continue
+        before = text[max(0, match.start() - THRESHOLD_WINDOW) : match.start()]
+        if THRESHOLD_BEFORE.search(before):
+            # A condition on an offer, not a price. The model layer reads the
+            # whole sentence and classifies it — usually as shipping — and
+            # second-guessing that with a catalogue lookup is how "free
+            # delivery over 50 GBP" gets blocked as an invented price.
+            continue
+        add(match.group(0), "price")
+
+    for pattern, kind in (
+        (STOCK, "stock"),
+        (DEADLINE, "deadline"),
+        (FREE_SHIPPING, "shipping"),
+    ):
+        for match in pattern.finditer(text):
+            add(match.group(0), kind)
+
+    return found
+
+
+# ------------------------------------------------------------ the model layer
+
+
+async def extract(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    *,
+    copy: str,
+    requested_by: uuid.UUID | None = None,
+) -> tuple[list[Claim], PromptLog | None, str | None]:
+    """Ask the model what this text asserts. Returns (claims, log, error).
+
+    The error is returned rather than raised because the caller needs to turn
+    it into a blocker and carry on: a validation that cannot complete must say
+    so loudly, not vanish.
+    """
+    if not claude.is_configured(settings):
+        return [], None, "no model is configured, so only shape-based claims were checked"
+
+    assembled = prompt_assembly.assemble(
+        prompts.get("email.claims"),
+        brand_context="",
+        retrieved=retrieval.RetrievalResult(query=""),
+        brief="",
+        copy=copy,
+        schema=prompts.EMAIL_CLAIMS_SCHEMA,
+    )
+    try:
+        row, text = await generation.run(
+            settings,
+            session,
+            tenant_id,
+            agent=AGENT,
+            assembled=assembled,
+            requested_by=requested_by,
+        )
+    except generation.GenerationUnavailable as exc:
+        return (
+            [],
+            None,
+            f"the model was unavailable, so only shape-based claims were checked: {exc}",
+        )
+
+    try:
+        return parse_claims(text), row, None
+    except ValueError as exc:
+        log.warning("claim_check.unparseable", tenant=str(tenant_id), error=str(exc))
+        return [], row, f"the model's claim list could not be read: {exc}"
+
+
+def parse_claims(text: str) -> list[Claim]:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.split("```")[1]
+        if cleaned.startswith("json"):
+            cleaned = cleaned[4:]
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start == -1 or end == -1:
+        raise ValueError(f"no JSON object in the reply: {text[:200]}")
+    raw: dict[str, Any] = json.loads(cleaned[start : end + 1])
+
+    claims: list[Claim] = []
+    for entry in raw.get("claims") or []:
+        if not isinstance(entry, dict):
+            continue
+        body = str(entry.get("text") or "").strip()
+        if not body:
+            continue
+        claims.append(
+            Claim(
+                text=body,
+                kind=str(entry.get("kind") or "other").strip().lower(),
+                where=str(entry.get("where") or "body").strip(),
+                subject=str(entry.get("subject") or "").strip(),
+            )
+        )
+    return claims
+
+
+# ------------------------------------------------------------- the verdict
+
+
+def dedupe(claims: list[Claim]) -> list[Claim]:
+    """Collapse claims that are the same assertion read twice.
+
+    Both layers look at the same text, so they overlap by design — "30% off"
+    from the shape pass sits inside "Take 30% off the Ridgeline Parka this
+    week" from the model. Reporting both means a reviewer counts eleven
+    problems where there are six, and a findings list that inflates itself is
+    a findings list that gets skimmed.
+
+    Nesting is resolved by kind, and the rule is not arbitrary:
+
+    - **Same kind, one inside the other → keep the shorter.** Both readings
+      agree on what the claim is, and the shorter text is the tighter quote to
+      put in front of a person.
+    - **Different kinds → keep the longer.** The longer claim is the one that
+      saw the context. "50 GBP" is money-shaped and the shape pass calls it a
+      price, but inside "free delivery over 50 GBP in the UK" it is a shipping
+      threshold, and checking it against the product catalogue would block an
+      email for a price that was never claimed.
+    """
+    ranked = sorted(claims, key=lambda claim: len(claim.text), reverse=True)
+    kept: list[Claim] = []
+    for claim in ranked:
+        body = normalise(claim.text)
+        if not body:
+            continue
+        replaced = False
+        drop = False
+        for index, existing in enumerate(kept):
+            other = normalise(existing.text)
+            if body == other:
+                drop = True
+                break
+            if body in other:
+                # `existing` is the longer one, already kept.
+                if existing.kind == claim.kind:
+                    kept[index] = claim  # same reading, tighter quote
+                    replaced = True
+                else:
+                    drop = True
+                break
+        if not drop and not replaced:
+            kept.append(claim)
+    return kept
+
+
+def verify(claims: list[Claim], evidence: Evidence) -> list[Finding]:
+    """Check each claim against the data, and say what happened to it.
+
+    A supported claim produces no finding. Silence is the right output for
+    "this is true" — a list where most entries are confirmations is a list
+    nobody scans for the one that is not.
+    """
+    findings: list[Finding] = []
+    for claim in claims:
+        finding = _verify_one(claim, evidence)
+        if finding is not None:
+            findings.append(finding)
+    return findings
+
+
+def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
+    if claim.kind in UNHOLDABLE:
+        return Finding(
+            check="claim",
+            severity=Severity.BLOCKER,
+            summary=f"The email states a {claim.kind} that nothing here can back up.",
+            detail=(
+                f"This system holds no {claim.kind} data at all — there is no table to "
+                "check it against. Either it is true and should come from the store, or "
+                "the agent invented it. Both are reasons not to send it."
+            ),
+            quote=claim.text,
+            where=claim.where,
+        )
+
+    if claim.kind == "price":
+        if evidence.has_price(claim.text):
+            return None
+        return Finding(
+            check="claim",
+            severity=Severity.BLOCKER,
+            summary="A price in the email is not a price in your catalogue.",
+            detail=(
+                "Checked against every product price imported from the store. "
+                + (
+                    "The catalogue has: " + ", ".join(sorted(evidence.prices)[:6])
+                    if evidence.prices
+                    else "No product prices have been imported."
+                )
+            ),
+            quote=claim.text,
+            where=claim.where,
+        )
+
+    if claim.kind == "product":
+        subject = claim.subject or claim.text
+        if subject in evidence.product_titles or evidence.supports(subject):
+            return None
+        return Finding(
+            check="claim",
+            severity=Severity.BLOCKER,
+            summary="The email names a product that is not in your catalogue.",
+            detail="Checked against every product title imported from the store.",
+            quote=subject,
+            where=claim.where,
+        )
+
+    source = evidence.supports(claim.text) or (
+        evidence.supports(claim.subject) if claim.subject else None
+    )
+    if source is not None:
+        return None
+
+    commercial = claim.kind in COMMERCIAL
+    return Finding(
+        check="claim",
+        severity=Severity.BLOCKER if commercial else Severity.WARNING,
+        summary=(
+            f"A {claim.kind} claim could not be found in anything you have given us."
+            if commercial
+            else "A statement in the email is not sourced to anything we hold."
+        ),
+        detail=(
+            "Checked against your product records, your crawled pages and your own "
+            "brand answers. "
+            + (
+                "A promise like this reaching a customer is the merchant's to make, not "
+                "the agent's."
+                if commercial
+                else "It may well be true — it is simply not something we can confirm, "
+                "so a person should."
+            )
+        ),
+        quote=claim.text,
+        where=claim.where,
+    )
+
+
+def score(findings: list[Finding]) -> float:
+    """0 to 1, how much of what the email asserts can be stood behind.
+
+    A blocker costs half and a warning a tenth, so two unverifiable promises
+    reach zero. The scale is coarse deliberately: a factual score of 0.73 would
+    imply a precision this cannot have, and the number that matters — can this
+    be sent — is carried by the severities, not by this.
+    """
+    penalty = sum(
+        0.5 if finding.severity is Severity.BLOCKER else 0.1
+        for finding in findings
+        if finding.check == "claim"
+    )
+    return max(0.0, 1.0 - penalty)

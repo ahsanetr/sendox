@@ -714,3 +714,75 @@ export const renderMessage = (workspaceId: string, messageId: string, layout?: s
     method: "POST",
     body: JSON.stringify({ layout: layout ?? null }),
   });
+
+/* --------------------------------------------------------------- validation
+ *
+ * What the approval layer found (M12). `approvable` is the server's word on
+ * whether a person may clear this for sending; the UI shows it rather than
+ * recomputing it from the findings, because the rules that produced it are
+ * the ones the approver is being asked to stand behind.
+ */
+
+export type ValidationFinding = {
+  check: "claim" | "spam" | "compliance" | "voice" | "structure";
+  severity: "blocker" | "warning" | "note";
+  summary: string;
+  detail: string;
+  quote: string;
+  where: string;
+};
+
+export type ExtractedClaim = {
+  text: string;
+  kind: string;
+  where: string;
+  subject: string;
+};
+
+export type ValidationDetail = {
+  id: string;
+  version: number;
+  verdict: "clean" | "review" | "blocked" | "incomplete";
+  approvable: boolean;
+  confidence: number;
+  scores: { claims: number; spam: number; voice: number };
+  weights: { claims: number; spam: number; voice: number };
+  findings: ValidationFinding[];
+  claims: ExtractedClaim[];
+  voice: {
+    score: number | null;
+    baseline: number | null;
+    ratio: number | null;
+    neighbours: { source: string; similarity: number }[];
+    note: string;
+  };
+  checks_run: string[];
+  checks_skipped: string[];
+  prompt_log_id: string | null;
+  approved_at: string | null;
+  rejected_at: string | null;
+  decision_note: string;
+  model: string;
+};
+
+export const getValidation = (workspaceId: string, messageId: string) =>
+  request<{ validation: ValidationDetail | null }>(
+    `/workspaces/${workspaceId}/messages/${messageId}/validation`,
+  );
+
+export const validateMessage = (workspaceId: string, messageId: string) =>
+  request<ValidationDetail>(`/workspaces/${workspaceId}/messages/${messageId}/validation`, {
+    method: "POST",
+  });
+
+export const approveMessage = (workspaceId: string, messageId: string, note = "") =>
+  request<ValidationDetail>(`/workspaces/${workspaceId}/messages/${messageId}/approve`, {
+    method: "POST",
+    body: JSON.stringify({ note }),
+  });
+
+export const rejectMessage = (workspaceId: string, messageId: string, note = "") =>
+  request<ValidationDetail>(`/workspaces/${workspaceId}/messages/${messageId}/reject`, {
+    method: "POST",
+    body: JSON.stringify({ note }),
+  });

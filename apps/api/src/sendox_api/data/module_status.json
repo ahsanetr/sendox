@@ -169,7 +169,8 @@
       "name": "AI Content Validation & Approval Layer",
       "release": "R1",
       "phase": "1.9",
-      "status": "planned"
+      "status": "partial",
+      "note": "Hallucination detection in two layers: a shape pass that finds prices, discounts, deadlines and stock counts without a model, and a model pass that extracts the claims with no shape. Both feed one verifier that checks against the Shopify tables, the crawled pages and the merchant's own answers, matching per sentence with every number required to agree exactly. A claim nothing can back up is a blocker, not a warning: there is no discount, deadline or stock table to check against, and the cost of being wrong is a merchant honouring a price they never set. A spam lexicon that exempts phrases the brand's own copy uses, structural signals (shouting, exclamations), and a short absolute compliance list for profanity and regulated medical, financial and health claims. A brand-voice score measured against the brand's own internal similarity rather than an invented threshold, never a blocker. Confidence is a weighted average — claims 0.5, voice 0.3, spam 0.2 — reported but never acted on alone. Validation never writes `approved`: it produces a verdict and a person decides, approval needs the ADMIN role, and a blocked or incomplete validation refuses approval in the service rather than the router. A check that could not run makes the whole validation `incomplete`, which is unapprovable. Auto-approve (FE-7) is deferred: it is defined over trusted flows and flows are M14 in R2. Channel-specific compliance (FE-8) is R3."
     },
     {
       "id": "M13",

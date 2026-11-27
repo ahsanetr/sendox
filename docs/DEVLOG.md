@@ -1159,6 +1159,178 @@ Still no approve button. Validation is M12 and sending is M16.
 
 ---
 
+## Phase 1.9 (M12): the thing that says no · 27 Nov 2026
+
+Everything before this makes an email better. This decides whether it may be
+sent, and it is the first module with the authority to stop one.
+
+The exit criterion is "a deliberately hallucinated claim gets blocked", and the
+harder half of it is the half nobody writes down: an honest email must *not* be
+blocked. A checker with false positives gets turned off, and a merchant who has
+turned the safety net off sends the bad one by hand. Both halves are in the
+test file and both were wrong on the first real run.
+
+### The claim check, in two layers
+
+A regex pass finds the claims whose *shape* gives them away — money,
+percentages off, stock counts, deadlines — and a model pass extracts the ones
+with no shape: a specification, a statement about how the business operates, a
+comparison. Both feed one verifier.
+
+The regex layer is not a degraded mode. It catches exactly the category of
+claim that costs a merchant money, and it catches it with no network call,
+which means it cannot be unavailable at the moment it matters.
+
+The model **extracts**; code **decides**. Asking a model "is this email
+truthful?" asks it to grade its own homework with nothing to grade against.
+Asking it "what factual claims does this text make?" is reading comprehension,
+which it is good at, and leaves the verdict to a comparison against the Shopify
+tables — the only place the truth lives.
+
+An unverifiable claim is a **blocker**, not a warning. There is no discount
+table, no deadline table and no inventory table in this system. "20% off until
+Sunday" is not *probably* wrong; it is unsupported by anything, and the cost of
+being wrong is a merchant honouring a price they never set. Severity here is
+about consequence, not confidence.
+
+And validation that could not run is not validation. If the extractor cannot
+reach the model, that is its own blocker and the verdict is `incomplete`.
+Reporting a clean result on an email whose main check was skipped is the single
+most dangerous thing this module could do.
+
+### Five defects, all from one run against a seeded store
+
+The first live validation blocked the *honest* email with eleven findings. Each
+cause was a different wrong assumption.
+
+- **Exact substring matching flagged every true sentence.** The verifier asked
+  whether the brand's data contained the claim's exact text. An email restating
+  the About page paraphrases it, so only copy-paste passed: "We make technical
+  outdoor clothing for British hill weather" was reported as unsourced against
+  a page reading "Northpeak Outdoor makes technical outdoor clothing for
+  British hill weather." Matching is now on content words with crude stemming
+  at a 0.7 ratio — **with every number required to agree exactly**, which is
+  the gate that does the real work. "20,000mm" and "2,000mm" share every word,
+  and collapsing them is precisely what this module exists to prevent.
+- **Matching per page made the check a rubber stamp**, so it matches per
+  sentence — and per clause, splitting on `because`, because one sentence can
+  carry a positive claim and a negative one. "We print the head of every shell
+  we make, because most brands will not" was being read as a single negated
+  unit, so its positive half supported nothing.
+- **`20,000mm` was being read as two tokens and one wrong number.** The
+  thousands-separator pattern ended in `\b`, and in `20,000mm` there is no
+  boundary between the last `0` and the `m`, so the comma survived and became a
+  space. Worse, number normalisation trimmed trailing zeros to make `420.00`
+  equal `420` — which turned `20000` into `2`, making the two hydrostatic-head
+  claims identical. The code written to prevent the collapse was causing it.
+- **"Free delivery over 50 GBP" was blocked as an invented price.** The shape
+  pass reads every money amount as a product price, and checked 50 against the
+  catalogue, where it is not. True, and irrelevant — nobody claimed 50 GBP was
+  the price of anything. Money preceded by a threshold word is now left to the
+  model layer, which reads the sentence and classifies it as shipping.
+- **Eleven findings for six problems.** Both layers see the same text, so
+  "30% off" from the shape pass sat inside "Take 30% off the Ridgeline Parka
+  this week" from the model. Nested claims are now collapsed: same kind keeps
+  the shorter text, because it is the tighter quote to show a person; different
+  kinds keep the longer one, because it is the reading that saw the context.
+
+Afterwards, the same honest email: **one** warning, confidence 0.95, verdict
+`review`, approvable. The same email with a planted lie — a 30% discount, a
+£199 price, "ends Sunday", "only 2 left" — four blockers naming each invention,
+verdict `blocked`, and the approve endpoint answering 409.
+
+What the matcher still cannot do is entailment. It confirms the brand's own
+material is about the same thing, with the same numbers, in the same polarity.
+A claim that misstates a relationship between things the brand does say can
+pass, which is one reason the verdict is `review` rather than `send`.
+
+### Spam, and the mistake every version of this makes
+
+A lexicon that flags "free shipping" is useless to a store that offers free
+shipping — and worse than useless, because the merchant learns the checker is
+wrong about their business. Every hit is cross-referenced against the brand's
+own crawled copy, and a phrase the brand itself uses is downgraded to a note
+that says so and costs nothing in the score.
+
+Structure is weighed above vocabulary, because filters weigh it above
+vocabulary and because shouting and punctuation can be measured exactly rather
+than guessed at. The compliance half — profanity, medical, financial and
+quantified health claims — is short and absolute: a long list of sensitive
+topics assembled by guesswork fires on a brand that sells first-aid kits, and a
+compliance check nobody trusts is one nobody keeps.
+
+### Scoring something that has no natural scale
+
+The brand-voice score is a cosine similarity, and a cosine similarity between
+two English texts is somewhere around 0.3 and 0.6 for almost any pair. Picking
+0.45 as the pass mark would be inventing a threshold and then defending it.
+
+So the brand's own pages are measured against each other first, and the email
+is judged relative to *that*. A company with a tight voice scores high against
+itself and gets a strict test; a company whose pages were written by four
+people over six years gets a lenient one, which is correct — there is no single
+voice there to miss. On the seeded store the baseline came out at 0.64 and the
+email at 0.76, which is the shape you want: the agent writing from the brand's
+own pages sounds more like them than they consistently sound like themselves.
+
+Voice is never a blocker. Being off-voice is a judgement, it is sometimes
+deliberate, and no customer is harmed by a flat email. Blocking on it would put
+a cosine distance in charge of what a brand may say.
+
+### Confidence, and what it is not
+
+Three scores, weighted: claims 0.5, voice 0.3, spam 0.2. The weights are the
+product's opinion about which failure costs most — a false claim costs money, a
+flat voice loses a customer slowly, a spam word costs delivery and is the
+easiest to fix — and they are shown in the UI broken down rather than as one
+number, because one number invites "the AI said 0.72" and the breakdown invites
+"the voice score is low, and here is why".
+
+It is reported, never acted on alone. A confidence of 0.9 with one blocker is
+still blocked. A single score that its own components could override would be a
+score nobody could reason about.
+
+### Who decides
+
+Validation never writes `approved`. It produces a verdict, and a verdict is not
+a decision. `approve()` refuses when the latest validation is blocked or
+incomplete, and that guard lives in the service rather than the router because
+it is a rule about the domain: there must be no second path to `approved` that
+forgets to check. It refuses for administrators too — the fix is to change the
+email, not the permission.
+
+Approving needs ADMIN; writing and rejecting need EDITOR. Producing a draft and
+clearing it for the brand's list are different acts, and declining to send has
+no blast radius — making people wait for an admin to say no is how bad drafts
+get approved.
+
+A validation is numbered and kept, because it is the evidence somebody had in
+front of them when they approved. `approvable` is stored rather than recomputed
+at read time: the rules will change, and a row that re-derives its own verdict
+under today's rules quietly rewrites what yesterday's approver was told.
+
+FE-7, the auto-approve toggle, is deferred rather than built. It is defined over
+*trusted flows*; flows are M14 in R2; and an auto-approve switch with nothing to
+scope it to is a switch that means "send unreviewed AI output", which is not a
+feature.
+
+### The screen
+
+The Checks panel moved to the top of the rail, because it answers the
+reviewer's first question and everything below it only matters if the answer is
+yes. Findings are blockers first, each with the exact quote at fault — a
+reviewer told "a price could not be verified" without being told *which* price
+re-reads the whole email, and they will not; they will approve it.
+
+Approve is disabled rather than hidden when the email is blocked, with the
+reason beside it. Hiding it would leave somebody hunting for a button and
+concluding the feature is broken; a disabled button next to an explanation is
+what teaches them what has to change.
+
+Approving marks it ready. Sending still needs M16.
+
+---
+
 ## Known environment problems
 
 - **Disk pressure.** The Mac ran down to 1.2 GB free of 228 GB, which forced Docker's filesystem
