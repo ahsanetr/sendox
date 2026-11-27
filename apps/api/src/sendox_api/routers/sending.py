@@ -20,8 +20,8 @@ from sqlalchemy import select
 from sendox_api.clients import ses
 from sendox_api.db import tenant_session
 from sendox_api.dependencies import SettingsDep, Workspace
-from sendox_api.models import MemberRole, SendingDomain
-from sendox_api.services import sending_domains
+from sendox_api.models import MemberRole, SendingDomain, SendRun
+from sendox_api.services import sender, sending_domains
 from sendox_api.services.errors import InsufficientRole
 from sendox_api.services.sending_domains import InvalidDomain
 
@@ -44,6 +44,16 @@ class SenderIn(BaseModel):
 
     from_address: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._%+-]+$")
     from_name: str | None = Field(default=None, max_length=128)
+
+
+def _require_editor(workspace: Workspace, action: str) -> None:
+    try:
+        workspace.require(MemberRole.EDITOR)
+    except InsufficientRole as exc:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail=f"{action} requires the {exc.required} role; you are {exc.actual}",
+        ) from exc
 
 
 def _require_admin(workspace: Workspace, action: str) -> None:
@@ -211,3 +221,149 @@ def _reporting_address(workspace: Workspace) -> str | None:
     data and not ours to hold.
     """
     return getattr(workspace.user, "email", None)
+
+
+# ----------------------------------------------------------------- send runs
+
+
+class SendIn(BaseModel):
+    """Start a dispatch.
+
+    No audience field. In this phase the audience is "everyone who consented",
+    computed server-side — M13's audience builder is what makes it a choice,
+    and accepting a recipient list before that exists would be accepting one
+    nothing has validated.
+    """
+
+    confirm: bool = Field(
+        default=False,
+        description="Must be true. Sending is irreversible and a stray POST should not do it.",
+    )
+
+
+class StopIn(BaseModel):
+    reason: str = Field(default="", max_length=500)
+
+
+def _run_detail(run: SendRun) -> dict[str, Any]:
+    return {
+        "id": str(run.id),
+        "message_id": str(run.message_id),
+        "status": run.status.value,
+        "sender": run.sender,
+        "subject": run.subject,
+        "total": run.total,
+        "sent": run.sent_count,
+        "failed": run.failed_count,
+        "suppressed": run.suppressed_count,
+        "done": run.done,
+        "stop_reason": run.stop_reason,
+        "started_at": run.started_at.isoformat() if run.started_at else None,
+        "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+    }
+
+
+@router.get("/runs/{message_id}", summary="The latest dispatch of this message")
+async def read_run(
+    message_id: uuid.UUID, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        run = sender.latest_run(session, message_id)
+        return {"run": _run_detail(run) if run else None}
+
+
+@router.post(
+    "/runs/{message_id}",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Send an approved message to everyone who consented",
+)
+async def start_run(
+    message_id: uuid.UUID, payload: SendIn, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    """The irreversible one. ADMIN, and an explicit confirm.
+
+    Everything the guards check is checked synchronously, so a run that
+    cannot go refuses here with a reason rather than dying in a worker. Only
+    once the rows are written does anything get queued.
+    """
+    _require_admin(workspace, "sending a message")
+
+    if not payload.confirm:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="sending is irreversible; set confirm to true",
+        )
+
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        try:
+            planned = sender.plan(
+                settings,
+                session,
+                workspace.tenant_id,
+                message_id,
+                requested_by=workspace.user_id,
+            )
+        except sender.CannotSend as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        detail = _run_detail(planned.run)
+        run_id = str(planned.run.id)
+        sandbox = planned.sandbox
+
+    # Queued after the session commits, so the worker cannot race the rows it
+    # is about to read.
+    from sendox_api.tasks import dispatch_send_run
+
+    dispatch_send_run.delay(str(workspace.tenant_id), run_id)
+    return {**detail, "sandbox": sandbox}
+
+
+@router.post("/runs/{run_id}/pause", summary="Stop dispatching, keep the queue")
+async def pause_run(
+    run_id: uuid.UUID, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    return _control(settings, workspace, run_id, "pause")
+
+
+@router.post("/runs/{run_id}/resume", summary="Carry on where it stopped")
+async def resume_run(
+    run_id: uuid.UUID, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    detail = _control(settings, workspace, run_id, "resume")
+    from sendox_api.tasks import dispatch_send_run
+
+    dispatch_send_run.delay(str(workspace.tenant_id), str(run_id))
+    return detail
+
+
+@router.post("/runs/{run_id}/stop", summary="Emergency stop: cancel what is left")
+async def stop_run(
+    run_id: uuid.UUID, payload: StopIn, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    return _control(settings, workspace, run_id, "stop", reason=payload.reason)
+
+
+def _control(
+    settings: SettingsDep, workspace: Workspace, run_id: uuid.UUID, action: str, reason: str = ""
+) -> dict[str, Any]:
+    """Pause, resume and stop differ by one call and share everything else.
+
+    Editors may pause and stop. Only an admin may start one, but anybody
+    trusted to write the email is trusted to halt it — making people find an
+    admin before they can stop a send that is going wrong is how a send that
+    is going wrong finishes.
+    """
+    _require_editor(workspace, f"{action}ing a send")
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        run = session.get(SendRun, run_id)
+        if run is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such run")
+        try:
+            if action == "pause":
+                sender.pause(session, run)
+            elif action == "resume":
+                sender.resume(session, run)
+            else:
+                sender.stop(session, run, reason=reason)
+        except sender.CannotSend as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        return _run_detail(run)

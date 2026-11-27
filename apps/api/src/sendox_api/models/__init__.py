@@ -15,6 +15,7 @@ from sendox_api.models.invitation import Invitation
 from sendox_api.models.membership import MemberRole, Membership
 from sendox_api.models.message import Message, MessageChannel, MessageStatus
 from sendox_api.models.prompt_log import PromptLog, PromptStatus
+from sendox_api.models.send import TERMINAL, RunStatus, Send, SendRun, SendStatus
 from sendox_api.models.sending_domain import DomainStatus, SendingDomain
 from sendox_api.models.shopify_store import ShopifyStore
 from sendox_api.models.tenant import Tenant
@@ -22,6 +23,7 @@ from sendox_api.models.user import User
 from sendox_api.models.validation import Validation, Verdict
 
 __all__ = [
+    "TERMINAL",
     "AuditLog",
     "Base",
     "BrandAnalysis",
@@ -45,6 +47,10 @@ __all__ = [
     "Product",
     "PromptLog",
     "PromptStatus",
+    "RunStatus",
+    "Send",
+    "SendRun",
+    "SendStatus",
     "SendingDomain",
     "ShopifyStore",
     "Tenant",

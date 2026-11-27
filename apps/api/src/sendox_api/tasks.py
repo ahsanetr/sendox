@@ -11,6 +11,7 @@ import structlog
 
 from sendox_api import email
 from sendox_api.config import get_settings
+from sendox_api.db import checkpoint
 from sendox_api.worker import celery_app
 
 log = structlog.get_logger(__name__)
@@ -324,3 +325,82 @@ def _abandon(tenant: Any, prompt_log_id: str | None, error: str) -> None:
         row = session.get(PromptLog, _uuid.UUID(prompt_log_id))
         if row is not None:
             generation.give_up(settings, session, row, error)
+
+
+@celery_app.task(name="sendox.dispatch_send_run", bind=True, max_retries=None)
+def dispatch_send_run(self: Any, tenant_id: str, run_id: str) -> dict[str, Any]:
+    """Walk one batch of a send run, then re-queue itself if work remains.
+
+    Self-rescheduling rather than one long task. A task that holds a
+    three-thousand-recipient run for fifty minutes is a task that cannot be
+    deployed over, cannot be retried without re-sending, and hides its
+    progress from everything except the log. One batch at a time means a
+    deploy loses at most fifty messages' worth of in-flight work, and the
+    run's own counters are the progress bar.
+
+    `max_retries=None` because this task never fails as a unit: a message
+    that cannot be sent is recorded on its own row and the batch moves on.
+    The only thing that stops the loop is the run leaving a running state.
+    """
+    import uuid as _uuid
+
+    from sendox_api.db import tenant_session
+    from sendox_api.models import EmailRender, RunStatus, Send, SendRun
+    from sendox_api.services import sender
+
+    settings = get_settings()
+    tenant = _uuid.UUID(tenant_id)
+    run_uuid = _uuid.UUID(run_id)
+    redis_client = celery_app.backend.client
+
+    with tenant_session(settings, tenant) as session:
+        run = session.get(SendRun, run_uuid)
+        if run is None:
+            return {"status": "gone"}
+        if not run.is_running:
+            # Paused or stopped between batches. Not an error: the person who
+            # pressed the button is the authority here, and the task simply
+            # stops rescheduling itself.
+            return {"status": run.status.value, "sent": run.sent_count}
+
+        if run.status is RunStatus.QUEUED:
+            run.status = RunStatus.SENDING
+            run.started_at = run.started_at or datetime.now(UTC)
+            session.flush()
+
+        render = session.get(EmailRender, run.render_id) if run.render_id else None
+        if render is None:
+            run.status = RunStatus.FAILED
+            run.stop_reason = "the render this run was built from has been deleted"
+            run.finished_at = datetime.now(UTC)
+            return {"status": "failed", "reason": run.stop_reason}
+
+        ids = sender.pending_ids(session, run_uuid)
+        for send_id in ids:
+            # Re-read the run each time: a pause between two messages has to
+            # take effect on the next one, not at the end of the batch.
+            session.refresh(run, ["status"])
+            if not run.is_running:
+                break
+            send = session.get(Send, send_id)
+            if send is None:
+                continue
+            sender.wait_for_token(settings, redis_client, tenant)
+            sender.deliver_one(settings, session, run, send, render, redis_client)
+            checkpoint(session, settings)
+
+        sender.finish_if_done(session, run)
+        remaining = bool(sender.pending_ids(session, run_uuid, limit=1))
+        still_running = run.is_running
+        sent, failed, suppressed = run.sent_count, run.failed_count, run.suppressed_count
+
+    if remaining and still_running:
+        dispatch_send_run.apply_async((tenant_id, run_id), countdown=0)
+
+    return {
+        "status": "batch-done",
+        "sent": sent,
+        "failed": failed,
+        "suppressed": suppressed,
+        "more": remaining,
+    }
