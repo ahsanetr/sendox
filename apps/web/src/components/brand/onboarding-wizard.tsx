@@ -252,7 +252,7 @@ export function OnboardingWizard({ onComplete }: { onComplete?: () => void }) {
       {/* Errors sit with the control they belong to, not at the top of a page
           the person has already scrolled past. */}
       {error && (
-        <p className="mt-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive ring-1 ring-inset ring-destructive/20">
+        <p className="mt-3 rounded-md bg-destructive-soft px-3 py-2 text-sm text-destructive-soft-foreground">
           {error}
         </p>
       )}
@@ -344,7 +344,7 @@ function ToneChoice({
               onClick={() => onChange(tone.value)}
               className={`flex cursor-pointer items-start gap-3 rounded-md border px-4 py-3 text-left transition-colors duration-200 active:scale-[0.995] ${
                 selected
-                  ? "border-primary bg-primary/10"
+                  ? "border-primary bg-primary-soft text-primary-strong"
                   : "border-border bg-card hover:border-muted-foreground/40"
               }`}
             >
@@ -381,7 +381,7 @@ function Summary({ profile, onEdit }: { profile: BrandProfile; onEdit: () => voi
     <div className="panel">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-4">
         <div className="flex items-center gap-2.5">
-          <span className="flex size-7 items-center justify-center rounded-full bg-positive/12">
+          <span className="flex size-7 items-center justify-center rounded-full bg-positive-soft">
             <Check className="size-4 text-positive" aria-hidden />
           </span>
           <div>

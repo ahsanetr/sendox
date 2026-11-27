@@ -47,7 +47,7 @@
       "name": "Web shell + NextAuth -> FastAPI JWT",
       "release": "R0",
       "status": "done",
-      "note": "Web shell with navigation, session context and an httpOnly-cookie session. NextAuth not used \u2014 see DEVLOG"
+      "note": "Web shell with navigation, session context and an httpOnly-cookie session. NextAuth not used — see DEVLOG"
     },
     {
       "id": "0.4",
@@ -72,10 +72,10 @@
     },
     {
       "id": "1.3",
-      "name": "Product UI foundation \u2014 app shell and design system",
+      "name": "Product UI foundation — app shell and design system",
       "release": "R1",
       "status": "done",
-      "note": "Dark navigation rail with lucide icons, dark canvas, Geist type. Colour, spacing and radius come from a generated design system (ui-ux-pro-max, Minimalism & Swiss) persisted at design-system/sendox/MASTER.md; the default scheme is Midnight, with four alternatives switchable from the rail. Every component reads tokens \u2014 no hardcoded palette classes remain. Home leads with what needs approval rather than metrics"
+      "note": "App shell, design system and screens, now rebuilt to the approved design (Sendox-Frontend-Inspo.html): light #F8FAFC canvas, white cards on a #E2E8F0 hairline at 12px, indigo #4F46E5 actions with #EEF2FF for active state, Inter at a 14px base, a white 240px rail and a top bar. Every component reads tokens — no hardcoded palette classes. The earlier Midnight scheme and the five-way scheme picker are removed: the design is one look, so there is nothing to pick. Chrome the design shows but the build cannot yet serve — global search, the notifications bell, the Copilot card, Strategy/Insights nav — is left out rather than mocked."
     }
   ],
   "modules": [

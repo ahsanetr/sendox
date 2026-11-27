@@ -826,6 +826,68 @@ than placeholder-as-label, helper text in the markup, errors beside the control 
 top of a page already scrolled past, a loading skeleton shaped like the thing it is loading, and a
 contrast check on every button.
 
+## The approved design, applied · 19 Nov 2026
+
+`Sendox-Frontend-Inspo.html` landed in the repo root: the design the product is meant to look
+like. It is not a stylesheet — it is a 4 MB self-unpacking bundle holding ten screens
+(dashboard, strategy, message review, brand onboarding, contacts, campaign builder, flows,
+copilot, insights, login), each one itself a nested bundle of markup plus Inter in seven
+subsets. The values below were read off that markup rather than guessed from a screenshot.
+
+### What the design actually specifies
+
+| | Design | What we had |
+|---|---|---|
+| Ground | `#F8FAFC`, cards `#FFFFFF` on a `#E2E8F0` hairline, 12px | `#020617` Midnight, 8px |
+| Accent | indigo `#4F46E5`, link/active `#4338CA`, tint `#EEF2FF` | green `#22C55E` |
+| Rail | **white**, 240px, held by its right edge | dark slab, 272px |
+| Type | Inter, 14px base, h1 26/700 at −0.02em | Geist |
+| Controls | 40px tall on a darker `#CBD5E1` edge | ~36px, hairline ring |
+| Elevation | none anywhere | none (dark), faint lift (light schemes) |
+
+The migration was mostly cheap because of a decision made back in 1.3b: every component already
+reads custom properties, with no hardcoded palette classes anywhere. Swapping `:root` moved the
+whole product at once. What cost real work was the structure the tokens cannot carry — the rail
+turning white, the top bar appearing, figures becoming bordered tiles.
+
+### Two decisions, both taken deliberately
+
+**The scheme picker is gone.** Five switchable palettes made sense while the look was still an
+open question; an approved design closes it. `lib/schemes.ts`, `scheme-picker.tsx`, the four
+alternate `:root[data-scheme]` blocks and the pre-hydration script that applied a stored choice
+are all deleted. Nothing now runs before first paint, because there is nothing left to restore.
+
+**Chrome without a feature behind it was left out.** The design's top bar carries a search field
+and a notifications bell with "3 unread"; the rail carries an AI Copilot card and links to
+Strategy and Insights. Search spans contacts, campaigns and flows — two of which are R2 modules.
+The copilot is R4. Rendering those as inert decoration would make the demo read as further along
+than it is, and would teach anyone using it that the rail cannot be trusted. The bar carries the
+account; the rail carries the five screens that exist and a card saying plainly what is coming.
+The slots are in the design and the code is laid out for them, so they cost a component each
+when the modules land.
+
+### Smaller things found while doing it
+
+- **`bg-positive/10 text-positive` does not survive a light ground.** A 10% tint of `#16A34A` on
+  white leaves 11px text around 2.5:1. The design never does this: its badges are solid tonal
+  pairs — `#DCFCE7` behind `#166534` — so every badge, pill and notice now uses an explicit
+  `-soft`/`-soft-foreground` token pair rather than an opacity of the status colour.
+- **`hover:brightness-110` on indigo washes it grey.** Primary buttons now darken to `#4338CA`
+  and press to `#3730A3`, which is what the design's own link colours do.
+- **The Shopify panel had no surface of its own.** On the dark canvas an unbordered block read as
+  part of the page; on white, surrounded by cards, it read as a section that had failed to
+  render. It is a panel now.
+- **The connect form put its hint inside the field's own column**, which pushed the submit button
+  a line below the input it submits. Label above, hint below the whole row.
+- `docs/screenshots/` now has `inspo3-*` frames for every screen, taken by `apps/web/scripts/shoot.mjs`,
+  which no longer drives the (deleted) picker and instead asserts the design's own measurements:
+  Inter, 14px base, `--canvas: #f8fafc`, `--primary: #4f46e5`, a 240px rail.
+
+`docs/status-page.html` is deliberately untouched. It is a standalone status document with its
+own identity, not a product screen.
+
+---
+
 ## Known environment problems
 
 - **Disk pressure.** The Mac ran down to 1.2 GB free of 228 GB, which forced Docker's filesystem

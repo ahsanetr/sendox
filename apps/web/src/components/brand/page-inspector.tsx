@@ -78,7 +78,7 @@ export function PageInspector() {
 
   if (error) {
     return (
-      <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive ring-1 ring-inset ring-destructive/20">
+      <p className="rounded-md bg-destructive-soft px-3 py-2 text-sm text-destructive-soft-foreground">
         {error}
       </p>
     );
@@ -120,7 +120,7 @@ export function PageInspector() {
       </div>
 
       {reindexNeeded && (
-        <p className="rounded-md bg-attention/10 px-3 py-2 text-sm text-attention ring-1 ring-inset ring-attention/20">
+        <p className="rounded-md bg-attention-soft px-3 py-2 text-sm text-attention-soft-foreground">
           Your changes apply the next time the storefront is indexed. Nothing already
           learned is forgotten until then.
         </p>

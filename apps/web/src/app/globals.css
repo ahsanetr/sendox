@@ -5,132 +5,133 @@
 @custom-variant dark (&:is(.dark *));
 
 /* ---------------------------------------------------------------------------
-   Sendox tokens.
+   Sendox tokens — taken from the approved design, Sendox-Frontend-Inspo.html.
 
-   Colour, spacing and radius are generated rather than chosen — ui-ux-pro-max,
-   persisted at design-system/sendox/MASTER.md. The style resolved to
-   Minimalism & Swiss, not the Glassmorphism the first broad query returned:
-   that answer carried a "Hero + Features + CTA" landing-page pattern, which is
-   a marketing page, not a dashboard. The narrower search returned Minimalism &
-   Swiss, described as best for enterprise apps and dashboards — the
-   Linear/Vercel/Attio register asked for. It calls for restrained shadows and
-   clear hierarchy, so separation comes from hairline borders and whitespace
-   rather than elevation.
+   That file is a ten-screen bundle (dashboard, strategy, message review, brand
+   onboarding, contacts, campaign builder, flows, copilot, insights, login). Its
+   values are read off the markup rather than re-derived, because the point of
+   an approved design is that the product matches it:
 
-   What :root holds is **Midnight**, chosen by eye from the five schemes after
-   seeing them side by side. MASTER.md still governs the structure — radius,
-   spacing, the role each token plays — but its light palette now lives under
-   [data-scheme="swiss"] alongside the other alternatives. Default lives here,
-   in the server-rendered CSS, so the first paint is already correct and the
-   page never flashes another scheme on its way in.
+     ground  #F8FAFC   cards  #FFFFFF on a #E2E8F0 hairline, 12px radius
+     text    #0F172A   muted  #64748B   secondary #334155 / #475569
+     accent  #4F46E5   link/active #4338CA   active tint #EEF2FF
+     type    Inter, 14px base, h1 26/700 at -0.02em
 
-   Midnight's hues come from ui-ux-pro-max --domain color (Financial Dashboard:
-   dark ground, green for healthy, amber for waiting).
+   One departure, and it is deliberate: the design shows no elevation anywhere —
+   separation is a border and whitespace, never a shadow. The earlier Midnight
+   scheme and the five-way scheme picker are gone; this is the only look, so
+   there is no `data-scheme` attribute and nothing to run before first paint.
+
+   Form controls carry a darker edge (#CBD5E1) than panels (#E2E8F0). That is in
+   the design and it is right: a control you can type into should read as a
+   different kind of object from the card it sits on, which is why --input is
+   not --border.
 --------------------------------------------------------------------------- */
 :root {
-  color-scheme: dark;
+  color-scheme: light;
+
+  /* Controls are 8px; panels are 12px and say so themselves, below. */
   --radius: 0.5rem;
 
-  --background: #020617;
-  --canvas: #020617;
-  --foreground: #f8fafc;
-  --card: #0e1223;
-  --card-foreground: #f8fafc;
-  --popover: #0e1223;
-  --popover-foreground: #f8fafc;
-  --surface-sunken: #11172b;
-
-  --primary: #22c55e;
-  --primary-foreground: #052e16;
-  --secondary: #1e293b;
-  --secondary-foreground: #f8fafc;
-  --accent: #1a1e2f;
-  --accent-foreground: #f8fafc;
-  --muted: #1a1e2f;
-  --muted-foreground: #94a3b8;
-
-  --border: #334155;
-  --input: #334155;
-  --ring: #22c55e;
-
-  --positive: #34d399;
-  --attention: #fbbf24;
-  --destructive: #ef4444;
-
-  /* The rail sits a shade above the canvas rather than below it: on a ground
-     this dark, receding further would lose the edge between them entirely. */
-  --sidebar: #0a0e1c;
-  --sidebar-foreground: #94a3b8;
-  --sidebar-primary: #22c55e;
-  --sidebar-primary-foreground: #052e16;
-  --sidebar-accent: #1a1e2f;
-  --sidebar-accent-foreground: #f8fafc;
-  --sidebar-border: #1e2639;
-  --sidebar-ring: #94a3b8;
-
-  --chart-1: #22c55e;
-  --chart-2: #38bdf8;
-  --chart-3: #fbbf24;
-  --chart-4: #ef4444;
-  --chart-5: #a78bfa;
-}
-
-/* The generated MASTER palette, now one option among several. */
-:root[data-scheme="swiss"] {
-  color-scheme: light;
+  /* The design is Inter throughout and names no monospace face. The System
+     page still needs one for revisions and token values, so that stays a
+     system stack rather than a second downloaded family. */
+  --font-mono-stack: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --background: #f8fafc;
   --canvas: #f8fafc;
-  --foreground: #1e293b;
+  --foreground: #0f172a;
   --card: #ffffff;
-  --card-foreground: #1e293b;
+  --card-foreground: #0f172a;
   --popover: #ffffff;
-  --popover-foreground: #1e293b;
-  --surface-sunken: #f1f5f9;
+  --popover-foreground: #0f172a;
+  --surface-sunken: #f8fafc;
 
-  --primary: #2563eb;
+  --primary: #4f46e5;
   --primary-foreground: #ffffff;
-  --secondary: #e9eff8;
-  --secondary-foreground: #1e293b;
-  --accent: #e9eff8;
-  --accent-foreground: #1e293b;
-  --muted: #e9eff8;
-  --muted-foreground: #475569;
+  /* The pressed/link step. Buttons darken to this rather than filtering the
+     fill, because brightness() on indigo goes grey before it goes dark. */
+  --primary-strong: #4338ca;
+  --primary-deep: #3730a3;
+  --primary-soft: #eef2ff;
+  --primary-soft-foreground: #4338ca;
+  /* The softest indigo wash, used behind AI-written panels in the design. */
+  --primary-wash: #f5f7ff;
+
+  --secondary: #f1f5f9;
+  --secondary-foreground: #0f172a;
+  --accent: #eef2ff;
+  --accent-foreground: #4338ca;
+  --muted: #f1f5f9;
+  --muted-foreground: #64748b;
+  --subtle-foreground: #475569;
 
   --border: #e2e8f0;
-  --input: #e2e8f0;
-  --ring: #2563eb;
+  --border-strong: #cbd5e1;
+  --input: #cbd5e1;
+  --ring: #4f46e5;
 
-  --positive: #047857;
-  --attention: #b45309;
+  --positive: #16a34a;
+  --positive-soft: #dcfce7;
+  --positive-soft-foreground: #166534;
+  --attention: #d97706;
+  --attention-soft: #fef3c7;
+  --attention-soft-foreground: #92400e;
   --destructive: #dc2626;
+  --destructive-soft: #fee2e2;
+  --destructive-soft-foreground: #991b1b;
 
-  --sidebar: #0f172a;
-  --sidebar-foreground: #94a3b8;
-  --sidebar-primary: #2563eb;
+  /* The rail is white in this design, not a dark slab: it is the same surface
+     as a card, held apart from the canvas by its right edge alone. */
+  --sidebar: #ffffff;
+  --sidebar-foreground: #334155;
+  --sidebar-primary: #4f46e5;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1e293b;
-  --sidebar-accent-foreground: #f8fafc;
-  --sidebar-border: #1e293b;
-  --sidebar-ring: #2563eb;
+  --sidebar-accent: #eef2ff;
+  --sidebar-accent-foreground: #4338ca;
+  --sidebar-border: #e2e8f0;
+  --sidebar-ring: #4f46e5;
 
-  --chart-1: #2563eb;
-  --chart-2: #047857;
-  --chart-3: #b45309;
-  --chart-4: #dc2626;
-  --chart-5: #7c3aed;
+  /* The indigo field behind the sign-in argument and the "plan ready" banner. */
+  --brand-deep: #1e1b4b;
+  --brand-deep-raised: #312e81;
+  --brand-deep-foreground: #ffffff;
+  --brand-deep-muted: #c7d2fe;
+
+  --chart-1: #4f46e5;
+  --chart-2: #10b981;
+  --chart-3: #a5b4fc;
+  --chart-4: #d97706;
+  --chart-5: #64748b;
 }
-
 
 @theme inline {
   --color-positive: var(--positive);
+  --color-positive-soft: var(--positive-soft);
+  --color-positive-soft-foreground: var(--positive-soft-foreground);
   --color-attention: var(--attention);
+  --color-attention-soft: var(--attention-soft);
+  --color-attention-soft-foreground: var(--attention-soft-foreground);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-destructive-soft-foreground: var(--destructive-soft-foreground);
+  --color-primary-strong: var(--primary-strong);
+  --color-primary-deep: var(--primary-deep);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-wash: var(--primary-wash);
+  --color-primary-soft-foreground: var(--primary-soft-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-border-strong: var(--border-strong);
+  --color-brand-deep: var(--brand-deep);
+  --color-brand-deep-raised: var(--brand-deep-raised);
+  --color-brand-deep-foreground: var(--brand-deep-foreground);
+  --color-brand-deep-muted: var(--brand-deep-muted);
   --color-surface-sunken: var(--surface-sunken);
+  --color-canvas: var(--canvas);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-  --font-heading: var(--font-geist-sans);
+  --font-sans: var(--font-inter);
+  --font-mono: var(--font-mono-stack);
+  --font-heading: var(--font-inter);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -160,17 +161,13 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
-}
-
-body {
-  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --radius-sm: calc(var(--radius) * 0.75);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) * 1.25);
+  --radius-xl: calc(var(--radius) * 1.5);
+  --radius-2xl: calc(var(--radius) * 2);
+  --radius-3xl: calc(var(--radius) * 2.5);
+  --radius-4xl: calc(var(--radius) * 3);
 }
 
 @layer base {
@@ -184,24 +181,18 @@ body {
 
   body {
     @apply bg-background text-foreground;
-    font-family: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system,
-      "Segoe UI", sans-serif;
+    /* 14px base, as the design sets it. Everything below is a step from here. */
+    font-size: 14px;
     -webkit-font-smoothing: antialiased;
   }
 
-  /* Minimalism & Swiss calls for clarity over depth, so a panel is a hairline
-     border on a white surface with the faintest lift — not a floating card.
-     In dark mode the border alone carries the separation; a shadow on a dark
-     surface reads as grime. */
-  /* No shadow by default, because the default scheme is dark and a drop shadow
-     on a dark ground reads as grime rather than lift. The light schemes add one
-     back below, where it does the work the Swiss style intends. */
+  /* A panel is a white surface on a hairline, 12px — no shadow anywhere in the
+     approved design, so none here. On this ground the border is enough, and a
+     lift under every card is what makes an interface look like a template. */
   .panel {
-    @apply rounded-lg border border-border bg-card;
+    @apply rounded-xl border border-border bg-card;
   }
 
-  /* Rows lift rather than rule off, over 200ms: slow enough to read as a
-     response, fast enough not to lag the pointer. */
   .row-hover {
     @apply transition-colors duration-200;
   }
@@ -209,221 +200,18 @@ body {
     background: var(--surface-sunken);
   }
 
-  /* Figures line up in dense tables, which is most of this product. */
   .tabular {
     font-variant-numeric: tabular-nums;
   }
 
-  /* Swiss layout is built on a measure, not on filling the window: past about
-     1200px the eye has to travel across dead canvas to connect a label on the
-     left with its figure on the right. */
+  /* The design holds content to 1240px and centres it, so a label on the left
+     stays within reach of its figure on the right on a wide display. */
   .measure {
-    @apply mx-auto w-full max-w-[76rem];
+    @apply mx-auto w-full max-w-[77.5rem];
   }
-}
 
-/* ---------------------------------------------------------------------------
-   Selectable colour schemes.
-
-   The default above is the MASTER palette and stays the source of truth. These
-   are alternatives to try on, sourced from ui-ux-pro-max `--domain color`
-   ("SaaS dashboard dark minimal productivity"): Architecture/Interior (minimal
-   black + gold), Micro SaaS (indigo), Productivity Tool (teal + action
-   orange), Financial Dashboard (dark + green indicators).
-
-   Two deliberate departures from the raw rows, both for contrast:
-     - Primaries are stepped one shade darker where the row's own primary gave
-       white text less than 4.5:1 (#6366f1 -> #4f46e5, #0d9488 -> #0f766e).
-     - The dark rail's active tint is a lightened step of the palette accent,
-       because the row's accent was chosen against a white background.
---------------------------------------------------------------------------- */
-
-/* Minimal black + accent gold — the Vercel register. */
-:root[data-scheme="graphite"] {
-  color-scheme: light;
-  --background: #fafafa;
-  --canvas: #fafafa;
-  --foreground: #171717;
-  --card: #ffffff;
-  --card-foreground: #171717;
-  --popover: #ffffff;
-  --popover-foreground: #171717;
-  --surface-sunken: #f4f4f5;
-
-  --primary: #171717;
-  --primary-foreground: #ffffff;
-  --secondary: #f0f0f1;
-  --secondary-foreground: #171717;
-  --accent: #f0f0f1;
-  --accent-foreground: #171717;
-  --muted: #f0f0f1;
-  --muted-foreground: #52525b;
-
-  --border: #e4e4e7;
-  --input: #e4e4e7;
-  --ring: #171717;
-
-  --positive: #047857;
-  --attention: #a16207;
-  --destructive: #dc2626;
-
-  --sidebar: #18181b;
-  --sidebar-foreground: #a1a1aa;
-  --sidebar-primary: #e8b44a;
-  --sidebar-primary-foreground: #18181b;
-  --sidebar-accent: #27272a;
-  --sidebar-accent-foreground: #fafafa;
-  --sidebar-border: #27272a;
-  --sidebar-ring: #a1a1aa;
-
-  --chart-1: #171717;
-  --chart-2: #a16207;
-  --chart-3: #047857;
-  --chart-4: #dc2626;
-  --chart-5: #52525b;
-}
-
-/* Micro SaaS indigo. */
-:root[data-scheme="indigo"] {
-  color-scheme: light;
-  --background: #f5f3ff;
-  --canvas: #f5f3ff;
-  --foreground: #1e1b4b;
-  --card: #ffffff;
-  --card-foreground: #1e1b4b;
-  --popover: #ffffff;
-  --popover-foreground: #1e1b4b;
-  --surface-sunken: #eceaff;
-
-  --primary: #4f46e5;
-  --primary-foreground: #ffffff;
-  --secondary: #e9e7fb;
-  --secondary-foreground: #1e1b4b;
-  --accent: #e9e7fb;
-  --accent-foreground: #1e1b4b;
-  --muted: #e9e7fb;
-  --muted-foreground: #4b5563;
-
-  --border: #ddd9fb;
-  --input: #ddd9fb;
-  --ring: #4f46e5;
-
-  --positive: #059669;
-  --attention: #b45309;
-  --destructive: #dc2626;
-
-  --sidebar: #1e1b4b;
-  --sidebar-foreground: #a5b4fc;
-  --sidebar-primary: #818cf8;
-  --sidebar-primary-foreground: #1e1b4b;
-  --sidebar-accent: #2e2a66;
-  --sidebar-accent-foreground: #f5f3ff;
-  --sidebar-border: #2e2a66;
-  --sidebar-ring: #a5b4fc;
-
-  --chart-1: #4f46e5;
-  --chart-2: #059669;
-  --chart-3: #b45309;
-  --chart-4: #dc2626;
-  --chart-5: #818cf8;
-}
-
-/* Productivity teal + action orange. */
-:root[data-scheme="teal"] {
-  color-scheme: light;
-  --background: #f0fdfa;
-  --canvas: #f0fdfa;
-  --foreground: #134e4a;
-  --card: #ffffff;
-  --card-foreground: #134e4a;
-  --popover: #ffffff;
-  --popover-foreground: #134e4a;
-  --surface-sunken: #e2f5f2;
-
-  --primary: #0f766e;
-  --primary-foreground: #ffffff;
-  --secondary: #d9eeec;
-  --secondary-foreground: #134e4a;
-  --accent: #d9eeec;
-  --accent-foreground: #134e4a;
-  --muted: #d9eeec;
-  --muted-foreground: #3f5c5a;
-
-  --border: #b8e8e0;
-  --input: #b8e8e0;
-  --ring: #0f766e;
-
-  --positive: #047857;
-  --attention: #c2410c;
-  --destructive: #dc2626;
-
-  --sidebar: #0f2e2b;
-  --sidebar-foreground: #9ac9c3;
-  --sidebar-primary: #2dd4bf;
-  --sidebar-primary-foreground: #0f2e2b;
-  --sidebar-accent: #16423d;
-  --sidebar-accent-foreground: #f0fdfa;
-  --sidebar-border: #16423d;
-  --sidebar-ring: #9ac9c3;
-
-  --chart-1: #0f766e;
-  --chart-2: #c2410c;
-  --chart-3: #047857;
-  --chart-4: #dc2626;
-  --chart-5: #2dd4bf;
-}
-
-/* Financial-dashboard dark: green means running, amber means waiting. */
-:root[data-scheme="midnight"] {
-  color-scheme: dark;
-  --background: #020617;
-  --canvas: #020617;
-  --foreground: #f8fafc;
-  --card: #0e1223;
-  --card-foreground: #f8fafc;
-  --popover: #0e1223;
-  --popover-foreground: #f8fafc;
-  --surface-sunken: #11172b;
-
-  --primary: #22c55e;
-  --primary-foreground: #052e16;
-  --secondary: #1e293b;
-  --secondary-foreground: #f8fafc;
-  --accent: #1a1e2f;
-  --accent-foreground: #f8fafc;
-  --muted: #1a1e2f;
-  --muted-foreground: #94a3b8;
-
-  --border: #334155;
-  --input: #334155;
-  --ring: #22c55e;
-
-  --positive: #34d399;
-  --attention: #fbbf24;
-  --destructive: #ef4444;
-
-  --sidebar: #0a0e1c;
-  --sidebar-foreground: #94a3b8;
-  --sidebar-primary: #22c55e;
-  --sidebar-primary-foreground: #052e16;
-  --sidebar-accent: #1a1e2f;
-  --sidebar-accent-foreground: #f8fafc;
-  --sidebar-border: #1e2639;
-  --sidebar-ring: #94a3b8;
-
-  --chart-1: #22c55e;
-  --chart-2: #38bdf8;
-  --chart-3: #fbbf24;
-  --chart-4: #ef4444;
-  --chart-5: #a78bfa;
-}
-
-/* A shadow on a dark surface reads as grime, so the border carries it alone. */
-/* On a light ground a hairline border alone reads flat, so the light schemes
-   get the faintest lift back. Midnight and the default do not. */
-:root[data-scheme="swiss"] .panel,
-:root[data-scheme="graphite"] .panel,
-:root[data-scheme="indigo"] .panel,
-:root[data-scheme="teal"] .panel {
-  box-shadow: 0 1px 2px 0 rgb(15 23 42 / 0.04);
+  /* Links read indigo and darken rather than underline, as in the design. */
+  .prose-link {
+    @apply font-medium text-primary-strong transition-colors hover:text-primary-deep;
+  }
 }

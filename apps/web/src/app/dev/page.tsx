@@ -15,12 +15,12 @@ import { PageHeader } from "@/components/app/page-header";
  */
 export default function SystemPage() {
   return (
-    <main className="mx-auto w-full max-w-3xl">
+    <div className="mx-auto w-full max-w-3xl">
       <PageHeader
         title="System"
         description="What is wired up and working, read from the running backend. Internal — not part of the product."
       />
-      <div className="space-y-5 px-6 py-6">
+      <div className="space-y-4 px-8 pt-6">
         <ServiceHealth />
         <DatabaseStatus />
         <CapabilityChecks />
@@ -28,6 +28,6 @@ export default function SystemPage() {
         <AiStatus />
         <BuildStatusPanel />
       </div>
-    </main>
+    </div>
   );
 }

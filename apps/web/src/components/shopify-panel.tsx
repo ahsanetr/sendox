@@ -78,17 +78,20 @@ export function ShopifyPanel() {
   const stores = status?.stores ?? [];
 
   return (
-    <div>
-      {error && <p className="rounded-lg bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive">{error}</p>}
+    // Its own surface. On the old dark ground an unbordered block read as part
+    // of the page; on this one everything else in the column is a white card,
+    // and a section that is not reads as something that failed to render.
+    <div className="panel p-5">
+      {error && <p className="mb-3 rounded-lg bg-destructive-soft px-3.5 py-2.5 text-sm text-destructive-soft-foreground">{error}</p>}
       {outcome && (
         <div className="mb-3">
-          <p className="rounded-lg bg-primary/10 px-3.5 py-2.5 text-sm text-primary">{outcome}</p>
+          <p className="rounded-lg bg-primary-soft px-3.5 py-2.5 text-sm text-primary-soft-foreground">{outcome}</p>
         </div>
       )}
 
       {status && !status.ready && (
         <div className="mb-3">
-          <p className="rounded-lg bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive">{status.hint}</p>
+          <p className="rounded-lg bg-destructive-soft px-3.5 py-2.5 text-sm text-destructive-soft-foreground">{status.hint}</p>
         </div>
       )}
 
@@ -167,28 +170,36 @@ export function ShopifyPanel() {
         </ul>
       )}
 
+      {/* Label above the control and the hint below the whole row, as the
+          design sets out forms. The hint used to sit inside the label's own
+          column, which pushed the button a line lower than the field it
+          submits. */}
       <form
-        className="flex flex-wrap items-end gap-2 border-t border-border pt-4"
+        className="border-t border-border pt-4"
         onSubmit={(event) => {
           event.preventDefault();
           void connect();
         }}
       >
-        <div className="min-w-48 flex-1">
-          <label className="flex flex-col gap-1.5"><span className="text-sm font-medium">Store domain</span><span className="order-last text-xs text-muted-foreground">Just the handle is enough — northwind becomes northwind.myshopify.com</span>
-            <input
-              id="shopify-shop"
-              value={shop}
-              onChange={(event) => setShop(event.target.value)}
-              className="w-full rounded-lg bg-card px-3.5 py-2.5 text-sm ring-1 ring-inset ring-input outline-none transition placeholder:text-muted-foreground/60 focus:ring-2 focus:ring-ring"
-              placeholder="your-store.myshopify.com"
-              disabled={!mayConnect || !status?.ready}
-            />
-          </label>
+        <label htmlFor="shopify-shop" className="mb-1.5 block text-sm font-medium">
+          Store domain
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            id="shopify-shop"
+            value={shop}
+            onChange={(event) => setShop(event.target.value)}
+            className="h-10 min-w-48 flex-1 rounded-lg border border-input bg-card px-3 text-sm outline-none transition placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/25"
+            placeholder="your-store.myshopify.com"
+            disabled={!mayConnect || !status?.ready}
+          />
+          <Button onClick={() => void connect()} disabled={busy !== null || !mayConnect || !status?.ready || shop.trim().length < 3}>
+            {busy === "install" ? "Redirecting…" : "Connect store"}
+          </Button>
         </div>
-        <Button onClick={() => void connect()} disabled={busy !== null || !mayConnect || !status?.ready || shop.trim().length < 3}>
-          {busy === "install" ? "Redirecting…" : "Connect store"}
-        </Button>
+        <p className="mt-1.5 text-xs text-muted-foreground">
+          Just the handle is enough — northwind becomes northwind.myshopify.com
+        </p>
       </form>
 
       {!mayConnect && (

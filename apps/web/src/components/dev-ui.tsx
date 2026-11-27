@@ -12,12 +12,12 @@ import type { ItemStatus, ProbeStatus } from "@/lib/api";
  */
 
 const STATUS_STYLE: Record<ItemStatus | ProbeStatus, string> = {
-  done: "bg-positive/10 text-positive ring-positive/20",
-  ok: "bg-positive/10 text-positive ring-positive/20",
-  partial: "bg-attention/10 text-attention ring-attention/20",
-  in_progress: "bg-primary/10 text-primary ring-primary/20",
-  planned: "bg-muted text-muted-foreground ring-border",
-  error: "bg-destructive/10 text-destructive ring-destructive/20",
+  done: "bg-positive-soft text-positive-soft-foreground",
+  ok: "bg-positive-soft text-positive-soft-foreground",
+  partial: "bg-attention-soft text-attention-soft-foreground",
+  in_progress: "bg-primary-soft text-primary-soft-foreground",
+  planned: "bg-muted text-subtle-foreground",
+  error: "bg-destructive-soft text-destructive-soft-foreground",
 };
 
 const STATUS_LABEL: Record<ItemStatus | ProbeStatus, string> = {
@@ -32,7 +32,7 @@ const STATUS_LABEL: Record<ItemStatus | ProbeStatus, string> = {
 export function Badge({ status }: { status: ItemStatus | ProbeStatus }) {
   return (
     <span
-      className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${STATUS_STYLE[status]}`}
+      className={`inline-flex shrink-0 items-center rounded-md px-2 py-0.5 text-[0.6875rem] font-semibold ${STATUS_STYLE[status]}`}
     >
       {STATUS_LABEL[status]}
     </span>
@@ -94,16 +94,16 @@ export function Button({
   children: React.ReactNode;
 }) {
   const tones = {
-    primary: "bg-primary text-primary-foreground hover:brightness-110",
+    primary: "bg-primary text-primary-foreground hover:bg-primary-strong",
     danger:
-      "bg-transparent text-destructive ring-1 ring-inset ring-destructive/40 hover:bg-destructive/10",
+      "border border-destructive/40 bg-card text-destructive hover:bg-destructive-soft",
   } as const;
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-200 active:brightness-95 disabled:cursor-not-allowed disabled:opacity-40 ${tones[tone]}`}
+      className={`inline-flex h-9 cursor-pointer items-center justify-center rounded-lg px-3.5 text-[0.8125rem] font-semibold transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-40 ${tones[tone]}`}
     >
       {children}
     </button>
@@ -128,30 +128,38 @@ export function Field({
   );
 }
 
+/** The design's control: 40px tall on the darker #CBD5E1 edge that tells an
+ *  input apart from the card it sits on. */
 export const inputClass =
-  "w-full rounded-md border border-input bg-card px-2.5 py-1.5 text-sm text-foreground outline-none transition-colors duration-200 placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/20 disabled:opacity-50";
+  "h-10 w-full rounded-lg border border-input bg-card px-3 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/25 disabled:opacity-50";
+
+/** A native select at the same 40px as every other control. Native on purpose:
+ *  the design draws a plain select, and a custom listbox would be one more
+ *  thing to keep accessible for no gain in a four-item role menu. */
+export const selectClass =
+  "h-10 rounded-lg border border-input bg-card px-2.5 text-sm text-foreground outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/25 disabled:opacity-50";
 
 export function Note({ children }: { children: React.ReactNode }) {
   return (
-    <p className="rounded-md bg-primary/10 px-3 py-2 text-xs text-primary ring-1 ring-inset ring-primary/20">
+    <p className="rounded-lg bg-primary-soft px-3 py-2 text-xs text-primary-soft-foreground">
       {children}
     </p>
   );
 }
 
 export function RoleBadge({ role }: { role: string }) {
-  // A legend, not brand colour: four roles that have to be distinguishable at a
-  // glance, so they ride the chart ramp each scheme defines rather than fixed
-  // hues that would clash with half of them.
+  // A legend, not brand colour: four roles the eye has to tell apart at a
+  // glance. They use the design's tonal pairs rather than a tint of the chart
+  // ramp, because a 12% tint of #10B981 on white leaves the text below 3:1.
   const tone: Record<string, string> = {
-    owner: "bg-chart-5/12 text-chart-5 ring-chart-5/25",
-    admin: "bg-chart-1/12 text-chart-1 ring-chart-1/25",
-    editor: "bg-chart-2/12 text-chart-2 ring-chart-2/25",
-    viewer: "bg-muted text-muted-foreground ring-border",
+    owner: "bg-primary-soft text-primary-soft-foreground",
+    admin: "bg-attention-soft text-attention-soft-foreground",
+    editor: "bg-positive-soft text-positive-soft-foreground",
+    viewer: "bg-muted text-subtle-foreground",
   };
   return (
     <span
-      className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${tone[role] ?? tone.viewer}`}
+      className={`inline-flex shrink-0 items-center rounded-md px-2 py-0.5 text-[0.6875rem] font-semibold ${tone[role] ?? tone.viewer}`}
     >
       {role}
     </span>
@@ -160,7 +168,7 @@ export function RoleBadge({ role }: { role: string }) {
 
 export function ErrorNote({ children }: { children: React.ReactNode }) {
   return (
-    <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive ring-1 ring-inset ring-destructive/20">
+    <p className="rounded-lg bg-destructive-soft px-3 py-2 text-xs text-destructive-soft-foreground">
       {children}
     </p>
   );

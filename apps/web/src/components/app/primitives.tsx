@@ -1,12 +1,12 @@
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-/** A row of figures.
+/** A row of figures, as bordered tiles.
  *
- *  Deliberately not cards: these are one reading of one thing, not separate
- *  objects, and boxing each in a bordered tile flattens the page that follows.
- *  They are set large because a number someone came here to read should not be
- *  the same size as the label explaining it.
+ *  The design boxes each one — `repeat(auto-fit, minmax(190px, 1fr))`, label
+ *  above, figure at 26/700 below — rather than letting them float on the
+ *  canvas. On a light ground that box is what separates a reading from the
+ *  prose around it; the previous naked treatment was a dark-canvas idea.
  */
 export function Figures({
   items,
@@ -14,13 +14,15 @@ export function Figures({
   items: { label: string; value: string; hint?: string }[];
 }) {
   return (
-    <dl className="flex flex-wrap gap-x-14 gap-y-6">
+    <dl className="grid gap-3.5 [grid-template-columns:repeat(auto-fit,minmax(190px,1fr))]">
       {items.map((item) => (
-        <div key={item.label}>
-          <dd className="tabular text-4xl font-medium tracking-[-0.02em]">{item.value}</dd>
-          <dt className="mt-1.5 text-sm text-muted-foreground">{item.label}</dt>
+        <div key={item.label} className="panel flex flex-col gap-1.5 px-[1.125rem] py-4">
+          <dt className="text-[0.8125rem] text-muted-foreground">{item.label}</dt>
+          <dd className="tabular text-[1.625rem] font-bold tracking-[-0.02em]">
+            {item.value}
+          </dd>
           {item.hint && (
-            <p className="mt-0.5 text-xs text-muted-foreground/70">{item.hint}</p>
+            <p className="text-xs font-medium text-muted-foreground">{item.hint}</p>
           )}
         </div>
       ))}
@@ -40,20 +42,18 @@ export function Section({
   children: ReactNode;
 }) {
   return (
-    <section className="px-8 py-8">
+    <section className="px-8 pt-6">
       {(title || description || action) && (
-        <div className="mb-5 flex flex-wrap items-baseline justify-between gap-3">
-          <div>
-            {title && (
-              <h2 className="text-[0.9375rem] font-semibold tracking-tight">{title}</h2>
-            )}
+        <div className="mb-3.5 flex flex-wrap items-end gap-3">
+          <div className="flex flex-col gap-1">
+            {title && <h2 className="text-base font-semibold">{title}</h2>}
             {description && (
-              <p className="mt-1 max-w-prose text-sm leading-relaxed text-muted-foreground">
+              <p className="max-w-prose text-[0.8125rem] leading-relaxed text-muted-foreground">
                 {description}
               </p>
             )}
           </div>
-          {action}
+          {action && <div className="ml-auto flex flex-wrap gap-2">{action}</div>}
         </div>
       )}
       {children}
@@ -63,9 +63,8 @@ export function Section({
 
 /** An empty screen is an invitation to act, so it always carries the action.
  *
- *  The icon is not decoration. A panel holding only two lines of grey text reads
- *  as a page that failed to load; a glyph says the emptiness is the state, and
- *  gives the eye something to land on before it reads.
+ *  The icon sits in the design's soft indigo square rather than a ring: a panel
+ *  holding only two lines of grey text reads as a page that failed to load.
  */
 export function EmptyState({
   icon: Icon,
@@ -80,18 +79,18 @@ export function EmptyState({
 }) {
   return (
     <div className="panel flex flex-col items-center px-8 py-12 text-center">
-      <div className="flex size-11 items-center justify-center rounded-full bg-primary/8 ring-1 ring-inset ring-primary/12">
-        <Icon className="size-5 text-primary" aria-hidden strokeWidth={1.75} />
+      <div className="grid size-12 place-items-center rounded-xl bg-primary-soft">
+        <Icon className="size-5 text-primary-strong" aria-hidden strokeWidth={2} />
       </div>
-      <p className="mt-4 text-sm font-semibold tracking-tight">{headline}</p>
-      <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-muted-foreground">
-        {body}
-      </p>
+      <p className="mt-4 font-semibold">{headline}</p>
+      <p className="mt-1.5 max-w-sm leading-relaxed text-muted-foreground">{body}</p>
       {action && <div className="mt-5">{action}</div>}
     </div>
   );
 }
 
+/** The design's badge: 11px, 600, a tonal fill with its own darker text — not a
+ *  tint of the status colour, which goes illegible on white at small sizes. */
 export function Pill({
   tone = "neutral",
   children,
@@ -100,22 +99,26 @@ export function Pill({
   children: ReactNode;
 }) {
   const tones = {
-    neutral: "bg-muted text-muted-foreground",
-    positive: "bg-positive/12 text-positive",
-    attention: "bg-attention/12 text-attention",
-    critical: "bg-destructive/12 text-destructive",
-    accent: "bg-primary/12 text-primary",
+    neutral: "bg-muted text-subtle-foreground",
+    positive: "bg-positive-soft text-positive-soft-foreground",
+    attention: "bg-attention-soft text-attention-soft-foreground",
+    critical: "bg-destructive-soft text-destructive-soft-foreground",
+    accent: "bg-primary-soft text-primary-soft-foreground",
   } as const;
   return (
     <span
-      className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-medium ${tones[tone]}`}
+      className={`inline-flex shrink-0 items-center rounded-md px-2 py-0.5 text-[0.6875rem] font-semibold ${tones[tone]}`}
     >
       {children}
     </span>
   );
 }
 
-/** The one button style, in two weights. Rounded to match controls, not panels. */
+/** The one button style, in two weights, at the design's 40px.
+ *
+ *  Primary darkens to the pressed indigo rather than filtering its own fill:
+ *  brightness() on #4F46E5 washes it grey before it darkens.
+ */
 export function Button({
   variant = "primary",
   type = "button",
@@ -131,16 +134,16 @@ export function Button({
 }) {
   const styles = {
     primary:
-      "bg-primary text-primary-foreground hover:brightness-110 active:brightness-95",
+      "bg-primary font-semibold text-primary-foreground hover:bg-primary-strong active:bg-primary-deep",
     quiet:
-      "bg-transparent text-foreground hover:bg-muted active:bg-secondary ring-1 ring-inset ring-border",
+      "border border-input bg-card font-medium text-foreground hover:bg-surface-sunken",
   } as const;
   return (
     <button
       type={type}
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex shrink-0 items-center justify-center cursor-pointer rounded-md px-3.5 py-2 text-sm font-medium transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-40 ${styles[variant]}`}
+      className={`inline-flex h-10 shrink-0 cursor-pointer items-center justify-center rounded-lg px-4 transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-40 ${styles[variant]}`}
     >
       {children}
     </button>
@@ -151,33 +154,43 @@ export function Mono({ children }: { children: ReactNode }) {
   return <span className="font-mono text-xs text-muted-foreground">{children}</span>;
 }
 
-/** A table that reads as one surface, with hover instead of a rule per row. */
+/** A table that reads as one surface: a sunken header strip, hairline rules
+ *  between rows, hover instead of banding. */
 export function Table({
   columns,
   children,
+  footer,
 }: {
   columns: { label: string; align?: "left" | "right" }[];
   children: ReactNode;
+  footer?: ReactNode;
 }) {
   return (
-    <div className="panel overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-border/70">
-            {columns.map((column) => (
-              <th
-                key={column.label}
-                className={`px-5 py-3.5 text-xs font-medium text-muted-foreground ${
-                  column.align === "right" ? "text-right" : "text-left"
-                }`}
-              >
-                {column.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border/40">{children}</tbody>
-      </table>
+    <div className="panel overflow-hidden">
+      <div className="overflow-x-auto">
+        <table className="w-full">
+          <thead>
+            <tr className="bg-surface-sunken">
+              {columns.map((column) => (
+                <th
+                  key={column.label}
+                  className={`px-4 py-3 text-xs font-medium text-muted-foreground ${
+                    column.align === "right" ? "text-right" : "text-left"
+                  }`}
+                >
+                  {column.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-muted">{children}</tbody>
+        </table>
+      </div>
+      {footer && (
+        <div className="flex flex-wrap items-center gap-3 border-t border-border px-4 py-3 text-[0.8125rem] text-subtle-foreground">
+          {footer}
+        </div>
+      )}
     </div>
   );
 }

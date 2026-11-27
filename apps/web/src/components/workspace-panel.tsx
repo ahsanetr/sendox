@@ -26,6 +26,7 @@ import {
   Note,
   RoleBadge,
   inputClass,
+  selectClass,
 } from "@/components/dev-ui";
 
 const ASSIGNABLE: MemberRole[] = ["viewer", "editor", "admin", "owner"];
@@ -348,7 +349,7 @@ export function WorkspacePanel() {
                         refresh();
                       })
                     }
-                    className="rounded-md border border-input bg-transparent px-2 py-1 text-xs"
+                    className={selectClass}
                   >
                     {ASSIGNABLE.map((option) => (
                       <option key={option} value={option}>
@@ -415,7 +416,7 @@ export function WorkspacePanel() {
                     id="invite-role"
                     value={inviteRole}
                     onChange={(event) => setInviteRole(event.target.value as MemberRole)}
-                    className="rounded-md border border-input bg-transparent px-2 py-1.5 text-sm"
+                    className={selectClass}
                   >
                     {ASSIGNABLE.map((option) => (
                       <option key={option} value={option}>

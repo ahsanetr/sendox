@@ -1,5 +1,6 @@
 "use client";
 
+import { Check, MailCheck, Send } from "lucide-react";
 import { useState } from "react";
 
 import { login, register, verifyEmail } from "@/lib/api";
@@ -7,6 +8,13 @@ import { useSession } from "@/lib/session";
 
 type Mode = "signin" | "signup";
 
+/** The first screen, as the approved design draws it: an indigo field making
+ *  the argument, and a white column holding the form.
+ *
+ *  The design's tabbed Sign in / Create account pair replaces the old link at
+ *  the foot of the form — on a product nobody has an account for yet, which of
+ *  the two you want is the first decision, not an afterthought.
+ */
 export function SignInScreen() {
   const { refresh } = useSession();
   const [mode, setMode] = useState<Mode>("signup");
@@ -55,67 +63,148 @@ export function SignInScreen() {
     }
   }
 
+  function switchTo(next: Mode) {
+    setMode(next);
+    setPendingToken(null);
+    setError(null);
+  }
+
   return (
-    <div className="grid min-h-full lg:grid-cols-2">
-      {/* The dark half states what the product does, in its own words, so the
-          first screen is an argument rather than a form with a logo above it. */}
-      <div className="hidden flex-col justify-between bg-sidebar p-12 lg:flex">
-        <p className="text-[1.0625rem] font-semibold tracking-[-0.01em] text-white">Sendox</p>
-        <div className="max-w-md">
-          <p className="text-[2rem] leading-[1.2] font-medium tracking-[-0.02em] text-white">
-            Your email marketing, written and scheduled for you.
-          </p>
-          <p className="mt-5 text-[0.9375rem] leading-relaxed text-sidebar-foreground">
-            Connect your Shopify store and Sendox learns how your brand writes, plans
-            the campaigns worth sending, drafts them, and waits for your approval.
+    <div className="flex min-h-screen flex-wrap bg-card">
+      <section
+        aria-label="About Sendox"
+        className="hidden flex-[1_1_26rem] flex-col gap-10 bg-brand-deep p-12 text-brand-deep-foreground lg:flex"
+      >
+        <div className="flex items-center gap-2.5">
+          <span className="grid size-[34px] place-items-center rounded-[0.5625rem] bg-primary">
+            <Send className="size-[1.125rem]" strokeWidth={2.2} aria-hidden />
+          </span>
+          <span className="text-xl font-bold tracking-[-0.02em]">Sendox</span>
+        </div>
+
+        <div className="mt-auto flex max-w-[30rem] flex-col gap-4">
+          <h1 className="text-[2.5rem] leading-[1.15] font-bold tracking-[-0.03em]">
+            Your store’s marketing, planned and written by AI. Approved by you.
+          </h1>
+          <p className="text-base leading-relaxed text-brand-deep-muted">
+            Connect Shopify and Sendox learns your voice, drafts the campaigns worth
+            sending, and waits for your approval before anything goes out.
           </p>
         </div>
-        <p className="text-xs text-sidebar-foreground/70">
+
+        <ul className="mb-auto flex max-w-[30rem] flex-col gap-3.5">
+          {[
+            "Learns your voice from your website and catalogue",
+            "Shows you every source it learned from, in full",
+            "Nothing is sent until you have approved it",
+          ].map((line) => (
+            <li key={line} className="flex items-start gap-3">
+              <span className="mt-px grid size-6 shrink-0 place-items-center rounded-full bg-brand-deep-raised">
+                <Check className="size-3.5" strokeWidth={2.5} aria-hidden />
+              </span>
+              <span className="leading-relaxed text-brand-deep-muted">{line}</span>
+            </li>
+          ))}
+        </ul>
+
+        <p className="text-xs text-brand-deep-muted/70">
           Final year project · COMSATS University Islamabad
         </p>
-      </div>
+      </section>
 
-      <div className="flex items-center justify-center p-6 sm:p-12">
-        <div className="w-full max-w-sm">
-          <h1 className="text-2xl font-semibold tracking-[-0.02em]">
-            {mode === "signup" ? "Create your account" : "Sign in"}
-          </h1>
-          <p className="mt-2 text-[0.9375rem] text-muted-foreground">
-            {mode === "signup"
-              ? "You will need a Shopify store to connect afterwards."
-              : "Welcome back."}
-          </p>
-
-          {error && (
-            <p className="mt-5 rounded-lg bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive">
-              {error}
-            </p>
+      <section
+        aria-label="Account"
+        className="flex flex-[1_1_30rem] items-center justify-center px-6 py-12 sm:px-12"
+      >
+        <div className="flex w-full max-w-[25rem] flex-col gap-[1.375rem]">
+          {!pendingToken && (
+            <div role="tablist" aria-label="Account" className="flex gap-1 rounded-[0.625rem] bg-muted p-1">
+              {(
+                [
+                  ["signin", "Sign in"],
+                  ["signup", "Create account"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === value}
+                  onClick={() => switchTo(value)}
+                  className={`h-10 flex-1 cursor-pointer rounded-lg font-semibold transition-colors duration-200 ${
+                    mode === value
+                      ? "bg-card text-foreground"
+                      : "text-subtle-foreground hover:text-foreground"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           )}
 
           {pendingToken ? (
-            <div className="mt-6">
-              <p className="text-sm text-muted-foreground">
-                Account created. Confirm your email address to finish — in production
-                this arrives as a link; locally the API hands it straight back.
+            <div className="flex flex-col items-start gap-4">
+              <span className="grid size-12 place-items-center rounded-xl bg-primary-soft">
+                <MailCheck className="size-6 text-primary-strong" aria-hidden />
+              </span>
+              <h2 className="text-2xl font-bold tracking-[-0.02em]">Check your inbox</h2>
+              <p className="leading-relaxed text-subtle-foreground">
+                Your account is created. Confirm your email address to finish — in
+                production this arrives as a link; locally the API hands it straight
+                back, so the button below stands in for the email.
               </p>
+              {error && <ErrorNote>{error}</ErrorNote>}
               <button
                 type="button"
                 onClick={() => void confirm()}
                 disabled={busy}
-                className="mt-5 w-full rounded-lg bg-primary px-3.5 py-2.5 text-sm font-medium text-primary-foreground transition hover:brightness-110 disabled:opacity-50"
+                className={PRIMARY}
               >
                 {busy ? "Confirming…" : "Confirm email address"}
+              </button>
+              <button
+                type="button"
+                onClick={() => switchTo("signin")}
+                className="min-h-10 cursor-pointer font-medium text-subtle-foreground underline transition-colors hover:text-foreground"
+              >
+                Back to sign in
               </button>
             </div>
           ) : (
             <form
-              className="mt-7 flex flex-col gap-5"
+              className="flex flex-col gap-4"
               onSubmit={(event) => {
                 event.preventDefault();
                 void submit();
               }}
             >
-              <Labelled label="Email">
+              <div className="flex flex-col gap-1">
+                <h2 className="text-2xl font-bold tracking-[-0.02em]">
+                  {mode === "signup" ? "Create your account" : "Welcome back"}
+                </h2>
+                <p className="text-muted-foreground">
+                  {mode === "signup"
+                    ? "Connect your Shopify store in the next step"
+                    : "Sign in to your workspace"}
+                </p>
+              </div>
+
+              {error && <ErrorNote>{error}</ErrorNote>}
+
+              {mode === "signup" && (
+                <Labelled label="Full name" htmlFor="signin-name">
+                  <input
+                    id="signin-name"
+                    autoComplete="name"
+                    value={fullName}
+                    onChange={(event) => setFullName(event.target.value)}
+                    className={FIELD}
+                  />
+                </Labelled>
+              )}
+
+              <Labelled label="Work email" htmlFor="signin-email">
                 <input
                   id="signin-email"
                   type="email"
@@ -124,13 +213,18 @@ export function SignInScreen() {
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                   className={FIELD}
-                  placeholder="you@yourbrand.com"
+                  placeholder="you@yourstore.com"
                 />
               </Labelled>
 
               <Labelled
                 label="Password"
-                hint={mode === "signup" ? "At least 10 characters, mixed case, a digit." : undefined}
+                htmlFor="signin-password"
+                hint={
+                  mode === "signup"
+                    ? "At least 10 characters, mixed case, with a digit"
+                    : undefined
+                }
               >
                 <input
                   id="signin-password"
@@ -144,75 +238,64 @@ export function SignInScreen() {
               </Labelled>
 
               {mode === "signup" && (
-                <>
-                  <Labelled label="Your name">
-                    <input
-                      id="signin-name"
-                      value={fullName}
-                      onChange={(event) => setFullName(event.target.value)}
-                      className={FIELD}
-                      placeholder="Ahsan Ali"
-                    />
-                  </Labelled>
-                  <Labelled label="Brand name" hint="This becomes your first workspace.">
-                    <input
-                      id="signin-workspace"
-                      value={workspaceName}
-                      onChange={(event) => setWorkspaceName(event.target.value)}
-                      className={FIELD}
-                      placeholder="Northwind Supply"
-                    />
-                  </Labelled>
-                </>
+                <Labelled
+                  label="Brand name"
+                  htmlFor="signin-workspace"
+                  hint="This becomes your first workspace."
+                >
+                  <input
+                    id="signin-workspace"
+                    value={workspaceName}
+                    onChange={(event) => setWorkspaceName(event.target.value)}
+                    className={FIELD}
+                    placeholder="Northpeak Outdoor"
+                  />
+                </Labelled>
               )}
 
-              <button
-                type="submit"
-                disabled={busy}
-                className="mt-2 w-full rounded-lg bg-primary px-3.5 py-2.5 text-sm font-medium text-primary-foreground transition hover:brightness-110 disabled:opacity-50"
-              >
+              <button type="submit" disabled={busy} className={`mt-1 ${PRIMARY}`}>
                 {busy ? "Working…" : mode === "signup" ? "Create account" : "Sign in"}
               </button>
             </form>
           )}
-
-          <p className="mt-7 text-sm text-muted-foreground">
-            {mode === "signup" ? "Already have an account?" : "New to Sendox?"}{" "}
-            <button
-              type="button"
-              onClick={() => {
-                setMode(mode === "signup" ? "signin" : "signup");
-                setPendingToken(null);
-                setError(null);
-              }}
-              className="font-medium text-primary hover:underline"
-            >
-              {mode === "signup" ? "Sign in" : "Create an account"}
-            </button>
-          </p>
         </div>
-      </div>
+      </section>
     </div>
   );
 }
 
 const FIELD =
-  "w-full rounded-lg bg-card px-3.5 py-2.5 text-sm ring-1 ring-inset ring-input outline-none transition placeholder:text-muted-foreground/60 focus:ring-2 focus:ring-ring";
+  "h-11 w-full rounded-lg border border-input bg-card px-3 outline-none transition placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/25";
+
+const PRIMARY =
+  "h-12 w-full cursor-pointer rounded-lg bg-primary font-semibold text-primary-foreground transition-colors duration-200 hover:bg-primary-strong active:bg-primary-deep disabled:cursor-not-allowed disabled:opacity-50";
+
+function ErrorNote({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="rounded-lg bg-destructive-soft px-3.5 py-2.5 text-[0.8125rem] text-destructive-soft-foreground">
+      {children}
+    </p>
+  );
+}
 
 function Labelled({
   label,
+  htmlFor,
   hint,
   children,
 }: {
   label: string;
+  htmlFor: string;
   hint?: string;
   children: React.ReactNode;
 }) {
   return (
-    <label className="flex flex-col gap-1.5">
-      <span className="text-sm font-medium">{label}</span>
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={htmlFor} className="font-medium">
+        {label}
+      </label>
       {children}
       {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
-    </label>
+    </div>
   );
 }

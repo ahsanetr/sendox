@@ -17,12 +17,15 @@ await page.goto("http://localhost:3000/", { waitUntil: "domcontentloaded" });
 await page.waitForTimeout(2500);
 await page.screenshot({ path: `${OUT}/${LABEL}-signin.png` });
 
+// The sign-in screen opens on the Create account tab, which is the one these
+// fields belong to.
+await page.fill("#signin-name", "Ahsan Ali");
 await page.fill("#signin-email", email);
 await page.fill("#signin-password", "Northwind2026");
-await page.fill("#signin-name", "Ahsan Ali");
 await page.fill("#signin-workspace", "Northwind Supply");
 await page.click('button[type="submit"]');
 await page.waitForSelector("text=Confirm email address", { timeout: 20000 });
+await page.screenshot({ path: `${OUT}/${LABEL}-verify.png` });
 await page.click("text=Confirm email address");
 await page.waitForSelector("text=Waiting on you", { timeout: 20000 });
 
@@ -30,72 +33,36 @@ for (const [route, name] of [
   ["/", "home"],
   ["/brand", "brand"],
   ["/contacts", "contacts"],
+  ["/campaigns", "campaigns"],
+  ["/flows", "flows"],
   ["/settings", "settings"],
+  ["/dev", "system"],
 ]) {
   await page.goto(`http://localhost:3000${route}`, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(2500);
   await page.screenshot({ path: `${OUT}/${LABEL}-${name}.png`, fullPage: true });
 }
 
-// One frame per colour scheme, so the choice can be made by looking rather
-// than by reading hex codes. Driven through the real picker and selected by
-// label rather than position, so reordering the menu cannot silently make these
-// screenshots lie about which scheme they show.
-const SCHEMES = [
-  ["Midnight", null], // the default: chosen by clearing the attribute, not setting it
-  ["Swiss Blue", "swiss"],
-  ["Graphite", "graphite"],
-  ["Indigo", "indigo"],
-  ["Teal", "teal"],
-];
-
-async function choose(label) {
-  await page.click('button[aria-haspopup="menu"]');
-  await page.click(`[role="menuitemradio"]:has-text("${label}")`);
-  await page.waitForTimeout(400);
-}
-
-await page.goto("http://localhost:3000/contacts", { waitUntil: "domcontentloaded" });
-await page.waitForTimeout(2000);
-
-for (const [label, attr] of SCHEMES) {
-  await choose(label);
-  const applied = await page.evaluate(() => document.documentElement.dataset.scheme ?? null);
-  if (applied !== attr) {
-    throw new Error(`picking ${label} left data-scheme=${applied}, expected ${attr}`);
-  }
-  await page.screenshot({ path: `${OUT}/${LABEL}-scheme-${label.toLowerCase().replace(/ /g, "-")}.png` });
-}
-
-// A non-default choice must survive a reload...
-await choose("Graphite");
-await page.reload({ waitUntil: "domcontentloaded" });
-await page.waitForTimeout(1500);
-const kept = await page.evaluate(() => document.documentElement.dataset.scheme ?? null);
-if (kept !== "graphite") throw new Error(`scheme did not persist: ${kept}`);
-
-// ...and returning to the default must leave no attribute behind, because the
-// default is what :root already says.
-await choose("Midnight");
-await page.reload({ waitUntil: "domcontentloaded" });
-await page.waitForTimeout(1500);
-const cleared = await page.evaluate(() => document.documentElement.dataset.scheme ?? null);
-if (cleared !== null) throw new Error(`default left data-scheme=${cleared}`);
-
-// Open the picker for one screenshot, so the menu itself gets reviewed too.
-await page.click('button[aria-haspopup="menu"]');
-await page.waitForTimeout(400);
-await page.screenshot({ path: `${OUT}/${LABEL}-scheme-menu.png` });
-await page.keyboard.press("Escape");
+// The workspace switcher is the one piece of rail chrome that opens, so it gets
+// a frame of its own rather than being reviewed only in its closed state.
 await page.goto("http://localhost:3000/", { waitUntil: "domcontentloaded" });
 await page.waitForTimeout(2000);
+await page.click('aside button[aria-expanded]');
+await page.waitForTimeout(400);
+await page.screenshot({ path: `${OUT}/${LABEL}-switcher.png` });
+await page.keyboard.press("Escape");
 
-// What font is the browser actually using? The whole reason for this script.
+// What font is the browser actually using, and did the design's measurements
+// survive the build? The whole reason for this script.
 const report = await page.evaluate(() => {
   const aside = document.querySelector("aside");
+  const style = getComputedStyle(document.documentElement);
   return {
     font: getComputedStyle(document.body).fontFamily,
-    railHeight: aside ? Math.round(aside.getBoundingClientRect().height) : 0,
+    baseSize: getComputedStyle(document.body).fontSize,
+    canvas: style.getPropertyValue("--canvas").trim(),
+    primary: style.getPropertyValue("--primary").trim(),
+    railWidth: aside ? Math.round(aside.getBoundingClientRect().width) : 0,
     docHeight: document.documentElement.scrollHeight,
   };
 });

@@ -126,7 +126,7 @@ function Overview({ workspaceId }: { workspaceId: string }) {
                 ["Audience", brand.audience],
                 ["Voice", brand.tone],
               ].map(([label, value]) => (
-                <div key={label} className="px-5 py-3.5">
+                <div key={label} className="px-4 py-2.5">
                   <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
                   <dd className="mt-0.5 line-clamp-2 text-sm leading-relaxed">
                     {value ?? "—"}
@@ -172,13 +172,13 @@ function Overview({ workspaceId }: { workspaceId: string }) {
               >
                 {data.top_contacts.map((contact) => (
                   <tr key={contact.email} className="row-hover">
-                    <td className="px-5 py-3.5 font-medium">{contact.name ?? "—"}</td>
-                    <td className="px-5 py-3.5 text-muted-foreground">{contact.email}</td>
-                    <td className="tabular px-5 py-3.5 text-right">{contact.orders}</td>
-                    <td className="tabular px-5 py-3.5 text-right">
+                    <td className="px-4 py-2.5 font-medium">{contact.name ?? "—"}</td>
+                    <td className="px-4 py-2.5 text-muted-foreground">{contact.email}</td>
+                    <td className="tabular px-4 py-2.5 text-right">{contact.orders}</td>
+                    <td className="tabular px-4 py-2.5 text-right">
                       {contact.spent.toFixed(2)}
                     </td>
-                    <td className="px-5 py-3.5">
+                    <td className="px-4 py-2.5">
                       <Pill tone={contact.consent === "subscribed" ? "positive" : "neutral"}>
                         {contact.consent === "subscribed" ? "Subscribed" : contact.consent}
                       </Pill>

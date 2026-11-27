@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 
-/** The bar at the top of every page: what you are looking at, and the one thing
- *  you are most likely to do to it.
+/** The top of every page: what you are looking at, and the actions that belong
+ *  to the whole of it.
  *
- *  No rule underneath — the canvas already separates it from the content below,
- *  and a line there is the kind of chrome that makes an interface feel older
- *  than it is. */
+ *  The design sets this at 26px/700 with -0.02em tracking over a muted line,
+ *  with the actions pushed to the right and baseline-aligned with the title —
+ *  which is why this is `items-end` rather than `items-start`.
+ */
 export function PageHeader({
   title,
   description,
@@ -16,16 +17,16 @@ export function PageHeader({
   action?: ReactNode;
 }) {
   return (
-    <header className="flex flex-wrap items-start justify-between gap-4 px-8 pt-10 pb-2">
-      <div className="min-w-0">
-        <h1 className="text-[1.75rem] font-semibold tracking-[-0.02em]">{title}</h1>
+    <header className="flex flex-wrap items-end gap-4 px-8 pt-7 pb-1">
+      <div className="min-w-0 flex flex-col gap-1">
+        <h1 className="text-[1.625rem] font-bold tracking-[-0.02em]">{title}</h1>
         {description && (
-          <p className="mt-2 max-w-prose text-[0.9375rem] leading-relaxed text-muted-foreground">
+          <p className="max-w-prose leading-relaxed text-muted-foreground">
             {description}
           </p>
         )}
       </div>
-      {action}
+      {action && <div className="ml-auto flex flex-wrap gap-2">{action}</div>}
     </header>
   );
 }

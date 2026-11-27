@@ -105,7 +105,7 @@ export function BrandAnalysis() {
 
   if (error) {
     return (
-      <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive ring-1 ring-inset ring-destructive/20">
+      <p className="rounded-md bg-destructive-soft px-3 py-2 text-sm text-destructive-soft-foreground">
         {error}
       </p>
     );
