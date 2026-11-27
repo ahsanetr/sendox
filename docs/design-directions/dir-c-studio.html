@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Direction C — Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --canvas:#f6f4f1; --card:#ffffff; --sunk:#f0ece7; --line:#e6e0d9;
+    --fg:#211f1c; --fg-soft:#55504a; --fg-mute:#8c857d;
+    --teal:#1c6b62; --teal-soft:#e4efed; --teal-deep:#14504a;
+    --clay:#b4654a; --clay-soft:#faeee9;
+    --good:#2f7d5c;
+    --r:14px; --r-sm:9px;
+    /* tinted, not black: the shadow carries the canvas hue */
+    --lift:0 1px 2px rgba(74,62,48,.05), 0 8px 20px -8px rgba(74,62,48,.12);
+    --ui:"Plus Jakarta Sans",system-ui,sans-serif; --mono:"JetBrains Mono",monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--canvas);color:var(--fg);font:400 14px/1.6 var(--ui);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+  .app{display:grid;grid-template-columns:244px 1fr;min-height:100dvh}
+
+  .rail{padding:20px 14px;display:flex;flex-direction:column;gap:3px}
+  .brand{display:flex;align-items:center;gap:9px;padding:6px 10px 20px;font:800 17px var(--ui);letter-spacing:-.025em}
+  .brand i{width:28px;height:28px;border-radius:9px;background:var(--teal);display:grid;place-items:center;color:#fff;font:700 13px var(--ui);font-style:normal}
+  .ws{background:var(--card);border-radius:var(--r);padding:11px 13px;margin-bottom:16px;box-shadow:var(--lift)}
+  .ws b{display:block;font:600 13.5px var(--ui)}
+  .ws small{color:var(--fg-mute);font-size:11.5px}
+  .rail a{display:block;padding:9px 12px;border-radius:var(--r-sm);color:var(--fg-soft);text-decoration:none;font-size:13.5px;font-weight:500;transition:background .2s,color .2s,transform .12s}
+  .rail a:hover{background:#ece7e1;color:var(--fg)}
+  .rail a[aria-current]{background:var(--teal-soft);color:var(--teal-deep);font-weight:600}
+  .railgap{height:1px;background:var(--line);margin:12px 12px}
+
+  main{padding:26px 32px 56px;max-width:1540px}
+  header{margin-bottom:22px}
+  h1{font:800 29px/1.15 var(--ui);letter-spacing:-.032em}
+  header p{color:var(--fg-mute);font-size:13.5px;margin-top:4px;max-width:58ch;text-wrap:pretty}
+
+  .card{background:var(--card);border-radius:var(--r);box-shadow:var(--lift)}
+  .compose{padding:16px;margin-bottom:22px;display:flex;gap:10px;align-items:center}
+  .compose input{flex:1;border:1px solid var(--line);border-radius:var(--r-sm);padding:11px 14px;font:400 14px var(--ui);outline:0;background:var(--canvas);transition:border-color .2s,box-shadow .2s}
+  .compose input:focus{border-color:var(--teal);box-shadow:0 0 0 3px var(--teal-soft);background:var(--card)}
+  button{font:600 13px var(--ui);cursor:pointer;border:0;border-radius:var(--r-sm);transition:transform .12s,background .2s,box-shadow .2s}
+  button:active{transform:scale(.985)}
+  .btn{background:var(--teal);color:#fff;padding:11px 20px}
+  .btn:hover{background:var(--teal-deep);box-shadow:0 6px 16px -6px rgba(28,107,98,.5)}
+  .btn-q{background:var(--sunk);color:var(--fg-soft);padding:9px 15px}
+  .btn-q:hover{background:#e6e0d9;color:var(--fg)}
+
+  .cols{display:grid;grid-template-columns:246px minmax(0,1fr) 336px;gap:20px;align-items:start}
+  .cap{font:600 11.5px var(--ui);letter-spacing:.02em;color:var(--fg-mute);padding:14px 16px 8px}
+
+  .q a{display:block;margin:0 10px 6px;padding:11px 12px;border-radius:var(--r-sm);text-decoration:none;color:inherit;transition:background .2s}
+  .q a:hover{background:var(--sunk)}
+  .q a[aria-current]{background:var(--teal-soft)}
+  .q b{display:block;font:600 13.5px/1.35 var(--ui);margin:6px 0 3px}
+  .q small{color:var(--fg-mute);font-size:11.5px}
+
+  /* status: a soft tinted chip with a square corner — not a full pill */
+  .chip{display:inline-flex;align-items:center;gap:5px;border-radius:5px;padding:2px 7px;font:600 10.5px var(--ui);letter-spacing:.03em;text-transform:lowercase;background:var(--sunk);color:var(--fg-mute)}
+  .chip.ok{background:#e3f1ea;color:var(--good)}
+  .chip.warn{background:var(--clay-soft);color:var(--clay)}
+
+  .tabs{display:flex;gap:4px;padding:12px 14px 0}
+  .tabs button{background:0;color:var(--fg-mute);padding:7px 13px;border-radius:7px;font-size:12.5px;font-weight:600}
+  .tabs button:hover{background:var(--sunk)}
+  .tabs button[aria-selected]{background:var(--teal-soft);color:var(--teal-deep)}
+
+  .sheet{margin:12px 14px 16px;border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+  .sheet .from{padding:13px 22px;background:var(--canvas);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;font-size:11.5px;color:var(--fg-mute)}
+  .sheet .from code{font-family:var(--mono);font-size:11px}
+  .sheet .body{padding:28px 24px 32px;max-width:62ch}
+  .sheet h2{font:700 23px/1.25 var(--ui);letter-spacing:-.025em;margin-bottom:5px;text-wrap:balance}
+  .sheet .pre{color:var(--fg-mute);font-size:13px;margin-bottom:20px}
+  .sheet p{margin-bottom:13px;color:var(--fg-soft);line-height:1.72}
+  .cta{display:inline-block;margin-top:10px;background:var(--teal);color:#fff;padding:11px 20px;border-radius:var(--r-sm);font-weight:600;font-size:13.5px;text-decoration:none;box-shadow:0 6px 16px -6px rgba(28,107,98,.45)}
+
+  aside .card{margin-bottom:16px;padding-bottom:16px}
+  .finding{display:grid;grid-template-columns:18px 1fr;gap:9px;padding:0 16px 12px}
+  .finding i{width:9px;height:9px;border-radius:3px;background:var(--clay);margin-top:5px;display:block}
+  .finding b{display:block;font-weight:600;font-size:13px;line-height:1.4}
+  .finding q{display:block;font:400 11.5px var(--mono);color:var(--clay);background:var(--clay-soft);border-radius:6px;padding:5px 8px;margin:6px 0;quotes:none}
+  .finding p{font-size:11.5px;color:var(--fg-mute);line-height:1.55}
+
+  .score{display:flex;align-items:baseline;justify-content:space-between;padding:0 16px 10px}
+  .score b{font:800 27px/1 var(--ui);letter-spacing:-.03em}
+  .meter{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:0 16px;margin-bottom:8px;font-size:12px;color:var(--fg-soft)}
+  .meter .n{font:400 10.5px var(--mono);color:var(--fg-mute)}
+  .meter .track{grid-column:1/-1;height:5px;border-radius:99px;background:var(--sunk);margin-top:3px;overflow:hidden}
+  .meter .fill{display:block;height:5px;border-radius:99px;background:var(--teal)}
+
+  .sendbar{height:6px;border-radius:99px;background:var(--sunk);margin:0 16px;overflow:hidden}
+  .sendbar span{display:block;height:6px;border-radius:99px;background:var(--good)}
+  .sub{display:block;margin:0 12px 5px;padding:9px 12px;border-radius:var(--r-sm);font-size:13px;color:var(--fg-soft);cursor:pointer;transition:background .2s}
+  .sub:hover{background:var(--sunk)}
+  .sub[aria-checked=true]{background:var(--teal-soft);color:var(--teal-deep);font-weight:600}
+  dl{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;padding:0 16px;font-size:12px}
+  dt{color:var(--fg-mute)}
+  dd{color:var(--fg-soft);font-family:var(--mono);font-size:11.5px}
+  .swatch{width:10px;height:10px;border-radius:3px;display:inline-block;vertical-align:-1px;margin-right:5px}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="rail">
+    <div class="brand"><i>S</i>Sendox</div>
+    <div class="ws"><b>Northpeak Outdoor</b><small>Prototype plan</small></div>
+    <a href="#">Home</a>
+    <a href="#" aria-current="page">Messages</a>
+    <a href="#">Campaigns</a>
+    <a href="#">Flows</a>
+    <a href="#">Contacts</a>
+    <a href="#">Brand</a>
+    <a href="#">Sending</a>
+    <div class="railgap"></div>
+    <a href="#">Settings</a>
+    <a href="#">System</a>
+  </div>
+
+  <main>
+    <header>
+      <h1>Messages</h1>
+      <p>Drafts written by the Copywriting Agent, and the exact prompt behind each one.</p>
+    </header>
+
+    <div class="card compose">
+      <input placeholder="The first cold snap has arrived — write to people who have never bought from us" />
+      <button class="btn">Write a draft</button>
+    </div>
+
+    <div class="cols">
+      <div class="card q">
+        <div class="cap">Drafts · 3</div>
+        <a href="#" aria-current="true">
+          <span class="chip ok">approved</span>
+          <b>The first cold snap is here</b>
+          <small>sent to 1 · 2 minutes ago</small>
+        </a>
+        <a href="#">
+          <span class="chip warn">needs review</span>
+          <b>Why we print the hydrostatic head</b>
+          <small>1 blocker · yesterday</small>
+        </a>
+        <a href="#">
+          <span class="chip">draft</span>
+          <b>Four things that help in cold</b>
+          <small>not checked · 19 Nov</small>
+        </a>
+      </div>
+
+      <div class="card">
+        <div class="tabs"><button aria-selected="true">Copy</button><button>Email</button><button>Prompt</button></div>
+        <div class="sheet">
+          <div class="from">
+            <code>Northpeak Outdoor &lt;hello@sendox.online&gt;</code>
+            <span>tokens resolved</span>
+          </div>
+          <div class="body">
+            <h2>The first cold snap is here</h2>
+            <p class="pre">Technical layers for British hill weather, from a Peak District workshop.</p>
+            <p>The first cold snap has landed. Morning there, if you're still heading out in it, you'll need the right kit.</p>
+            <p>Northpeak Outdoor makes technical outdoor clothing for British hill weather. We've been family run since 1998, working out of a workshop in the Peak District.</p>
+            <p>The Ridgeline Parka is a three-layer shell with a 20,000mm hydrostatic head and fully taped seams. We print the hydrostatic head on every shell we make, because it's the only honest way to compare waterproofs.</p>
+            <p>Free delivery on UK orders over 50 GBP, and 60 days to return anything unworn.</p>
+            <a class="cta" href="#">Shop the Ridgeline Parka</a>
+          </div>
+        </div>
+      </div>
+
+      <aside>
+        <div class="card">
+          <div class="cap">Checks</div>
+          <div class="finding">
+            <i></i>
+            <div>
+              <b>A statement is not sourced to anything we hold.</b>
+              <q>Technical layers for British hill weather</q>
+              <p>Checked against your product records, your crawled pages and your own brand answers. It may well be true — it is simply not something we can confirm, so a person should.</p>
+            </div>
+          </div>
+          <div class="score"><span style="font-size:11.5px;font-weight:600;color:var(--fg-mute)">Confidence</span><b>95%</b></div>
+          <div class="meter"><span>Claims stand up</span><span class="n">90 · ×0.5</span><span class="track"><span class="fill" style="width:90%"></span></span></div>
+          <div class="meter"><span>Sounds like you</span><span class="n">100 · ×0.3</span><span class="track"><span class="fill" style="width:100%"></span></span></div>
+          <div class="meter"><span>Will get delivered</span><span class="n">100 · ×0.2</span><span class="track"><span class="fill" style="width:100%"></span></span></div>
+        </div>
+
+        <div class="card">
+          <div class="cap" style="display:flex;justify-content:space-between"><span>Send</span><span class="chip ok">sent</span></div>
+          <div class="sendbar"><span style="width:100%"></span></div>
+          <dl style="margin-top:12px"><dt>Sent</dt><dd>1 of 1</dd><dt>Skipped</dt><dd>0</dd><dt>Failed</dt><dd>0</dd></dl>
+          <div style="padding:14px 16px 0;display:flex;gap:8px"><button class="btn-q">Pause</button><button class="btn-q">Stop</button></div>
+        </div>
+
+        <div class="card">
+          <div class="cap">Subject lines · 4</div>
+          <span class="sub" aria-checked="true">The first cold snap is here</span>
+          <span class="sub">Cold hit the hills this week</span>
+          <span class="sub">Built for this kind of cold</span>
+          <span class="sub">Hill weather, not fair weather</span>
+        </div>
+
+        <div class="card">
+          <div class="cap">Layout</div>
+          <dl>
+            <dt>Shape</dt><dd>single-product v1</dd>
+            <dt>Chosen by</dt><dd>design agent</dd>
+            <dt>Products</dt><dd>Ridgeline Parka · 420.00</dd>
+            <dt>Brand</dt><dd><span class="swatch" style="background:#0f766e"></span>#0f766e · 5.5:1</dd>
+          </dl>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+</body>
+</html>
