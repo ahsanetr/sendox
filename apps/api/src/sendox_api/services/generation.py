@@ -1,0 +1,170 @@
+"""Run one assembled prompt against the model, and log it either way (M8 FE-6/7).
+
+Every agent in this product calls `run()` rather than `claude.complete()`
+directly. That is the whole point of the module: it is the single place where a
+generation becomes a durable record, so no agent can be written that forgets to
+log one.
+
+The ordering matters and is easy to get backwards. The log row is written and
+**committed before the model is called**, so a crash, a timeout or an outage
+leaves behind a row saying what was attempted. Logging on success instead would
+record everything except the failures, which are the ones anybody needs to look
+at. The commit is explicit because `tenant_session` rolls back on exception —
+without it the failure record would be rolled back along with the failure.
+
+FR23.21 says an unavailable model means the request is queued and retried, and
+that unvalidated content is never sent. Both are honoured outside this module
+and this module makes them possible: it raises on failure rather than returning
+a half-answer, so the Celery task can retry a row that is already marked
+`retrying`, and it returns parsed text to a caller that is responsible for
+storing it as a draft.
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from datetime import UTC, datetime
+
+import structlog
+from sqlalchemy.orm import Session
+
+from sendox_api.clients import claude
+from sendox_api.config import Settings
+from sendox_api.db import checkpoint
+from sendox_api.models import PromptLog, PromptStatus
+from sendox_api.services.prompt_assembly import AssembledPrompt
+
+log = structlog.get_logger(__name__)
+
+
+class GenerationUnavailable(RuntimeError):
+    """The model could not be reached or is not configured.
+
+    Separate from a bad response on purpose: this one is worth retrying, and
+    the caller needs to tell the two apart to decide that.
+    """
+
+
+def open_log(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    *,
+    agent: str,
+    assembled: AssembledPrompt,
+    requested_by: uuid.UUID | None = None,
+) -> PromptLog:
+    """Record the attempt before it is made, and commit so it survives a crash.
+
+    `checkpoint` rather than `session.commit()`: committing inside a
+    `tenant_session` drops the transaction-local tenant context, and every
+    subsequent write in this session would then be invisible to its own RLS
+    policy. See `db.checkpoint`.
+    """
+    row = PromptLog(
+        tenant_id=tenant_id,
+        agent=agent,
+        template_id=assembled.template_id,
+        template_version=assembled.template_version,
+        system=assembled.system,
+        prompt=assembled.body,
+        assembly=assembled.as_log(),
+        estimated_tokens=assembled.estimated_tokens,
+        status=PromptStatus.RUNNING,
+        attempts=0,
+        requested_by=requested_by,
+        started_at=datetime.now(UTC),
+    )
+    session.add(row)
+    checkpoint(session, settings)
+    return row
+
+
+async def run(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    *,
+    agent: str,
+    assembled: AssembledPrompt,
+    requested_by: uuid.UUID | None = None,
+    existing_log: PromptLog | None = None,
+) -> tuple[PromptLog, str]:
+    """Send the assembled prompt; return its log row and the raw reply text.
+
+    `existing_log` lets a retry reuse the row from the first attempt rather than
+    writing a second one, so the log shows one generation that took three goes
+    instead of three generations that each failed once.
+    """
+    row = existing_log or open_log(
+        settings, session, tenant_id, agent=agent, assembled=assembled, requested_by=requested_by
+    )
+    row.attempts += 1
+    row.status = PromptStatus.RUNNING
+    checkpoint(session, settings)
+
+    started = time.perf_counter()
+    try:
+        completion = await claude.complete(settings, prompt=assembled.body, system=assembled.system)
+    except claude.ClaudeNotConfigured as exc:
+        _fail(settings, session, row, started, str(exc), retryable=False)
+        raise GenerationUnavailable(str(exc)) from exc
+    except claude.ClaudeCallFailed as exc:
+        _fail(settings, session, row, started, str(exc), retryable=True)
+        raise GenerationUnavailable(str(exc)) from exc
+
+    row.response = completion.text
+    row.model = completion.model
+    row.input_tokens = completion.input_tokens
+    row.output_tokens = completion.output_tokens
+    row.latency_ms = int((time.perf_counter() - started) * 1000)
+    row.status = PromptStatus.OK
+    row.finished_at = datetime.now(UTC)
+    row.error = None
+    checkpoint(session, settings)
+
+    log.info(
+        "generation.ok",
+        agent=agent,
+        template=f"{row.template_id}@{row.template_version}",
+        estimated_tokens=row.estimated_tokens,
+        input_tokens=row.input_tokens,
+        output_tokens=row.output_tokens,
+        latency_ms=row.latency_ms,
+    )
+    return row, completion.text
+
+
+def _fail(
+    settings: Settings,
+    session: Session,
+    row: PromptLog,
+    started: float,
+    error: str,
+    *,
+    retryable: bool,
+) -> None:
+    """Mark the attempt, keeping the row so the failure is inspectable."""
+    row.status = PromptStatus.RETRYING if retryable else PromptStatus.FAILED
+    row.error = error[:4000]
+    row.latency_ms = int((time.perf_counter() - started) * 1000)
+    row.finished_at = datetime.now(UTC)
+    checkpoint(session, settings)
+    log.warning(
+        "generation.failed",
+        agent=row.agent,
+        template=row.template_id,
+        attempts=row.attempts,
+        retryable=retryable,
+        error=error[:200],
+    )
+
+
+def give_up(settings: Settings, session: Session, row: PromptLog, error: str) -> None:
+    """Called when retries are exhausted: a `retrying` row that will never run
+    again is a lie the dashboard would repeat."""
+    row.status = PromptStatus.FAILED
+    row.error = error[:4000]
+    row.finished_at = datetime.now(UTC)
+    checkpoint(session, settings)

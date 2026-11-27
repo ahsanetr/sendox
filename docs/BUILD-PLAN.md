@@ -145,8 +145,8 @@ Modules: M1, M3, M4 (partial), M5, M6, M7, M8, M10, M11, M12, M16, M17, M18 (par
 | 1.3b | ✅ **Product UI foundation** — app shell, design system, screens rebuilt | 1 | inserted on request: every later module lands in the real product rather than a dev panel |
 | 1.4 | **M6** Onboarding wizard (5 questions + assets) + sitemap crawler + product/About parser → S3 | 2.5 | run against dev store; extracted text and images inspectable |
 | 1.5 | **M7** Chunk → embed → Chroma with metadata + knowledge-base inspector UI | 1.5 | user can see what the AI "learned"; versioned |
-| 1.6 | **M8** RAG retrieval + prompt template library + assembly + token budget + prompt logging | 1.5 | every generation has a stored, inspectable prompt |
-| 1.7 | **M10** Copywriting Agent: 3 subject variants, preheader, body, CTA, personalization tokens | 2 | output is recognisably in the dev store's voice |
+| 1.6 | ✅ **M8** RAG retrieval + prompt template library + assembly + token budget + prompt logging | 1.5 | every generation has a stored, inspectable prompt |
+| 1.7 | ✅ **M10** Copywriting Agent: 3 subject variants, preheader, body, CTA, personalization tokens | 2 | output is recognisably in the dev store's voice |
 | 1.8 | **M11** Design Agent: **3** MJML layouts + brand styling + product blocks + preview pane | 2 | HTML renders correctly in Gmail and Apple Mail |
 | 1.9 | **M12** Validation: product-claim check, spam words, brand-voice score, confidence → approval queue | 2 | a deliberately hallucinated claim gets blocked |
 | 1.10 | **M16** Domain auth wizard (SPF/DKIM/DMARC + SES identity) + DNS validator + throttled send queue | 2 | real domain authenticates; batched send respects SES quota |

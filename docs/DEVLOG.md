@@ -888,6 +888,130 @@ own identity, not a product screen.
 
 ---
 
+## Phases 1.6 and 1.7 (M8, M10): the pipeline, and the first email · 19 Nov 2026
+
+The brand knowledge has existed since 1.5. What did not exist was anything that used it.
+These two phases are the pipeline that turns it into a prompt, and the agent that writes
+from it.
+
+### M8 — retrieval, assembly, budget, log
+
+Four modules, each of which exists to refuse something.
+
+**`services/prompts.py` — the template library.** Every prompt in the product is built here
+and nowhere else, and each one carries an `id` and a `version` that are written into the log.
+Templates declare their slots; rendering without one raises rather than quietly emitting the
+literal `{brand_context}` into a prompt, which a model will cheerfully try to interpret.
+Personalisation tokens share the brace syntax and must survive rendering intact, so only
+declared slots are substituted — there is a test for exactly that.
+
+**`services/retrieval.py` — the similarity floor.** Chroma returns `n_results` rows however
+bad they are. Ask a thin knowledge base for five chunks and you get five, ranked, and the
+returns policy ends up cited as evidence of brand voice. Everything under 0.32 cosine is
+dropped, and results are capped at two per source so one verbose About page cannot crowd out
+the catalogue. "Retrieved nothing" and "retrieved nothing *useful*" are recorded separately,
+because they need different fixes.
+
+**`services/prompt_assembly.py` — the budget.** 12,000 tokens, chosen for cost rather than
+capacity. When it is exceeded the lowest-ranked retrieved chunk is dropped and the prompt is
+re-rendered, repeatedly; what is never trimmed is the brand's rules, the brief or the output
+schema, because a silently truncated instruction produces output that looks fine and is
+answering a different question. If those alone do not fit, that raises.
+
+**`models/prompt_log.py` — the record.** Written and committed *before* the model is called,
+so a crash, a timeout or an outage leaves a row saying what was attempted. Logging on success
+would record everything except the failures.
+
+### M10 — the Copywriting Agent
+
+Three decisions worth naming.
+
+**The retrieval query is not the brief.** Searching the knowledge base for "write a campaign
+about the winter range" retrieves whatever page happens to use the words "write" and
+"campaign". The query is built from the *subject* — the goal, the products named, the brand's
+own vocabulary. It is four lines of code and it is the biggest quality difference in the
+pipeline.
+
+**Products are facts, not retrieved text.** Prices and titles come from the Shopify tables
+straight into the prompt. A price that has been through an embedding and come back as the
+nearest chunk is a price you cannot trust.
+
+**The fallback is part of the token syntax.** `{first_name|there}`, never `{first_name}`. The
+failure this prevents is the classic one: a merchant writes "Hi {first_name}," the import has
+no name for a third of the list, and a third of the list gets "Hi ,". Making the broken form
+inexpressible is cheaper than validating against it. FR9.4 names `{last_product_viewed}` as an
+example and it is deliberately **not** offered: browse events arrive with M4 in R2, and a token
+that always resolves to its fallback produces generic email that looks personalised.
+
+### The bug that cost the afternoon
+
+The first live run died on this:
+
+```
+sqlalchemy.orm.exc.StaleDataError: UPDATE statement on table 'prompt_logs'
+expected to update 1 row(s); 0 were matched.
+```
+
+On a row that was plainly in the table. The cause is the interaction between two decisions
+that are each correct alone. `tenant_session` sets the app role with `SET LOCAL ROLE` and the
+tenant with `set_config(..., is_local=true)` — both **transaction**-scoped, deliberately, so a
+pooled connection cannot carry one request's context into the next. And the prompt log is
+committed early, on purpose, so a crash cannot lose the record of the attempt.
+
+But committing ends the transaction, which drops the role *and* the tenant. Every subsequent
+write in that session then failed its own RLS policy, matched zero rows, and SQLAlchemy
+reported it as stale data.
+
+`db.checkpoint(session, settings)` commits and immediately reasserts both. Every commit in
+`services/generation.py` goes through it, and `tests/test_db_checkpoint.py` pins all four
+behaviours — including a test asserting that a *plain* commit still loses the context, so
+nobody "simplifies" the helper away.
+
+### Three more things the first real generation found
+
+Running it against a seeded Northpeak catalogue rather than a unit test turned up three
+defects that no test would have caught, because each was a wrong assumption rather than a
+wrong branch:
+
+- **Every chunk looked like the same document.** `_source_of` fell back to the metadata key
+  `source`, which the chunker sets to the literal `"storefront"` — a provenance *class*, not an
+  identity. The per-source cap therefore collapsed every result to one chunk, and the citation
+  shown to the model was the useless word "storefront". It reads `source_url` now.
+- **The token estimate was 19% low**, not high as its own docstring claimed: 1,661 estimated
+  against 2,044 actual. The "four characters per token" rule is for prose, and these prompts
+  are headings, JSON and bullet lists, which tokenise far denser. Measured at 2.84 chars/token
+  on real generations; the divisor is 2.8 and the next run estimated 2,099 against 2,070 actual.
+- **A correct citation was flagged as a hallucination.** The check only knew product titles, so
+  an email citing the About page — which is exactly where brand voice comes from — was warned
+  about. A warning that fires on correct behaviour trains people to ignore warnings.
+
+### What it actually writes
+
+Given four products, two storefront pages and the brief "the first cold snap has arrived,
+write to people who have never bought from us", with no examples of the brand's writing beyond
+its own About page:
+
+> **Why we print the hydrostatic head on every shell**
+> We publish the hydrostatic head of every shell because it's the only honest way to compare
+> waterproofs, and most brands won't print it. Every seam on every waterproof garment we make
+> is taped, because an untaped seam is a hole you paid for.
+
+Five subjects, sources naming the two pages and the product, and `notes` explaining what it
+declined to say: *"No discount, deadline, or stock information was given, so none is
+mentioned."* Zero warnings. 12.7 seconds, 2,070 tokens in, 883 out.
+
+### The screen
+
+`/messages` follows the approved design's review screen — queue, preview, rail — with one
+substitution: where the design shows a quality score and an Approve button, this shows the
+checks we can actually make and **no approve button at all**. Scoring is M12 and approving
+leads to a send pipeline that does not exist; a button that cannot do its job is worse than
+its absence. The prompt panel is not in the design and is the M8 exit criterion made
+reachable: system prompt, assembled prompt, raw reply, retrieval scores with real source URLs,
+what was trimmed, and the estimate beside the actual token count.
+
+---
+
 ## Known environment problems
 
 - **Disk pressure.** The Mac ran down to 1.2 GB free of 228 GB, which forced Docker's filesystem

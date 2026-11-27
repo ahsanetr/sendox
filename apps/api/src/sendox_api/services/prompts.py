@@ -1,0 +1,186 @@
+"""The prompt template library (scope M8 FE-3).
+
+Every prompt this product sends to a model is built from a template that lives
+here, and nowhere else. Three reasons, all learned the expensive way by people
+who did it the other way round:
+
+**A prompt is a version, not a string.** When output quality changes, the first
+question is "what changed in the prompt", and an f-string buried in a service
+cannot answer it. Templates carry an `id` and a `version`; both are written into
+every prompt log, so a run is always traceable to the exact text that produced
+it. Change the text, raise the version — they are one edit, which is why the
+version lives beside the body rather than in a changelog someone forgets.
+
+**Slots are declared.** A template names the slots it needs. Rendering with a
+slot missing raises rather than quietly emitting the literal `{brand_context}`
+into the prompt, which a model will cheerfully try to interpret.
+
+**The system prompt is part of the template.** Splitting the instructions
+between a system message defined in one file and a user message built in
+another is how the two drift apart.
+
+Templates are deliberately plain text with `{slot}` markers rather than Jinja.
+The logic belongs in the assembler, which can be tested; a template that can
+branch is a program nobody will read as one.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+SLOT_PATTERN = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
+
+
+class MissingSlots(ValueError):
+    """A template was rendered without everything it declared it needs."""
+
+    def __init__(self, template_id: str, missing: set[str]) -> None:
+        self.template_id = template_id
+        self.missing = missing
+        super().__init__(f"{template_id} is missing slots: {', '.join(sorted(missing))}")
+
+
+@dataclass(frozen=True, slots=True)
+class PromptTemplate:
+    """One versioned prompt, in two halves.
+
+    `system` sets the role and the hard rules; `body` carries the assembled
+    context and the task. Both are rendered with the same slots.
+    """
+
+    id: str
+    version: int
+    purpose: str
+    system: str
+    body: str
+
+    @property
+    def slots(self) -> set[str]:
+        return set(SLOT_PATTERN.findall(self.system)) | set(SLOT_PATTERN.findall(self.body))
+
+    def render(self, **values: str) -> tuple[str, str]:
+        """Return (system, body). Raises if a declared slot was not supplied.
+
+        An unsupplied slot is a bug in the caller, not a reason to send a prompt
+        with `{brand_context}` still in it and hope the model ignores it.
+        """
+        missing = self.slots - set(values)
+        if missing:
+            raise MissingSlots(self.id, missing)
+        # Only declared slots are substituted; any other brace in the text is
+        # left alone, because personalisation tokens like {first_name} are
+        # supposed to survive into the model's output.
+        return _fill(self.system, values), _fill(self.body, values)
+
+
+def _fill(text: str, values: dict[str, str]) -> str:
+    return SLOT_PATTERN.sub(
+        lambda match: values.get(match.group(1), match.group(0)),
+        text,
+    )
+
+
+# --------------------------------------------------------------------- library
+
+EMAIL_COPY_V1 = PromptTemplate(
+    id="email.copy",
+    version=1,
+    purpose="Write one marketing email in the brand's voice (M10 FE-1..5)",
+    system=(
+        "You are the copywriter for an e-commerce brand. You write marketing "
+        "emails that sound like someone at the brand wrote them, because the "
+        "brand's own words are in front of you.\n"
+        "\n"
+        "Hard rules:\n"
+        "- Use only facts present in the context you are given. Do not invent a "
+        "discount, a deadline, a product, a price or a claim about quality. If "
+        "you want to say something you cannot source, leave it out.\n"
+        "- Obey the brand's stated rules exactly. A rule is not a suggestion.\n"
+        "- Write in the brand's voice, not in generic marketing English. Avoid "
+        "'Elevate your', 'Discover', 'Unlock', 'game-changer', 'curated', and "
+        "exclamation marks unless the brand's own copy uses them.\n"
+        "- Personalisation tokens must be written as {token|fallback}, with the "
+        "fallback always filled in — for example {first_name|there}. Never "
+        "invent a customer's name.\n"
+        "- Return JSON only."
+    ),
+    body=(
+        "{brand_context}\n"
+        "\n"
+        "{retrieved_context}\n"
+        "\n"
+        "{product_context}\n"
+        "\n"
+        "{audience_context}\n"
+        "\n"
+        "# The email to write\n"
+        "\n"
+        "{brief}\n"
+        "\n"
+        "# Available personalisation tokens\n"
+        "\n"
+        "{tokens}\n"
+        "\n"
+        "# Output\n"
+        "\n"
+        "{schema}"
+    ),
+)
+
+
+EMAIL_COPY_SCHEMA = """Return a single JSON object, no prose around it:
+
+{
+  "subject_variants": ["three to five subjects, each under 60 characters"],
+  "preheader": "the line shown after the subject in an inbox, under 100 characters",
+  "body": {
+    "hook": "the opening. One or two sentences that earn the next line.",
+    "value": "what this is and why it is worth the reader's attention.",
+    "proof": "evidence from the context: a product detail, or a fact the brand
+              states about itself. Empty string if the context gives you nothing
+              honest to use.",
+    "close": "the sentence before the button."
+  },
+  "cta": {"label": "under 25 characters", "url": "a URL from the context, or null"},
+  "tokens_used": ["every personalisation token you wrote, e.g. first_name"],
+  "sources": ["the product titles or page URLs whose facts you used"],
+  "notes": "anything you could not say because the context did not support it"
+}
+
+Rules:
+- `subject_variants` must be genuinely different approaches, not one sentence
+  reworded three times.
+- `proof` must be traceable to `sources`. An unsourced claim is worse than a
+  shorter email.
+- If the context is too thin to write honestly, say so in `notes` and write the
+  most restrained version you can rather than padding it with invention."""
+
+
+LIBRARY: dict[str, PromptTemplate] = {
+    EMAIL_COPY_V1.id: EMAIL_COPY_V1,
+}
+
+
+def get(template_id: str) -> PromptTemplate:
+    try:
+        return LIBRARY[template_id]
+    except KeyError as exc:
+        raise KeyError(
+            f"no prompt template {template_id!r}; known: {', '.join(sorted(LIBRARY))}"
+        ) from exc
+
+
+def catalogue() -> list[dict[str, object]]:
+    """The library, for the knowledge-base inspector and the System page."""
+    return [
+        {
+            "id": template.id,
+            "version": template.version,
+            "purpose": template.purpose,
+            "slots": sorted(template.slots),
+            "system_chars": len(template.system),
+            "body_chars": len(template.body),
+        }
+        for template in sorted(LIBRARY.values(), key=lambda t: t.id)
+    ]

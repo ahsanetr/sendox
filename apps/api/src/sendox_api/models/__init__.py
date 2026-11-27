@@ -12,6 +12,8 @@ from sendox_api.models.brand_analysis import BrandAnalysis
 from sendox_api.models.contact import ConsentState, Contact, Event, EventType, Product
 from sendox_api.models.invitation import Invitation
 from sendox_api.models.membership import MemberRole, Membership
+from sendox_api.models.message import Message, MessageChannel, MessageStatus
+from sendox_api.models.prompt_log import PromptLog, PromptStatus
 from sendox_api.models.shopify_store import ShopifyStore
 from sendox_api.models.tenant import Tenant
 from sendox_api.models.user import User
@@ -31,7 +33,12 @@ __all__ = [
     "Invitation",
     "MemberRole",
     "Membership",
+    "Message",
+    "MessageChannel",
+    "MessageStatus",
     "Product",
+    "PromptLog",
+    "PromptStatus",
     "ShopifyStore",
     "Tenant",
     "TenantScoped",

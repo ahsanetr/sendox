@@ -138,8 +138,8 @@
       "name": "RAG Retrieval & Prompt Assembly Pipeline",
       "release": "R1",
       "phase": "1.6",
-      "status": "planned",
-      "note": "Retrieval half works via the vector store client; prompt assembly and re-ranking not started"
+      "status": "done",
+      "note": "Retrieval with a similarity floor and per-source dedup, a versioned prompt template library, assembly from template + brand context + catalogue facts + audience aggregates, a token budget that trims the lowest-ranked chunk first, and a prompt log written and committed before the model is called so failures are inspectable too. Every draft links to the exact prompt that produced it. Cross-encoder re-ranking (FR23.17) deferred to R2 by BUILD-PLAN."
     },
     {
       "id": "M9",
@@ -153,7 +153,8 @@
       "name": "Copywriting Agent",
       "release": "R1",
       "phase": "1.7",
-      "status": "planned"
+      "status": "partial",
+      "note": "Copywriting Agent writing 3-5 subject variants, preheader, body as hook/value/proof/close, a CTA, and personalisation tokens in {name|fallback} form where the fallback is required by the syntax. Output is checked on the way in: subject count and length, tokens this system can actually fill, and sources that exist in the catalogue or the crawl. Drafts cannot be promoted past `draft` because validation (M12) does not exist yet. Multi-tone variants and regenerate-with-feedback deferred to R2; SMS and WhatsApp copy is R3."
     },
     {
       "id": "M11",

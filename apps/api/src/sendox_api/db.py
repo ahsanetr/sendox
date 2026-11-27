@@ -171,3 +171,28 @@ def session_role(session: Session) -> tuple[str, bool]:
         text("SELECT current_user, (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)")
     ).one()
     return str(row[0]), bool(row[1])
+
+
+def checkpoint(session: Session, settings: Settings) -> None:
+    """Commit mid-session without losing the tenant context.
+
+    `SET LOCAL ROLE` and `set_config(..., is_local=true)` are both scoped to the
+    **transaction**, which is what stops a pooled connection carrying one
+    request's context into the next. The cost is that an ordinary
+    `session.commit()` inside a `tenant_session` silently drops both: the role
+    reverts and `app.current_tenant_id` goes empty, so the next statement is
+    either unfiltered or — if the policy is doing its job — matches nothing at
+    all. The symptom is a baffling `StaleDataError: expected to update 1 row(s);
+    0 were matched` on a row that is plainly there.
+
+    Anything that must survive the caller's later rollback has to commit early,
+    and generation does: the prompt log is written before the model is called so
+    a crash still leaves a record of the attempt. Use this instead of
+    `session.commit()` for that, and the context is reasserted immediately after
+    the new transaction opens.
+    """
+    tenant_id = current_tenant(session)
+    user_id = current_user_id(session)
+    session.commit()
+    _assume_app_role(session, settings)
+    _set_context(session, tenant_id=tenant_id, user_id=user_id)

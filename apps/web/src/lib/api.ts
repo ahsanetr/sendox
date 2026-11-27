@@ -535,3 +535,122 @@ export const restoreBrandAnalysis = (workspaceId: string, version: number) =>
     `/workspaces/${workspaceId}/brand/analysis/${version}/restore`,
     { method: "POST" },
   );
+
+/* ------------------------------------------------------------------ messages
+ *
+ * What the Copywriting Agent wrote (M10), and the prompt that produced it (M8).
+ * `*_preview` fields are the copy with every personalisation token resolved to
+ * its fallback — the version worth reviewing, because it is what the part of
+ * the list we know least about receives.
+ */
+
+export type MessageWarning = string;
+
+export type MessageSummary = {
+  id: string;
+  status: "draft" | "validating" | "needs_review" | "approved" | "rejected" | "failed";
+  channel: "email" | "sms" | "whatsapp";
+  goal: string;
+  subject: string | null;
+  subject_count: number;
+  warnings: MessageWarning[];
+  model: string;
+  generated_at: string | null;
+};
+
+export type MessageBody = {
+  hook: string;
+  value: string;
+  proof: string;
+  close: string;
+};
+
+export type MessageDetail = MessageSummary & {
+  subject_variants: string[];
+  subject_previews: string[];
+  preheader: string;
+  preheader_preview: string;
+  body: MessageBody;
+  body_preview: MessageBody;
+  cta: { label: string; url: string | null };
+  tokens_used: string[];
+  sources: string[];
+  notes: string;
+  prompt_log_id: string | null;
+};
+
+export type PersonalisationToken = {
+  name: string;
+  describes: string;
+  example: string;
+  suggested_fallback: string;
+  write_as: string;
+};
+
+export type PromptTemplateInfo = {
+  id: string;
+  version: number;
+  purpose: string;
+  slots: string[];
+};
+
+export type MessageList = {
+  ready: boolean;
+  tokens: PersonalisationToken[];
+  templates: PromptTemplateInfo[];
+  messages: MessageSummary[];
+};
+
+export type RetrievedChunk = {
+  id: string;
+  similarity: number;
+  source: string;
+  kind: string | null;
+};
+
+export type PromptRecord = {
+  id: string;
+  agent: string;
+  template: { id: string; version: number };
+  status: string;
+  error: string | null;
+  attempts: number;
+  system: string;
+  prompt: string;
+  response: string;
+  model: string;
+  tokens: { estimated: number; budget: number | null; input: number; output: number };
+  latency_ms: number;
+  retrieval: {
+    query: string;
+    threshold: number;
+    considered: number;
+    kept: number;
+    below_threshold: number;
+    duplicate_sources: number;
+    knowledge_base_empty: boolean;
+    chunks: RetrievedChunk[];
+  };
+  trimmed: RetrievedChunk[];
+  started_at: string | null;
+  finished_at: string | null;
+};
+
+export const getMessages = (workspaceId: string) =>
+  request<MessageList>(`/workspaces/${workspaceId}/messages`);
+
+export const getMessage = (workspaceId: string, messageId: string) =>
+  request<MessageDetail>(`/workspaces/${workspaceId}/messages/${messageId}`);
+
+export const getMessagePrompt = (workspaceId: string, messageId: string) =>
+  request<PromptRecord>(`/workspaces/${workspaceId}/messages/${messageId}/prompt`);
+
+export const writeMessage = (
+  workspaceId: string,
+  goal: string,
+  productTitles: string[] = [],
+) =>
+  request<MessageDetail>(`/workspaces/${workspaceId}/messages`, {
+    method: "POST",
+    body: JSON.stringify({ goal, product_titles: productTitles }),
+  });

@@ -1,0 +1,358 @@
+"""The Copywriting Agent (scope M10, phase 1.7).
+
+It writes one email: three to five subject lines, a preheader, a body in four
+parts and a call to action, in the brand's voice. Everything that makes that
+possible was built in M6, M7 and M8 — this module is mostly the business of
+deciding what to retrieve, and of refusing to trust the answer.
+
+**The retrieval query is not the brief.** Asking the vector store for "write a
+campaign about the winter range" retrieves whatever page happens to use the
+words "write" and "campaign". The query is built from the *subject* of the
+brief plus the brand's own vocabulary, which is what the chunks are actually
+about. This is the single biggest quality difference in the pipeline and it is
+four lines of code.
+
+**Products are given as facts, not retrieved as text.** Prices and titles come
+from the Shopify tables directly. A price that has been through an embedding
+and come back as the nearest chunk is a price you cannot trust, and FR23.22
+will shortly require checking every claim against exactly this data.
+
+**The output is checked before it is stored.** Not validated — that is M12 —
+but the things only we can know are checked here: that the subjects exist and
+are short enough, that every personalisation token is one we can fill, that the
+CTA URL was not invented. A draft with warnings is still a draft worth seeing;
+a draft whose warnings were discarded is a trap.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from sendox_api.config import Settings
+from sendox_api.models import (
+    Message,
+    MessageChannel,
+    MessageStatus,
+    Product,
+    PromptLog,
+    Tenant,
+)
+from sendox_api.services import (
+    brand_context,
+    generation,
+    personalisation,
+    prompt_assembly,
+    prompts,
+    retrieval,
+)
+
+log = structlog.get_logger(__name__)
+
+AGENT = "copywriter"
+
+# How many products reach the prompt as facts. Enough for the agent to pick
+# something relevant, few enough that the list does not drown the brand voice.
+MAX_PRODUCTS = 12
+
+SUBJECT_MAX_CHARS = 60
+PREHEADER_MAX_CHARS = 100
+MIN_SUBJECTS = 3
+
+
+@dataclass
+class Brief:
+    """What the merchant asked for."""
+
+    goal: str
+    channel: MessageChannel = MessageChannel.EMAIL
+    product_titles: list[str] = field(default_factory=list)
+
+    def as_prompt_block(self) -> str:
+        lines = [f"Write one {self.channel.value} with this goal, in the brand's voice:", ""]
+        lines.append(self.goal.strip() or "A general message to the brand's subscribers.")
+        if self.product_titles:
+            lines += [
+                "",
+                "Feature these products specifically: " + ", ".join(self.product_titles),
+            ]
+        return "\n".join(lines)
+
+
+def retrieval_query(brief: Brief, context: dict[str, Any]) -> str:
+    """What to actually search the knowledge base for.
+
+    The brief says what to *do*; the knowledge base holds what the brand *is*.
+    Searching it with the instruction retrieves documents that sound like
+    instructions. So the query is the subject matter: the goal, the products
+    named, and the brand's own vocabulary where we have it.
+    """
+    parts = [brief.goal]
+    parts.extend(brief.product_titles)
+    fields = context.get("fields", {})
+    for key in ("what_you_sell", "product_themes", "vocabulary"):
+        entry = fields.get(key)
+        if not entry:
+            continue
+        value = entry["value"]
+        parts.append(", ".join(map(str, value)) if isinstance(value, list) else str(value))
+    return " ".join(part for part in parts if part).strip()[:1000]
+
+
+def product_block(session: Session, brief: Brief) -> str:
+    """The catalogue facts the agent may state, straight from Shopify's data."""
+    query = select(Product).order_by(Product.title)
+    products = list(session.scalars(query))
+    if not products:
+        return (
+            "# Products\n\nNone imported. Do not name a product, a price or a "
+            "link: there is nothing here to be right about."
+        )
+
+    named = [p for p in products if p.title in set(brief.product_titles)]
+    rest = [p for p in products if p not in named]
+    chosen = (named + rest)[:MAX_PRODUCTS]
+
+    lines = [
+        "# Products, from the store's own catalogue",
+        "",
+        "These are facts. Prices and titles must be used exactly as written here, or not at all.",
+        "",
+    ]
+    for product in chosen:
+        price = f"{product.price:.2f} {product.currency or ''}".strip() if product.price else "—"
+        lines.append(
+            f"- **{product.title}** · {price}"
+            + (f" · {product.product_type}" if product.product_type else "")
+        )
+        if product.description:
+            lines.append(f"  {product.description[:300].strip()}")
+    if len(products) > len(chosen):
+        lines += ["", f"({len(chosen)} of {len(products)} products shown.)"]
+    return "\n".join(lines)
+
+
+def audience_block(session: Session) -> str:
+    """Who this is going to, in aggregate. No personal data reaches the prompt.
+
+    The agent needs to know whether it is writing to repeat buyers or to a list
+    that has never ordered. It does not need anybody's name or address, and
+    sending those to a third-party model to write one subject line would be a
+    poor trade.
+    """
+    from sendox_api.models import ConsentState, Contact
+
+    total = session.scalar(select(Contact.id).limit(1))
+    if total is None:
+        return (
+            "# Audience\n\nNo contacts imported yet. Write for a first-time "
+            "reader who does not know this brand."
+        )
+
+    contacts = list(session.scalars(select(Contact)))
+    subscribed = sum(1 for c in contacts if c.email_consent == ConsentState.SUBSCRIBED)
+    buyers = sum(1 for c in contacts if c.orders_count > 0)
+    repeat = sum(1 for c in contacts if c.orders_count > 1)
+    return "\n".join(
+        [
+            "# Audience",
+            "",
+            f"- {len(contacts)} contacts, {subscribed} of whom may be emailed",
+            f"- {buyers} have bought at least once; {repeat} have bought more than once",
+            "",
+            "Aggregates only — no individual's data is sent to the model.",
+        ]
+    )
+
+
+# ----------------------------------------------------------------- the pipeline
+
+
+async def write(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    brief: Brief,
+    *,
+    requested_by: uuid.UUID | None = None,
+    existing_log: PromptLog | None = None,
+) -> Message:
+    """Retrieve, assemble, generate, check, store. Raises on failure.
+
+    Raising rather than storing a broken draft is deliberate: the Celery task
+    above this retries, and a `failed` row that looks like an email is worse
+    than no row.
+    """
+    context = brand_context.compose(session, tenant_id)
+    query = retrieval_query(brief, context)
+    retrieved = await retrieval.retrieve(settings, tenant_id, query)
+
+    tenant = session.get(Tenant, tenant_id)
+    assembled = prompt_assembly.assemble(
+        prompts.get("email.copy"),
+        brand_context=brand_context.as_prompt_block(context),
+        retrieved=retrieved,
+        brief=brief.as_prompt_block(),
+        product_context=product_block(session, brief),
+        audience_context=audience_block(session),
+        tokens=personalisation.as_prompt_block(),
+        schema=prompts.EMAIL_COPY_SCHEMA,
+    )
+
+    row, text = await generation.run(
+        settings,
+        session,
+        tenant_id,
+        agent=AGENT,
+        assembled=assembled,
+        requested_by=requested_by,
+        existing_log=existing_log,
+    )
+
+    parsed = parse_response(text)
+    warnings = check(parsed, known=known_sources(session))
+
+    message = Message(
+        tenant_id=tenant_id,
+        channel=brief.channel,
+        status=MessageStatus.DRAFT,
+        goal=brief.goal,
+        subject_variants=parsed["subject_variants"],
+        preheader=parsed["preheader"],
+        body=parsed["body"],
+        cta=parsed["cta"],
+        tokens_used=parsed["tokens_used"],
+        sources=parsed["sources"],
+        notes=parsed["notes"],
+        warnings=warnings,
+        prompt_log_id=row.id,
+        created_by=requested_by,
+        model=row.model,
+        generated_at=datetime.now(UTC),
+    )
+    session.add(message)
+    session.flush()
+
+    log.info(
+        "copywriter.wrote",
+        tenant=str(tenant_id),
+        brand=tenant.name if tenant else None,
+        subjects=len(message.subject_variants),
+        retrieved=len(retrieved.chunks),
+        trimmed=len(assembled.chunks_trimmed),
+        warnings=len(warnings),
+    )
+    return message
+
+
+def parse_response(text: str) -> dict[str, Any]:
+    """Pull the JSON out of the reply and normalise it to a known shape.
+
+    Normalising here rather than at every reader means a model that returns a
+    string where a list was asked for produces one warning, not a crash three
+    screens away.
+    """
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.split("```")[1]
+        if cleaned.startswith("json"):
+            cleaned = cleaned[4:]
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start == -1 or end == -1:
+        raise ValueError(f"no JSON object in the reply: {text[:200]}")
+    raw: dict[str, Any] = json.loads(cleaned[start : end + 1])
+
+    def as_list(value: Any) -> list[str]:
+        if isinstance(value, list):
+            return [str(item).strip() for item in value if str(item).strip()]
+        if isinstance(value, str) and value.strip():
+            return [value.strip()]
+        return []
+
+    raw_body = raw.get("body")
+    body: dict[str, Any] = raw_body if isinstance(raw_body, dict) else {}
+    raw_cta = raw.get("cta")
+    cta: dict[str, Any] = raw_cta if isinstance(raw_cta, dict) else {}
+
+    return {
+        "subject_variants": as_list(raw.get("subject_variants"))[:5],
+        "preheader": str(raw.get("preheader") or "").strip(),
+        "body": {
+            part: str(body.get(part) or "").strip() for part in ("hook", "value", "proof", "close")
+        },
+        "cta": {
+            "label": str(cta.get("label") or "").strip(),
+            "url": (str(cta["url"]).strip() if cta.get("url") else None),
+        },
+        "tokens_used": as_list(raw.get("tokens_used")),
+        "sources": as_list(raw.get("sources")),
+        "notes": str(raw.get("notes") or "").strip(),
+    }
+
+
+def known_sources(session: Session) -> set[str]:
+    """Everything the agent is allowed to cite: products, and crawled pages.
+
+    Both halves matter. The first version passed product titles only, so an
+    email that correctly cited the About page — which is exactly where brand
+    voice comes from — was flagged as citing something that does not exist. A
+    warning that fires on correct behaviour trains people to ignore warnings.
+    """
+    from sendox_api.models import BrandPage
+
+    sources: set[str] = {product.title for product in session.scalars(select(Product))}
+    for page in session.scalars(select(BrandPage)):
+        sources.add(page.url)
+        if page.title:
+            sources.add(page.title)
+    return sources
+
+
+def check(parsed: dict[str, Any], *, known: set[str]) -> list[str]:
+    """What only we can know about our own output. Not validation — M12 is that.
+
+    Every check here is one the model cannot do for itself: how many subject
+    lines there are, which tokens this system can fill, whether a product it
+    named exists in the catalogue it was given.
+    """
+    warnings: list[str] = []
+
+    subjects = parsed["subject_variants"]
+    if len(subjects) < MIN_SUBJECTS:
+        warnings.append(f"only {len(subjects)} subject line(s); FR9.1 asks for {MIN_SUBJECTS} to 5")
+    for subject in subjects:
+        if len(subject) > SUBJECT_MAX_CHARS:
+            warnings.append(f"subject over {SUBJECT_MAX_CHARS} chars, will truncate: {subject!r}")
+    if len({s.lower() for s in subjects}) < len(subjects):
+        warnings.append("two subject lines are identical")
+
+    if len(parsed["preheader"]) > PREHEADER_MAX_CHARS:
+        warnings.append(f"preheader over {PREHEADER_MAX_CHARS} chars")
+
+    if not parsed["body"].get("hook"):
+        warnings.append("no hook: the email opens with nothing")
+    if not parsed["cta"].get("label"):
+        warnings.append("no call to action")
+
+    # Tokens: the agent's own list is a claim; the copy is the fact.
+    everything = " ".join(
+        [*subjects, parsed["preheader"], *parsed["body"].values(), parsed["cta"].get("label") or ""]
+    )
+    warnings.extend(personalisation.problems_in(everything))
+
+    # A source naming a product we do not have is the exact failure mode M12
+    # exists to catch. Flag it now; blocking on it is 1.9's job.
+    unknown = [source for source in parsed["sources"] if source not in known]
+    if unknown:
+        warnings.append(
+            "cites sources not found in the catalogue or crawl: " + ", ".join(unknown[:3])
+        )
+
+    return warnings

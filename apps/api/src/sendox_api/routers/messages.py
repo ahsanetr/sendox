@@ -1,0 +1,214 @@
+"""Generated messages, and the prompts behind them (scope M8, M10).
+
+Two kinds of endpoint, and the second is the point of the first. `/messages`
+serves the drafts a merchant reads; `/messages/{id}/prompt` serves the exact
+text the model was given to write one. FR23.20 asks for the log; this makes it
+reachable from the thing it explains, which is the only way anybody looks at a
+log.
+
+Generation is synchronous here and queued in the worker (`sendox.write_message`)
+when the caller asks for it. Both paths exist on purpose: a merchant pressing
+"write it" wants to watch it happen, and the model takes ten to thirty seconds,
+which is inside what a request can hold. The queued path is what FR23.21 needs
+— when the model is unavailable the work waits rather than failing.
+"""
+
+import uuid
+from typing import Any
+
+import structlog
+from fastapi import APIRouter, HTTPException, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from sendox_api.clients import claude
+from sendox_api.db import tenant_session
+from sendox_api.dependencies import SettingsDep, Workspace
+from sendox_api.models import MemberRole, Message, MessageChannel, PromptLog
+from sendox_api.services import copywriter, generation, personalisation, prompts
+from sendox_api.services.copywriter import Brief
+from sendox_api.services.errors import InsufficientRole
+from sendox_api.services.prompt_assembly import ContextTooLarge
+
+log = structlog.get_logger(__name__)
+
+router = APIRouter(prefix="/workspaces/{workspace_id}/messages", tags=["messages"])
+
+
+class WriteIn(BaseModel):
+    goal: str = Field(min_length=3, max_length=2000)
+    product_titles: list[str] = Field(default_factory=list, max_length=10)
+    # When true the work is queued and the caller polls. The default is to wait,
+    # because a merchant who pressed a button wants to see the result.
+    queue: bool = False
+
+
+def _require_editor(workspace: Workspace, action: str) -> None:
+    try:
+        workspace.require(MemberRole.EDITOR)
+    except InsufficientRole as exc:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail=f"{action} requires the {exc.required} role; you are {exc.actual}",
+        ) from exc
+
+
+def _summary(message: Message) -> dict[str, Any]:
+    """A draft as the list shows it: enough to choose one, not the whole email."""
+    return {
+        "id": str(message.id),
+        "status": message.status.value,
+        "channel": message.channel.value,
+        "goal": message.goal,
+        "subject": message.subject_variants[0] if message.subject_variants else None,
+        "subject_count": len(message.subject_variants),
+        "warnings": message.warnings,
+        "model": message.model,
+        "generated_at": message.generated_at.isoformat() if message.generated_at else None,
+    }
+
+
+def _detail(message: Message) -> dict[str, Any]:
+    """The whole draft, with the copy shown as a reader would see it.
+
+    `preview` is the version with every token resolved to its fallback — the
+    one worth reviewing, because it is what the part of the list we know least
+    about receives.
+    """
+    rendered = {part: personalisation.preview(text) for part, text in (message.body or {}).items()}
+    return {
+        **_summary(message),
+        "subject_variants": message.subject_variants,
+        "subject_previews": [personalisation.preview(s) for s in message.subject_variants],
+        "preheader": message.preheader,
+        "preheader_preview": personalisation.preview(message.preheader),
+        "body": message.body,
+        "body_preview": rendered,
+        "cta": message.cta,
+        "tokens_used": message.tokens_used,
+        "sources": message.sources,
+        "notes": message.notes,
+        "prompt_log_id": str(message.prompt_log_id) if message.prompt_log_id else None,
+    }
+
+
+@router.get("", summary="Drafts the Copywriting Agent has written")
+async def list_messages(workspace: Workspace, settings: SettingsDep) -> dict[str, Any]:
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        rows = list(session.scalars(select(Message).order_by(Message.created_at.desc())))
+        return {
+            "ready": claude.is_configured(settings),
+            "tokens": personalisation.catalogue(),
+            "templates": prompts.catalogue(),
+            "messages": [_summary(row) for row in rows],
+        }
+
+
+@router.post("", status_code=status.HTTP_201_CREATED, summary="Write a new draft")
+async def write_message(
+    payload: WriteIn, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    _require_editor(workspace, "writing a message")
+
+    if not claude.is_configured(settings):
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="ANTHROPIC_API_KEY is not set, so nothing can be written yet.",
+        )
+
+    if payload.queue:
+        from sendox_api.tasks import write_message as task
+
+        task.delay(
+            str(workspace.tenant_id),
+            payload.goal,
+            payload.product_titles,
+            str(workspace.user_id),
+        )
+        return {"status": "queued"}
+
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        try:
+            message = await copywriter.write(
+                settings,
+                session,
+                workspace.tenant_id,
+                Brief(
+                    goal=payload.goal,
+                    channel=MessageChannel.EMAIL,
+                    product_titles=payload.product_titles,
+                ),
+                requested_by=workspace.user_id,
+            )
+        except generation.GenerationUnavailable as exc:
+            # The attempt is already logged; tell the caller to use the queue
+            # rather than pretending the failure was theirs.
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"the model is unavailable: {exc}. Try again, or queue it.",
+            ) from exc
+        except ContextTooLarge as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY,
+                detail=f"the model did not return a usable message: {exc}",
+            ) from exc
+        return _detail(message)
+
+
+@router.get("/{message_id}", summary="One draft, in full")
+async def read_message(
+    message_id: uuid.UUID, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        message = session.get(Message, message_id)
+        if message is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such message")
+        return _detail(message)
+
+
+@router.get("/{message_id}/prompt", summary="Exactly what the model was given")
+async def read_prompt(
+    message_id: uuid.UUID, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    """The M8 exit criterion: every generation has a stored, inspectable prompt."""
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        message = session.get(Message, message_id)
+        if message is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such message")
+        if message.prompt_log_id is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="this message has no prompt log")
+        row = session.get(PromptLog, message.prompt_log_id)
+        if row is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="the prompt log was removed")
+        return _prompt_detail(row)
+
+
+def _prompt_detail(row: PromptLog) -> dict[str, Any]:
+    assembly = row.assembly or {}
+    retrieval_log = assembly.get("retrieval", {})
+    return {
+        "id": str(row.id),
+        "agent": row.agent,
+        "template": assembly.get("template")
+        or {"id": row.template_id, "version": row.template_version},
+        "status": row.status.value,
+        "error": row.error,
+        "attempts": row.attempts,
+        "system": row.system,
+        "prompt": row.prompt,
+        "response": row.response,
+        "model": row.model,
+        "tokens": {
+            "estimated": row.estimated_tokens,
+            "budget": assembly.get("budget"),
+            "input": row.input_tokens,
+            "output": row.output_tokens,
+        },
+        "latency_ms": row.latency_ms,
+        "retrieval": retrieval_log,
+        "trimmed": assembly.get("trimmed", []),
+        "started_at": row.started_at.isoformat() if row.started_at else None,
+        "finished_at": row.finished_at.isoformat() if row.finished_at else None,
+    }

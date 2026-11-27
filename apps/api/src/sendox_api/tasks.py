@@ -238,3 +238,89 @@ def analyse_brand(self: Any, tenant_id: str) -> dict[str, Any]:
     except Exception as exc:
         log.error("brand_analysis.failed", tenant=tenant_id, error=str(exc))
         raise self.retry(exc=exc, countdown=30) from exc
+
+
+@celery_app.task(name="sendox.write_message", bind=True, max_retries=3)
+def write_message(
+    self: Any,
+    tenant_id: str,
+    goal: str,
+    product_titles: list[str] | None = None,
+    requested_by: str | None = None,
+    prompt_log_id: str | None = None,
+) -> dict[str, Any]:
+    """Have the Copywriting Agent draft one email (M10, phase 1.7).
+
+    In a worker because FR23.21 requires that an unavailable model means the
+    request waits rather than fails. Retries reuse the prompt log row from the
+    first attempt — `prompt_log_id` is threaded through so the log shows one
+    generation that took three goes, not three generations that failed once.
+    """
+    import asyncio
+    import uuid as _uuid
+
+    from sendox_api.db import tenant_session
+    from sendox_api.models import MessageChannel, PromptLog
+    from sendox_api.services import copywriter, generation
+    from sendox_api.services.copywriter import Brief
+
+    settings = get_settings()
+    tenant = _uuid.UUID(tenant_id)
+
+    async def run() -> dict[str, Any]:
+        with tenant_session(settings, tenant) as session:
+            existing = session.get(PromptLog, _uuid.UUID(prompt_log_id)) if prompt_log_id else None
+            message = await copywriter.write(
+                settings,
+                session,
+                tenant,
+                Brief(
+                    goal=goal,
+                    channel=MessageChannel.EMAIL,
+                    product_titles=list(product_titles or []),
+                ),
+                requested_by=_uuid.UUID(requested_by) if requested_by else None,
+                existing_log=existing,
+            )
+            return {
+                "status": "ok",
+                "message_id": str(message.id),
+                "subjects": len(message.subject_variants),
+                "warnings": message.warnings,
+                "model": message.model,
+            }
+
+    try:
+        return asyncio.run(run())
+    except generation.GenerationUnavailable as exc:
+        # The model, not us. Wait and try again with the same log row.
+        log.warning("copywriter.unavailable", tenant=tenant_id, error=str(exc))
+        if self.request.retries >= self.max_retries:
+            _abandon(tenant, prompt_log_id, str(exc))
+            raise
+        raise self.retry(exc=exc, countdown=30 * (self.request.retries + 1)) from exc
+    except Exception as exc:
+        log.error("copywriter.failed", tenant=tenant_id, error=str(exc))
+        _abandon(tenant, prompt_log_id, str(exc))
+        raise
+
+
+def _abandon(tenant: Any, prompt_log_id: str | None, error: str) -> None:
+    """Close out a prompt log that will never run again.
+
+    A row left saying `retrying` after the last retry is a lie the dashboard
+    would go on repeating.
+    """
+    if not prompt_log_id:
+        return
+    import uuid as _uuid
+
+    from sendox_api.db import tenant_session
+    from sendox_api.models import PromptLog
+    from sendox_api.services import generation
+
+    settings = get_settings()
+    with tenant_session(settings, tenant) as session:
+        row = session.get(PromptLog, _uuid.UUID(prompt_log_id))
+        if row is not None:
+            generation.give_up(settings, session, row, error)
