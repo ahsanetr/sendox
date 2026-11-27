@@ -263,7 +263,7 @@ export function MessageStudio() {
         )}
       </div>
 
-      <div className="flex flex-wrap items-start gap-4">
+      <div className="stagger flex flex-wrap items-start gap-4">
         <section
           aria-label="Drafts"
           className="panel min-w-0 flex-[1_1_15rem] overflow-hidden"
@@ -284,7 +284,7 @@ export function MessageStudio() {
                     type="button"
                     aria-pressed={selected?.id === message.id}
                     onClick={() => void open(message.id)}
-                    className={`flex w-full cursor-pointer flex-col gap-1 px-4 py-3 text-left transition-colors duration-200 ${
+                    className={`lift flex w-full cursor-pointer flex-col gap-1 px-4 py-3 text-left ${
                       selected?.id === message.id ? "bg-primary-soft" : "hover:bg-surface-sunken"
                     }`}
                   >
@@ -606,7 +606,7 @@ function Rail({
   return (
     <aside
       aria-label="Checks and sources"
-      className="flex min-w-0 flex-[1_1_18rem] flex-col gap-4"
+      className="stagger flex min-w-0 flex-[1_1_18rem] flex-col gap-4"
       style={{ maxWidth: "24rem" }}
     >
       {/* First in the rail, because it answers the reviewer's first question.
@@ -737,7 +737,7 @@ function PromptPanel({ record, onClose }: { record: PromptRecord; onClose: () =>
           <ul className="flex flex-col gap-1.5">
             {retrieval.chunks.map((chunk) => (
               <li key={chunk.id} className="flex items-baseline gap-2 text-xs">
-                <span className="tabular font-semibold text-primary-strong">
+                <span className="tabular font-semibold text-primary-soft-foreground">
                   {chunk.similarity.toFixed(2)}
                 </span>
                 <span className="truncate text-subtle-foreground">{chunk.source}</span>
@@ -1081,8 +1081,12 @@ function FindingRow({ finding }: { finding: ValidationFinding }) {
       <Icon className={`mt-0.5 size-4 shrink-0 ${tone}`} aria-hidden />
       <div className="min-w-0">
         <p className="text-[0.8125rem] leading-snug font-medium">{finding.summary}</p>
+        {/* The quote is a sentence from the email, not a machine value.
+            Monospace made the brand's own copy look like a stack trace; mono
+            is for ids, hex codes and DNS records, never for something a
+            person wrote. Set apart by a rule and italics instead. */}
         {finding.quote && (
-          <p className="mt-0.5 truncate font-mono text-xs text-subtle-foreground">
+          <p className="mt-1 border-l-2 border-attention/40 pl-2.5 text-xs leading-relaxed text-subtle-foreground italic">
             “{finding.quote}”
           </p>
         )}
@@ -1125,7 +1129,7 @@ function Confidence({ validation }: { validation: ValidationDetail }) {
               className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"
             >
               <span
-                className="block h-full rounded-full bg-primary"
+                className="meter-fill block h-full rounded-full bg-primary"
                 style={{ width: `${Math.round(score * 100)}%` }}
               />
             </span>
@@ -1215,7 +1219,7 @@ function DispatchPanel({
 
       <span aria-hidden className="mt-2 block h-1.5 overflow-hidden rounded-full bg-muted">
         <span
-          className="block h-full rounded-full bg-primary transition-[width] duration-500"
+          className={`meter-fill block h-full rounded-full ${live ? "in-flight" : "bg-primary"}`}
           style={{ width: `${percent}%` }}
         />
       </span>

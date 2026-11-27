@@ -80,7 +80,7 @@ export function EmptyState({
   return (
     <div className="panel flex flex-col items-center px-8 py-12 text-center">
       <div className="grid size-12 place-items-center rounded-xl bg-primary-soft">
-        <Icon className="size-5 text-primary-strong" aria-hidden strokeWidth={2} />
+        <Icon className="size-5 text-primary-soft-foreground" aria-hidden strokeWidth={2} />
       </div>
       <p className="mt-4 font-semibold">{headline}</p>
       <p className="mt-1.5 max-w-sm leading-relaxed text-muted-foreground">{body}</p>

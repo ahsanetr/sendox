@@ -72,7 +72,7 @@ export default function ContactsPage() {
                       <span className="flex items-center gap-2.5">
                         <span
                           aria-hidden
-                          className="grid size-8 shrink-0 place-items-center rounded-full bg-primary-soft text-xs font-semibold text-primary-deep"
+                          className="grid size-8 shrink-0 place-items-center rounded-full bg-primary-soft text-xs font-semibold text-primary-soft-foreground"
                         >
                           {contactInitials(contact.name, contact.email)}
                         </span>

@@ -100,7 +100,7 @@ export function Sidebar() {
                   }}
                   className={`block w-full cursor-pointer truncate px-3 py-2.5 text-left text-[0.8125rem] transition-colors duration-200 hover:bg-surface-sunken ${
                     workspace.id === activeWorkspace?.id
-                      ? "font-semibold text-primary-strong"
+                      ? "font-semibold text-primary-soft-foreground"
                       : "text-subtle-foreground"
                   }`}
                 >

@@ -344,7 +344,7 @@ function ToneChoice({
               onClick={() => onChange(tone.value)}
               className={`flex cursor-pointer items-start gap-3 rounded-md border px-4 py-3 text-left transition-colors duration-200 active:scale-[0.995] ${
                 selected
-                  ? "border-primary bg-primary-soft text-primary-strong"
+                  ? "border-primary bg-primary-soft text-primary-soft-foreground"
                   : "border-border bg-card hover:border-muted-foreground/40"
               }`}
             >
