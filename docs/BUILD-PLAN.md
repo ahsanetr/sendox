@@ -119,11 +119,11 @@ the dev dashboard at `localhost:3000` — that, not this table, is the source of
 | # | Phase | Exit criteria |
 |---|---|---|
 | 0.1 | ✅ Monorepo + docker-compose + CI | `docker compose up` boots all services; CI green |
-| 0.2 | DB foundation: Alembic, `tenants`/`users`, RLS policies | a test proves cross-tenant reads fail |
-| 0.3 | Next.js shell + API client + auth (NextAuth credentials → FastAPI, JWT verified server-side) | log in, see a page with tenant-scoped data from FastAPI |
+| 0.2 | ✅ DB foundation: Alembic, `tenants`/`users`, RLS policies | a test proves cross-tenant reads fail |
+| 0.3 | ✅ Next.js shell + API client + auth (NextAuth credentials → FastAPI, JWT verified server-side) | log in, see a page with tenant-scoped data from FastAPI |
 | 0.4 | ✅ Celery worker + beat wired end to end | job enqueued from API, executed, result visible in UI |
 | 0.5 | ✅ Anthropic + Chroma clients | vector store working end to end; Claude awaits an API key |
-| 0.6 | Every §3 long-lead item filed | SES request submitted, dev store seeded, `.env.example` complete |
+| 0.6 | ◐ Every §3 long-lead item filed | SES request submitted, dev store seeded, `.env.example` complete — **still in the SES sandbox; production access not yet requested** |
 
 **0.1 verified in full.** `make up` boots all eight services healthy, `/health/ready` returns 200
 with every backing service ok, Mailpit serves on 8025, and a Celery task round-trips through Redis
@@ -137,14 +137,18 @@ with every backing service ok, Mailpit serves on 8025, and a Celery task round-t
 
 Modules: M1, M3, M4 (partial), M5, M6, M7, M8, M10, M11, M12, M16, M17, M18 (partial), M13 (minimal)
 
+**Markers:** ✅ done and verified · ◐ partly done, with what is missing named in the exit
+criteria · no marker, not started. `sendox.online/progress` is generated from this table, so
+a marker changed here is the public page changed.
+
 | # | Phase | Wks | Exit criteria |
 |---|---|---|---|
-| 1.1 | **M1** Auth, workspaces, roles, team invites, audit log | 2 | two users, two workspaces, role enforced at API *and* UI |
-| 1.2 | **M3** Shopify OAuth + encrypted token store + bulk import (customers, orders, products) | 2 | dev store connected, 1k+ records imported, rate limits handled |
-| 1.3 | **M5** Contact + behavioral event schema, timeline, tags, CSV import | 1.5 | contact detail page shows a real purchase timeline |
+| 1.1 | ✅ **M1** Auth, workspaces, roles, team invites, audit log | 2 | two users, two workspaces, role enforced at API *and* UI |
+| 1.2 | ✅ **M3** Shopify OAuth + encrypted token store + bulk import (customers, orders, products) | 2 | dev store connected, 1k+ records imported, rate limits handled |
+| 1.3 | ◐ **M5** Contact + behavioral event schema, timeline, tags, CSV import | 1.5 | contact detail page shows a real purchase timeline — **schema and Shopify-sourced contacts exist; no detail page, no tags UI, no CSV import** |
 | 1.3b | ✅ **Product UI foundation** — app shell, design system, screens rebuilt | 1 | inserted on request: every later module lands in the real product rather than a dev panel |
-| 1.4 | **M6** Onboarding wizard (5 questions + assets) + sitemap crawler + product/About parser → S3 | 2.5 | run against dev store; extracted text and images inspectable |
-| 1.5 | **M7** Chunk → embed → Chroma with metadata + knowledge-base inspector UI | 1.5 | user can see what the AI "learned"; versioned |
+| 1.4 | ✅ **M6** Onboarding wizard (5 questions + assets) + sitemap crawler + product/About parser → S3 | 2.5 | run against dev store; extracted text and images inspectable |
+| 1.5 | ✅ **M7** Chunk → embed → Chroma with metadata + knowledge-base inspector UI | 1.5 | user can see what the AI "learned"; versioned |
 | 1.6 | ✅ **M8** RAG retrieval + prompt template library + assembly + token budget + prompt logging | 1.5 | every generation has a stored, inspectable prompt |
 | 1.7 | ✅ **M10** Copywriting Agent: 3 subject variants, preheader, body, CTA, personalization tokens | 2 | output is recognisably in the dev store's voice |
 | 1.8 | ✅ **M11** Design Agent: **3** MJML layouts + brand styling + product blocks + preview pane | 2 | HTML renders correctly in Gmail and Apple Mail |

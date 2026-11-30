@@ -26,6 +26,15 @@ export function AppFrame({ children }: { children: ReactNode }) {
   const { me, loading, refresh } = useSession();
   const pathname = usePathname();
 
+  // Public pages, returned before the session is even consulted. /progress is
+  // meant for people who have no account and never will — a supervisor, an
+  // examiner — and the API behind `loading` is a laptop on a tunnel. Waiting
+  // on it would show them "Loading…" for as long as the fetch takes to fail,
+  // which is precisely when the page matters most.
+  if (pathname === "/progress") {
+    return <>{children}</>;
+  }
+
   if (loading) {
     return (
       <div className="grid min-h-screen place-items-center">
@@ -89,7 +98,10 @@ export function AppFrame({ children }: { children: ReactNode }) {
   );
 }
 
-function userInitials(fullName: string | null | undefined, email: string): string {
+function userInitials(
+  fullName: string | null | undefined,
+  email: string,
+): string {
   const source = fullName?.trim() || email;
   const words = source.split(/[\s.@_-]+/).filter(Boolean);
   if (words.length === 0) return "?";

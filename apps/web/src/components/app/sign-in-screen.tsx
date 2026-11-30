@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, MailCheck, Send } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 
 import { login, register, verifyEmail } from "@/lib/api";
@@ -94,8 +95,8 @@ export function SignInScreen() {
             Your store’s marketing, planned and written by AI. Approved by you.
           </h1>
           <p className="text-base leading-relaxed text-brand-deep-muted">
-            Connect Shopify and Sendox learns your voice, drafts the campaigns worth
-            sending, and waits for your approval before anything goes out.
+            Connect Shopify and Sendox learns your voice, drafts the campaigns
+            worth sending, and waits for your approval before anything goes out.
           </p>
         </div>
 
@@ -116,13 +117,21 @@ export function SignInScreen() {
                   aria-hidden
                 />
               </span>
-              <span className="leading-relaxed text-brand-deep-muted">{line}</span>
+              <span className="leading-relaxed text-brand-deep-muted">
+                {line}
+              </span>
             </li>
           ))}
         </ul>
 
         <p className="text-xs text-brand-deep-muted/70">
-          Final year project · COMSATS University Islamabad
+          Final year project · COMSATS University Islamabad ·{" "}
+          <Link
+            href="/progress"
+            className="underline underline-offset-2 hover:text-brand-deep-foreground"
+          >
+            Progress
+          </Link>
         </p>
       </section>
 
@@ -132,7 +141,11 @@ export function SignInScreen() {
       >
         <div className="flex w-full max-w-[25rem] flex-col gap-[1.375rem]">
           {!pendingToken && (
-            <div role="tablist" aria-label="Account" className="flex gap-1 rounded-[0.625rem] bg-muted p-1">
+            <div
+              role="tablist"
+              aria-label="Account"
+              className="flex gap-1 rounded-[0.625rem] bg-muted p-1"
+            >
               {(
                 [
                   ["signin", "Sign in"],
@@ -160,13 +173,18 @@ export function SignInScreen() {
           {pendingToken ? (
             <div className="flex flex-col items-start gap-4">
               <span className="grid size-12 place-items-center rounded-xl bg-primary-soft">
-                <MailCheck className="size-6 text-primary-soft-foreground" aria-hidden />
+                <MailCheck
+                  className="size-6 text-primary-soft-foreground"
+                  aria-hidden
+                />
               </span>
-              <h2 className="text-2xl font-bold tracking-[-0.02em]">Check your inbox</h2>
+              <h2 className="text-2xl font-bold tracking-[-0.02em]">
+                Check your inbox
+              </h2>
               <p className="leading-relaxed text-subtle-foreground">
-                Your account is created. Confirm your email address to finish — in
-                production this arrives as a link; locally the API hands it straight
-                back, so the button below stands in for the email.
+                Your account is created. Confirm your email address to finish —
+                in production this arrives as a link; locally the API hands it
+                straight back, so the button below stands in for the email.
               </p>
               {error && <ErrorNote>{error}</ErrorNote>}
               <button
@@ -244,7 +262,9 @@ export function SignInScreen() {
                   id="signin-password"
                   type="password"
                   required
-                  autoComplete={mode === "signup" ? "new-password" : "current-password"}
+                  autoComplete={
+                    mode === "signup" ? "new-password" : "current-password"
+                  }
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   className={FIELD}
@@ -267,8 +287,16 @@ export function SignInScreen() {
                 </Labelled>
               )}
 
-              <button type="submit" disabled={busy} className={`mt-1 ${PRIMARY}`}>
-                {busy ? "Working…" : mode === "signup" ? "Create account" : "Sign in"}
+              <button
+                type="submit"
+                disabled={busy}
+                className={`mt-1 ${PRIMARY}`}
+              >
+                {busy
+                  ? "Working…"
+                  : mode === "signup"
+                    ? "Create account"
+                    : "Sign in"}
               </button>
             </form>
           )}
