@@ -42,6 +42,8 @@ import {
   writeMessage,
 } from "@/lib/api";
 import { useSession } from "@/lib/session";
+
+import { WritingProgress } from "./writing-progress";
 import { usePolledResource } from "@/lib/use-polled-resource";
 import { Button, EmptyState, Pill } from "@/components/app/primitives";
 
@@ -261,11 +263,15 @@ export function MessageStudio() {
             {busy ? "Writing…" : "Write a draft"}
           </Button>
         </div>
-        <p className="mt-1.5 text-xs text-muted-foreground">
-          The agent reads your brand answers, what it learned from your
-          storefront and your catalogue, then writes. It takes about fifteen
-          seconds.
-        </p>
+        {busy ? (
+          <WritingProgress />
+        ) : (
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            The agent reads your brand answers, what it learned from your
+            storefront and your catalogue, then writes. It takes about half a
+            minute.
+          </p>
+        )}
         {list?.ready === false && (
           <p className="mt-3 rounded-lg bg-attention-soft px-3 py-2 text-[0.8125rem] text-attention-soft-foreground">
             No Anthropic API key is configured, so nothing can be written yet.
