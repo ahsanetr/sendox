@@ -487,6 +487,118 @@ export const saveBrandProfile = (
     { method: "PUT", body: JSON.stringify(patch) },
   );
 
+// ---------------------------------------------------------------- brand kit
+
+export type KitPalette = {
+  primary: string;
+  on_primary: string;
+  on_primary_muted: string;
+  on_primary_faint: string;
+  text: string;
+  body: string;
+  muted: string;
+  faint: string;
+  bg: string;
+  canvas: string;
+  tile: string;
+  sale: string;
+  was: string;
+  swatch_border: string;
+  button_bg: string;
+  button_text: string;
+};
+
+export type KitType = {
+  family: string;
+  fallback: string;
+  google_href: string | null;
+  heading_family: string | null;
+  heading_fallback: string | null;
+  heading_google_href: string | null;
+  heading_italic: boolean;
+  heading_tracking: string;
+  hero_size: string;
+  hero_size_mobile: string;
+  hero_line_height: string;
+  hero_tracking: string;
+  heading_size: string;
+  heading_line_height: string;
+  body_size: string;
+  body_line_height: string;
+  meta_size: string;
+  eyebrow_size: string;
+  eyebrow_tracking: string;
+};
+
+export type KitButton = {
+  radius: string;
+  inner_padding: string;
+  font_size: string;
+  font_weight: string;
+  letter_spacing: string;
+  uppercase: boolean;
+  closing_radius: string;
+  closing_inner_padding: string;
+};
+
+export type KitUsp = { lead: string; detail: string; glyph: string };
+export type KitFooterLink = { label: string; url: string };
+
+/** Every value an email block is allowed to read. Mirrors `design/kit.py`. */
+export type BrandKit = {
+  name: string;
+  logo_url: string | null;
+  logo_on_dark_url: string | null;
+  logo_width: string;
+  site_url: string;
+  colors: KitPalette;
+  type: KitType;
+  button: KitButton;
+  announcement: string;
+  usps: KitUsp[];
+  footer_links: KitFooterLink[];
+  footer_note: string;
+  legal: string;
+  swatch_map: Record<string, string>;
+  voice: string;
+};
+
+/** Sparse: only what a person changed. */
+export type BrandKitOverrides = Partial<
+  Omit<BrandKit, "colors" | "type" | "button">
+> & {
+  colors?: Partial<KitPalette>;
+  type?: Partial<KitType>;
+  button?: Partial<KitButton>;
+};
+
+/** The merged kit, and the two layers it was merged from. */
+export type BrandKitLayers = {
+  kit: BrandKit;
+  derived: BrandKit;
+  overrides: BrandKitOverrides;
+};
+
+export const getBrandKit = (workspaceId: string) =>
+  request<BrandKitLayers>(`/workspaces/${workspaceId}/brand/kit`);
+
+/** `reset` names overrides to forget, as `colors.sale` or `announcement`. */
+export const saveBrandKit = (
+  workspaceId: string,
+  overrides: Record<string, unknown>,
+  reset: string[],
+) =>
+  request<BrandKitLayers>(`/workspaces/${workspaceId}/brand/kit`, {
+    method: "PATCH",
+    body: JSON.stringify({ overrides, reset }),
+  });
+
+/** Re-derive from the storefront. A merchant's own changes survive it. */
+export const refreshBrandKit = (workspaceId: string) =>
+  request<BrandKitLayers>(`/workspaces/${workspaceId}/brand/kit/refresh`, {
+    method: "POST",
+  });
+
 export const getBrandPages = (workspaceId: string) =>
   request<BrandPages>(`/workspaces/${workspaceId}/brand/pages`);
 

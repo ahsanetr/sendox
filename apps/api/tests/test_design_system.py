@@ -409,3 +409,57 @@ def test_no_button_wraps_and_nothing_overflows_a_phone(settings: Settings, tmp_p
         timeout=180,
     )
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+# ------------------------------------------------- the guidelines screen
+
+
+def test_a_colour_that_is_not_a_hex_is_refused() -> None:
+    """These go straight into MJML attributes, where a typo is dropped in
+    silence and an email goes out with a band missing its colour."""
+    with pytest.raises(ValueError, match="not a hex colour"):
+        Palette(primary="#12345")
+    with pytest.raises(ValueError, match="not a hex colour"):
+        derive.apply_overrides(reference_kits.LOUVERA, {"colors": {"sale": "red"}})
+
+
+def test_a_colour_is_stored_in_one_spelling() -> None:
+    """A colour picker hands back upper case and a person types three digits."""
+    palette = Palette(primary="#ABC", sale="1F3A2E")
+    assert palette.primary == "#aabbcc"
+    assert palette.sale == "#1f3a2e"
+
+
+def test_headings_share_the_body_family_until_a_brand_says_otherwise() -> None:
+    """The markup for every existing kit must not change by this existing."""
+    kit = reference_kits.LOUVERA
+    assert kit.type.heading_stack is None
+    assert "font-family" not in blocks._heading(kit, "Hello", kit.colors.text)
+
+
+def test_a_heading_family_reaches_the_headings_and_the_head() -> None:
+    kit = derive.apply_overrides(
+        reference_kits.LOUVERA,
+        {
+            "type": {
+                "heading_family": "Lora",
+                "heading_fallback": "Georgia, serif",
+                "heading_google_href": "https://fonts.googleapis.com/css2?family=Lora",
+            }
+        },
+    )
+    assert "Lora, Georgia, serif" in blocks._heading(kit, "Hello", kit.colors.text)
+    head = renderer.head(references.LOUVERA_FARSDAG, kit)
+    assert 'name="Lora"' in head and 'name="Inter"' in head
+    # The body copy is still the body family.
+    assert f'<mj-all font-family="{kit.type.stack}"' in head.replace("&#x27;", "'")
+
+
+def test_forgetting_an_override_leaves_the_others_and_no_empty_group() -> None:
+    overrides = {"colors": {"sale": "#123456", "tile": "#eeeeee"}, "announcement": "Hi"}
+    derive._forget(overrides, "colors.sale")
+    assert overrides == {"colors": {"tile": "#eeeeee"}, "announcement": "Hi"}
+    derive._forget(overrides, "colors.tile")
+    derive._forget(overrides, "announcement")
+    derive._forget(overrides, "colors.never_set")
+    assert overrides == {}

@@ -243,19 +243,53 @@ def load(session: Session, tenant_id: uuid.UUID, *, refresh: bool = False) -> Br
     return apply_overrides(base, row.overrides)
 
 
-def set_overrides(session: Session, tenant_id: uuid.UUID, overrides: dict[str, Any]) -> BrandKit:
+def _forget(overrides: dict[str, Any], path: str) -> None:
+    """Drop one override, named as `colors.sale` or `announcement`.
+
+    An emptied group is removed too. Left behind, `{"colors": {}}` is harmless
+    to the merge and wrong to anyone counting what a person has changed.
+    """
+    group, _, leaf = path.partition(".")
+    if not leaf:
+        overrides.pop(group, None)
+        return
+    nested = overrides.get(group)
+    if isinstance(nested, dict):
+        nested.pop(leaf, None)
+        if not nested:
+            overrides.pop(group, None)
+
+
+def set_overrides(
+    session: Session,
+    tenant_id: uuid.UUID,
+    overrides: dict[str, Any],
+    reset: list[str] | None = None,
+) -> BrandKit:
     """Record what a person changed, and return the merged kit.
 
     Validated by merging before storing: an override that cannot produce a
     valid kit is rejected now rather than at the next render, when the person
     who typed it is no longer looking.
+
+    `reset` names overrides to forget, so the derived value shows through
+    again. Writing the derived value back as an override would look the same
+    today and be wrong after the next crawl: the field would stay pinned to
+    what we used to think, with a person's name on the decision.
     """
     row = session.scalars(select(BrandKitRow)).one_or_none()
     if row is None:
         load(session, tenant_id)
         row = session.scalars(select(BrandKitRow)).one()
 
-    merged = {**row.overrides}
+    # Copied a level down, because the nested groups are updated in place
+    # below and `row.overrides` must stay untouched until validation passes.
+    merged: dict[str, Any] = {
+        key: dict(value) if isinstance(value, dict) else value
+        for key, value in row.overrides.items()
+    }
+    for path in reset or []:
+        _forget(merged, path)
     for key, value in overrides.items():
         if isinstance(value, dict) and isinstance(merged.get(key), dict):
             merged[key].update(value)
@@ -265,7 +299,12 @@ def set_overrides(session: Session, tenant_id: uuid.UUID, overrides: dict[str, A
     kit = apply_overrides(BrandKit.model_validate(row.derived), merged)
     row.overrides = merged
     session.flush()
-    log.info("brand_kit.overridden", tenant=str(tenant_id), fields=sorted(overrides))
+    log.info(
+        "brand_kit.overridden",
+        tenant=str(tenant_id),
+        fields=sorted(overrides),
+        reset=sorted(reset or []),
+    )
     return kit
 
 
@@ -275,4 +314,7 @@ def layers(session: Session, tenant_id: uuid.UUID) -> tuple[dict[str, Any], dict
     row = session.scalars(select(BrandKitRow)).one_or_none()
     if row is None:
         return derive(session, tenant_id).model_dump(), {}
-    return dict(row.derived), dict(row.overrides)
+    # Through the model rather than straight off the row: a kit derived before
+    # a token existed has no entry for it, and a screen comparing "what we
+    # worked out" with "what you have" would read the gap as a change.
+    return BrandKit.model_validate(row.derived).model_dump(), dict(row.overrides)

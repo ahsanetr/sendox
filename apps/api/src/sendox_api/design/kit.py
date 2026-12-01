@@ -17,7 +17,11 @@ Values and spacing are taken from `louvera-jul.mjml`, which is the reference
 build the plan names as the quality bar.
 """
 
-from pydantic import BaseModel, Field
+import re
+
+from pydantic import BaseModel, Field, field_validator
+
+_HEX = re.compile(r"#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
 
 
 class Palette(BaseModel):
@@ -53,6 +57,27 @@ class Palette(BaseModel):
     button_bg: str = "#000000"
     button_text: str = "#ffffff"
 
+    @field_validator("*", mode="before")
+    @classmethod
+    def _hex(cls, value: object) -> object:
+        """Every colour is a six-digit hex, and anything else is refused.
+
+        These values are written straight into MJML attributes. `red` or
+        `rgb(…)` compiles in some clients and not in Outlook, and a typo such
+        as `#12345` compiles nowhere and is silently dropped — so an email
+        goes out with one band missing its colour and nothing says why. A
+        guidelines form is exactly where a half-typed value comes from.
+        """
+        if not isinstance(value, str):
+            return value
+        match = _HEX.fullmatch(value.strip())
+        if not match:
+            raise ValueError(f"{value!r} is not a hex colour like #1f3a2e")
+        digits = match.group(1).lower()
+        if len(digits) == 3:
+            digits = "".join(ch * 2 for ch in digits)
+        return f"#{digits}"
+
 
 class Typography(BaseModel):
     """One family, one scale.
@@ -69,6 +94,13 @@ class Typography(BaseModel):
         "https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400;0,500;0,600;1,400;1,500"
         "&display=swap"
     )
+
+    # A second family for headings, for the brand that sets a serif headline
+    # over sans body copy. None means "the same as the body", which is what
+    # every kit was before this existed and what the reference designs use.
+    heading_family: str | None = None
+    heading_fallback: str | None = None
+    heading_google_href: str | None = None
 
     # Headings in italic is Louvera's signature and Bosant's opposite, so it
     # is a token rather than a choice a block makes.
@@ -94,6 +126,17 @@ class Typography(BaseModel):
     @property
     def stack(self) -> str:
         return f"{self.family}, {self.fallback}"
+
+    @property
+    def heading_stack(self) -> str | None:
+        """The headings' own stack, or None when they share the body's.
+
+        None rather than a copy of `stack`, so a block adds no attribute at
+        all for the common case and the markup stays what it always was.
+        """
+        if not self.heading_family or self.heading_family == self.family:
+            return None
+        return f"{self.heading_family}, {self.heading_fallback or self.fallback}"
 
 
 class ButtonStyle(BaseModel):

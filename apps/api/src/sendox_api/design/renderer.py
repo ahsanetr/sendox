@@ -68,6 +68,11 @@ def head(spec: EmailSpec, kit: BrandKit) -> str:
         if kit.type.google_href
         else ""
     )
+    if kit.type.heading_stack and kit.type.heading_family and kit.type.heading_google_href:
+        font += (
+            f'<mj-font name="{esc(kit.type.heading_family)}"'
+            f' href="{esc(kit.type.heading_google_href)}" />'
+        )
     return f"""<mj-head>
     <mj-title>{esc(spec.title)}</mj-title>
     <mj-preview>{esc(spec.preview)}</mj-preview>

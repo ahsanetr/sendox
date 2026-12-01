@@ -287,6 +287,9 @@ class KitOverridesIn(BaseModel):
     """A sparse patch. Only the fields a person actually changed."""
 
     overrides: dict[str, Any] = Field(default_factory=dict)
+    # Overrides to forget, as `colors.sale` or `announcement`, so the value
+    # read from the storefront shows through again.
+    reset: list[str] = Field(default_factory=list, max_length=200)
 
 
 @router.get("/kit", summary="The brand kit: what we derived and what you changed")
@@ -303,7 +306,8 @@ async def refresh_kit(workspace: Workspace, settings: SettingsDep) -> dict[str, 
     _require_editor(workspace, "refreshing the brand kit")
     with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
         kit = derive.load(session, workspace.tenant_id, refresh=True)
-        return {"kit": kit.model_dump()}
+        derived, overrides = derive.layers(session, workspace.tenant_id)
+        return {"kit": kit.model_dump(), "derived": derived, "overrides": overrides}
 
 
 @router.patch("/kit", summary="Override part of the brand kit")
@@ -313,12 +317,15 @@ async def patch_kit(
     _require_editor(workspace, "editing the brand kit")
     try:
         with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
-            kit = derive.set_overrides(session, workspace.tenant_id, payload.overrides)
+            kit = derive.set_overrides(
+                session, workspace.tenant_id, payload.overrides, payload.reset
+            )
             body = kit.model_dump()
+            derived, overrides = derive.layers(session, workspace.tenant_id)
     except ValidationError as exc:
         # Rejected now rather than at the next render, when whoever typed it
-        # is no longer looking at the form.
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc).split("\n")[0]
-        ) from exc
-    return {"kit": body}
+        # is no longer looking at the form. The last line is the reason; the
+        # first is only the model's name.
+        reason = str(exc).strip().splitlines()[-1].strip()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail=reason) from exc
+    return {"kit": body, "derived": derived, "overrides": overrides}

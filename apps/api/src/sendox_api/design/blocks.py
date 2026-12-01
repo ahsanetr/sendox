@@ -94,12 +94,22 @@ def _eyebrow(kit: BrandKit, text: str, colour: str, padding: str = "0 0 14px") -
     )
 
 
+def _heading_font(kit: BrandKit) -> str:
+    """The headings' own family, as an attribute, when the brand has one.
+
+    Empty for a brand whose headings share the body family, so those emails
+    inherit from `mj-all` exactly as before.
+    """
+    stack = kit.type.heading_stack
+    return f' font-family="{esc(stack)}"' if stack else ""
+
+
 def _heading(kit: BrandKit, text: str, colour: str, padding: str = "0 0 16px") -> str:
     """The section heading. Italic or not is the brand's, never the block's."""
     italic = ' font-style="italic"' if kit.type.heading_italic else ""
     return (
         f'<mj-text font-size="{kit.type.heading_size}"'
-        f' line-height="{kit.type.heading_line_height}"{italic}'
+        f' line-height="{kit.type.heading_line_height}"{italic}{_heading_font(kit)}'
         f' letter-spacing="{kit.type.heading_tracking}" color="{colour}"'
         f' align="center" padding="{padding}">{esc(text)}</mj-text>'
     )
@@ -177,7 +187,7 @@ def hero_overlay(section: HeroOverlay, kit: BrandKit, _: list[Resolved]) -> str:
          background-height="{section.height}" background-url="{esc(section.image_url)}"
          background-color="{backdrop}" padding="{padding}" vertical-align="top">
   {_eyebrow(kit, section.eyebrow, kit.colors.on_primary)}
-  <mj-text css-class="hero-h1" color="{kit.colors.on_primary}"
+  <mj-text css-class="hero-h1" color="{kit.colors.on_primary}"{_heading_font(kit)}
            font-size="{kit.type.hero_size}" line-height="{kit.type.hero_line_height}"
            letter-spacing="{kit.type.hero_tracking}" align="center" padding="0 0 16px">
     {esc(section.headline)}
@@ -318,7 +328,7 @@ def dark_banner_cta(section: DarkBannerCta, kit: BrandKit, _: list[Resolved]) ->
     italic = ' font-style="italic"' if kit.type.heading_italic else ""
     parts.append(
         f'<mj-text font-size="{kit.type.heading_size}"'
-        f' line-height="{kit.type.heading_line_height}"{italic}'
+        f' line-height="{kit.type.heading_line_height}"{italic}{_heading_font(kit)}'
         f' letter-spacing="{kit.type.heading_tracking}" color="{kit.colors.on_primary}"'
         f' align="center" padding="0 0 14px">{esc(section.headline)}</mj-text>'
     )
@@ -502,7 +512,7 @@ def product_feature(section: ProductFeature, kit: BrandKit, products: list[Resol
     transform = "uppercase" if kit.button.uppercase else "none"
     words = (
         f'<mj-column width="48%" vertical-align="middle" padding="{pad}">'
-        f'<mj-text font-size="22px"{italic} letter-spacing="-0.6px"'
+        f'<mj-text font-size="22px"{italic}{_heading_font(kit)} letter-spacing="-0.6px"'
         f' color="{kit.colors.text}" align="left" padding="16px 0 10px">'
         f"{esc(section.heading or product.title)}</mj-text>"
         f'<mj-text font-size="{kit.type.meta_size}" color="{kit.colors.muted}"'
