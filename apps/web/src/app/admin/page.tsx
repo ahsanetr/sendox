@@ -1,11 +1,21 @@
 "use client";
 
-import { Pencil, ShieldAlert, Trash2, Upload } from "lucide-react";
+import {
+  Maximize2,
+  Pencil,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import {
   addTemplateDesign,
+  deleteAdminTemplate,
   deleteAdminTenant,
+  rereadTemplate,
   putAdminTemplate,
   getAdminTemplates,
   getAdminTenants,
@@ -212,36 +222,52 @@ function TemplateRow({
   onChanged: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
-  async function upload(file: File | undefined) {
-    if (!file) return;
-    setBusy(true);
+  async function run(label: string, work: () => Promise<unknown>) {
+    setBusy(label);
     setProblem(null);
     try {
-      await uploadTemplateImage(template.slug, file);
+      await work();
       onChanged();
     } catch (cause) {
       setProblem(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   return (
     <li className="panel flex gap-3 rounded-xl p-3">
-      <span className="h-20 w-14 shrink-0 overflow-hidden rounded-md bg-surface-sunken">
-        {template.image_url && (
-          // eslint-disable-next-line @next/next/no-img-element
+      {/* The thumbnail is the link to the full design. An email screenshot is
+          ten times taller than it is wide, so a 56px crop shows the logo and
+          nothing else — the only useful way to look at one is full size. */}
+      {template.image_url ? (
+        <a
+          href={template.image_url}
+          target="_blank"
+          rel="noreferrer"
+          title="Open the full design"
+          className="group relative h-20 w-14 shrink-0 overflow-hidden rounded-md bg-surface-sunken"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={template.image_url}
-            alt=""
+            alt={`${template.name} design`}
             className="h-full w-full object-cover object-top"
           />
-        )}
-      </span>
+          <span className="absolute inset-0 grid place-items-center bg-foreground/0 text-transparent transition group-hover:bg-foreground/55 group-hover:text-white">
+            <Maximize2 className="size-4" aria-hidden />
+          </span>
+        </a>
+      ) : (
+        <span className="grid h-20 w-14 shrink-0 place-items-center rounded-md bg-surface-sunken text-[0.625rem] text-muted-foreground">
+          none
+        </span>
+      )}
 
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         {editing ? (
@@ -269,35 +295,122 @@ function TemplateRow({
                 {problem}
               </p>
             )}
-            <div className="mt-auto flex flex-wrap gap-2">
-              <input
-                ref={input}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif"
-                className="hidden"
-                onChange={(event) => void upload(event.target.files?.[0])}
-              />
-              <Button
-                variant="quiet"
-                onClick={() => input.current?.click()}
-                disabled={busy}
-              >
-                <Upload className="mr-1.5 size-3.5" aria-hidden />
-                {busy
-                  ? "Uploading…"
-                  : template.image_url
-                    ? "Replace"
-                    : "Upload"}
-              </Button>
-              <Button variant="quiet" onClick={() => setEditing(true)}>
-                <Pencil className="mr-1.5 size-3.5" aria-hidden />
-                Edit
-              </Button>
-            </div>
+
+            <input
+              ref={input}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file)
+                  void run("replace", () =>
+                    uploadTemplateImage(template.slug, file),
+                  );
+                event.target.value = "";
+              }}
+            />
+
+            {confirming ? (
+              <div className="mt-auto flex flex-wrap items-center gap-2">
+                <span className="text-xs text-subtle-foreground">
+                  Delete {template.name}?
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void run("delete", () => deleteAdminTemplate(template.slug))
+                  }
+                  disabled={busy !== null}
+                  className="cursor-pointer rounded-md bg-destructive-soft px-2.5 py-1 text-xs font-semibold text-destructive-soft-foreground disabled:opacity-50"
+                >
+                  {busy === "delete" ? "Deleting…" : "Delete"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirming(false)}
+                  className="cursor-pointer text-xs text-muted-foreground hover:text-foreground"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <div className="mt-auto flex flex-wrap gap-1">
+                <Action
+                  icon={Upload}
+                  label={template.image_url ? "Replace" : "Upload"}
+                  busy={busy === "replace"}
+                  disabled={busy !== null}
+                  onClick={() => input.current?.click()}
+                />
+                {template.image_url && (
+                  <Action
+                    icon={Sparkles}
+                    label="Re-read"
+                    title="Describe this design again from the picture"
+                    busy={busy === "reread"}
+                    disabled={busy !== null}
+                    onClick={() =>
+                      void run("reread", () => rereadTemplate(template.slug))
+                    }
+                  />
+                )}
+                <Action
+                  icon={Pencil}
+                  label="Edit"
+                  disabled={busy !== null}
+                  onClick={() => setEditing(true)}
+                />
+                <Action
+                  icon={Trash2}
+                  label="Delete"
+                  destructive
+                  disabled={busy !== null}
+                  onClick={() => setConfirming(true)}
+                />
+              </div>
+            )}
           </>
         )}
       </div>
     </li>
+  );
+}
+
+/** One card action. Small, labelled, and never icon-only — a row of bare
+ *  glyphs is a quiz, and these four are not guessable from their shapes. */
+function Action({
+  icon: Icon,
+  label,
+  title,
+  busy,
+  disabled,
+  destructive,
+  onClick,
+}: {
+  icon: LucideIcon;
+  label: string;
+  title?: string;
+  busy?: boolean;
+  disabled?: boolean;
+  destructive?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title ?? label}
+      className={`flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+        destructive
+          ? "text-muted-foreground hover:bg-destructive-soft hover:text-destructive-soft-foreground"
+          : "text-subtle-foreground hover:bg-surface-sunken hover:text-foreground"
+      }`}
+    >
+      <Icon className="size-3.5" aria-hidden />
+      {busy ? "…" : label}
+    </button>
   );
 }
 

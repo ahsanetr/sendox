@@ -1224,3 +1224,7 @@ export async function addTemplateDesign(file: File) {
   }
   return body as { template: AdminTemplate; note: string };
 }
+
+/** Re-run the model over an entry's stored design and rewrite its fields. */
+export const rereadTemplate = (slug: string) =>
+  request<AdminTemplate>(`/admin/templates/${slug}/reread`, { method: "POST" });

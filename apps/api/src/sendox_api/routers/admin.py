@@ -12,6 +12,7 @@ SELECT on that table and nothing else — which is the protection working.
 
 import re
 import uuid
+from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -134,6 +135,43 @@ async def put_template(
     return body
 
 
+@router.post("/templates/{slug}/reread", summary="Describe this design again")
+async def reread_template(
+    slug: str, operator: PlatformAdmin, settings: SettingsDep
+) -> dict[str, Any]:
+    """Run the model over the stored design and rewrite the entry.
+
+    A separate action rather than something `replace` does on its own.
+    Replacing a design means two different things: a better export of the
+    same email, where the description is still right and rewriting it would
+    throw away whatever an operator had corrected — and a different email
+    entirely, where the description is now a lie. Only the person holding the
+    file knows which, so they say.
+
+    The slug is kept. It is in URLs and in `sync`, and a re-read is an edit to
+    one entry rather than a new one.
+    """
+    del operator
+    directory = _library_dir(settings)
+    path = next(iter(directory.glob(f"{slug}.*")), None)
+    if path is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, detail="this entry has no stored design to read"
+        )
+
+    media = {v: k for k, v in IMAGE_TYPES.items()}.get(path.suffix, "image/png")
+    try:
+        fields = await templates.analyse(settings, path.read_bytes(), media)
+    except templates.CannotAnalyse as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+    with get_sessionmaker(settings)() as owner:
+        row = templates.upsert(owner, slug, fields)
+        body = _as_dict(row)
+        owner.commit()
+    return body
+
+
 @router.delete("/templates/{slug}", summary="Remove one entry")
 async def remove_template(
     slug: str, operator: PlatformAdmin, settings: SettingsDep
@@ -142,6 +180,12 @@ async def remove_template(
     with get_sessionmaker(settings)() as owner:
         removed = templates.remove(owner, slug)
         owner.commit()
+
+    if removed:
+        # The row is the only thing that referenced the file. Leaving it is
+        # how a library directory fills with pictures of nothing.
+        for stale in _library_dir(settings).glob(f"{slug}.*"):
+            stale.unlink(missing_ok=True)
     if not removed:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such template")
     return {"deleted": True, "slug": slug}
@@ -166,6 +210,32 @@ def _library_dir(settings: SettingsDep) -> Path:
     directory = Path(settings.library_dir)
     directory.mkdir(parents=True, exist_ok=True)
     return directory
+
+
+def _store_design(settings: SettingsDep, slug: str, body: bytes, suffix: str) -> str:
+    """Write a design, replacing whatever that slug had before.
+
+    Two things a naive write gets wrong, and both showed up on the first
+    replace.
+
+    Old files are removed. A slug uploaded as PNG and replaced with WebP left
+    both on disk, and the one not referenced was simply litter nobody would
+    ever look for.
+
+    The URL carries a version. Images are served with a day of cache and sit
+    behind Cloudflare, so a replacement written to the same name keeps
+    serving the old picture to everyone who has seen it — the card looks
+    unchanged and the upload looks broken. Changing the URL is what actually
+    busts a cache; shortening the lifetime only shortens the lie.
+    """
+    directory = _library_dir(settings)
+    for stale in directory.glob(f"{slug}.*"):
+        stale.unlink(missing_ok=True)
+
+    path = directory / f"{slug}{suffix}"
+    path.write_bytes(body)
+    version = sha256(body).hexdigest()[:10]
+    return f"{settings.tracking_origin}/library/{path.name}?v={version}"
 
 
 @router.post(
@@ -217,9 +287,7 @@ async def add_design(
 
     with get_sessionmaker(settings)() as owner:
         slug = templates.slug_for(owner, str(fields["name"]))
-        path = _library_dir(settings) / f"{slug}{suffix}"
-        path.write_bytes(body)
-        fields["image_url"] = f"{settings.tracking_origin}/library/{path.name}"
+        fields["image_url"] = _store_design(settings, slug, body, suffix)
         row = templates.upsert(owner, slug, fields)
         body_out = _as_dict(row)
         owner.commit()
@@ -261,10 +329,7 @@ async def upload_image(
     if not body:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="the file was empty")
 
-    path = _library_dir(settings) / f"{slug}{suffix}"
-    path.write_bytes(body)
-
-    url = f"{settings.tracking_origin}/library/{path.name}"
+    url = _store_design(settings, slug, body, suffix)
     with get_sessionmaker(settings)() as owner:
         templates.upsert(owner, slug, {"image_url": url})
         owner.commit()
