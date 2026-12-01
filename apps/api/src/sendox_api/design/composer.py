@@ -668,6 +668,32 @@ def _coerce(field: Any, value: Any, existing: Any, kit: BrandKit) -> Any:
     return {"label": value, "url": url or kit.site_url or "#"}
 
 
+def _resolve_products_within(value: Any, product_ids: dict[str, str]) -> Any:
+    """Turn catalogue titles into product references, however deep they sit.
+
+    A grouped grid's products live inside its groups, and the model names
+    them the way it names every other product — by title. Without this they
+    arrive as strings where a `ProductRef` belongs and the block fails
+    validation, which reads as the model getting the schema wrong when it
+    was being consistent.
+    """
+    if isinstance(value, list):
+        return [_resolve_products_within(item, product_ids) for item in value]
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for key, inner in value.items():
+            if key == "products" and isinstance(inner, list):
+                out[key] = [
+                    {"product_id": product_ids[t]} if isinstance(t, str) and t in product_ids else t
+                    for t in inner
+                    if not isinstance(t, str) or t in product_ids
+                ]
+            else:
+                out[key] = _resolve_products_within(inner, product_ids)
+        return out
+    return value
+
+
 def _resolve_image(source: str, images: dict[str, str]) -> str:
     """A named image, resolved to a URL the brand owns, or nothing.
 
@@ -742,9 +768,12 @@ def to_spec(
         props: dict[str, Any] = {"block": planned.block}
 
         # Structural decisions first, so a copy slot of the same name wins.
-        for key, value in planned.props.items():
+        # Taken from `props` and from anything the model wrote beside
+        # `block`, because both are places it reasonably puts them.
+        structural = {**(planned.model_extra or {}), **planned.props}
+        for key, value in structural.items():
             if key in fields and key != "block":
-                props[key] = value
+                props[key] = _resolve_products_within(value, product_ids)
 
         for slot in planned.copy_slots:
             value = _slot(filled, index, slot.name)

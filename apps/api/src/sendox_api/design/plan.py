@@ -73,7 +73,14 @@ class PlannedSection(BaseModel):
     # `copy` is the natural name for the slots and is also `BaseModel.copy`,
     # so the field is aliased: the model still returns `"copy"`, and nothing
     # here shadows a method on its own base class.
-    model_config = ConfigDict(populate_by_name=True)
+    #
+    # `extra="allow"` because a model writing a section puts a block's own
+    # field beside `block` and `purpose`, not inside `props` — which is the
+    # natural shape and the one the schema half-invites. Ignoring extras
+    # meant `grouped_product_grid.groups` was produced, silently dropped,
+    # and then reported back as "field required", so the next attempt wrote
+    # it in the same place and the loop could not converge.
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
 
     block: str = Field(..., max_length=40)
     purpose: str = Field(..., max_length=300)

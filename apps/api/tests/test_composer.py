@@ -567,3 +567,55 @@ def test_the_moodboard_text_carries_the_sketch() -> None:
     )
     assert "Picture 1" in text
     assert '"block": "hero_overlay"' in text
+
+
+def test_a_block_field_written_beside_block_is_not_dropped() -> None:
+    """The loop that could not converge.
+
+    A model writing a section puts a block's own field beside `block` and
+    `purpose`, not inside `props`. Pydantic's default ignored it, so
+    `grouped_product_grid.groups` was produced, silently discarded, and
+    reported back as "field required" — and the next attempt wrote it in
+    exactly the same place.
+    """
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {
+                "block": "grouped_product_grid",
+                "purpose": "sort a clearance into decisions",
+                "borrowed_from": {"reference": "a"},
+                "groups": [
+                    {"heading": "Pyjamas", "products": ["One"]},
+                    {"heading": "Sheets", "products": ["Two"]},
+                ],
+            },
+            {"block": "footer", "purpose": "legal", "borrowed_from": {"reference": "b"}},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    spec = composer.to_spec(design, {}, kit(), product_ids={"One": "1", "Two": "2"})
+    groups = spec.sections[0].groups  # type: ignore[union-attr]
+    assert [g.heading for g in groups] == ["Pyjamas", "Sheets"]
+
+
+def test_products_named_by_title_inside_a_group_are_resolved() -> None:
+    """The model names a product the same way everywhere — by its catalogue
+    title. Inside a group that arrived as a string where a reference
+    belongs, which read as the model getting the schema wrong when it was
+    being consistent."""
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {
+                "block": "grouped_product_grid",
+                "purpose": "sort",
+                "props": {"groups": [{"heading": "Black", "products": ["One", "Nope"]}]},
+            },
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    spec = composer.to_spec(design, {}, kit(), product_ids={"One": "1"})
+    refs = spec.sections[0].groups[0].products  # type: ignore[union-attr]
+    assert [r.product_id for r in refs] == ["1"], "and the invented one is dropped"
