@@ -670,11 +670,24 @@ def catalogue(session: Session) -> list[EmailTemplate]:
     )
 
 
+# Every column an operator or an upload may write. `slug` is absent on
+# purpose: it is what a URL carries and what `sync` matches on, so renaming
+# one would both break a link and resurrect the original on the next seed.
+#
+# `kind`, `image_url` and `notes` were missing from this list, which made
+# `upsert` drop them without a word — so every upload stored its file, wrote
+# the row, and left the design invisible and uncategorised. A whitelist that
+# silently discards what it does not recognise is a bad shape; it is kept
+# because the alternative is letting a request set `slug`, but it now covers
+# the full set and the test below pins that against the model.
 EDITABLE = (
     "name",
     "goal",
     "when_to_use",
     "pitfall",
+    "notes",
+    "kind",
+    "image_url",
     "layout_id",
     "subject_examples",
     "structure",

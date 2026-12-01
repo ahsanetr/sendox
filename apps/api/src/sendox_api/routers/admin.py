@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from sendox_api.db import get_sessionmaker, global_session
@@ -266,19 +265,3 @@ async def upload_image(
         owner.commit()
 
     return {"slug": slug, "image_url": url, "bytes": len(body)}
-
-
-@router.get("/library/{filename}", summary="Serve an uploaded design", include_in_schema=False)
-async def serve_image(filename: str, settings: SettingsDep) -> FileResponse:
-    """Public, because these are referenced from an `<img>` in the library.
-
-    The name is matched against a pattern rather than joined and hoped for:
-    `..` in a path segment is how a file server becomes a filesystem browser.
-    """
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,78}\.(png|jpg|webp|gif)", filename):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
-
-    path = _library_dir(settings) / filename
-    if not path.is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
-    return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})

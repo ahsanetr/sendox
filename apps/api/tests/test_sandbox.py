@@ -360,3 +360,40 @@ def test_an_unreachable_shop_keeps_the_address_it_was_given(
 
     monkeypatch.setattr(public_brand.httpx, "AsyncClient", lambda **_: Failing())
     assert asyncio.run(public_brand.canonical_origin("https://shop.test")) == "https://shop.test"
+
+
+def test_every_template_column_is_writable_except_its_slug() -> None:
+    """`upsert` silently drops anything not in EDITABLE, and it was missing
+    `kind`, `image_url` and `notes` — so uploads stored the file, wrote the
+    row, and left the design invisible and uncategorised with no error
+    anywhere. Pinning the list against the model means the next column added
+    cannot repeat it."""
+    from sendox_api.models import EmailTemplate
+    from sendox_api.services.templates import EDITABLE
+
+    managed = {"id", "slug", "created_at", "updated_at"}
+    columns = {c.name for c in EmailTemplate.__table__.columns} - managed
+    assert columns == set(EDITABLE), f"not writable: {sorted(columns - set(EDITABLE))}"
+
+
+def test_upsert_actually_stores_an_image_and_a_kind(settings: Settings) -> None:
+    """The behaviour the missing fields broke, end to end."""
+    from sendox_api.db import get_sessionmaker
+    from sendox_api.services import templates
+
+    try:
+        with get_sessionmaker(settings)() as session:
+            templates.upsert(
+                session,
+                "editable-probe",
+                {"name": "Probe", "kind": "reference", "image_url": "/x.webp", "notes": "anatomy"},
+            )
+            session.commit()
+            row = next(r for r in templates.catalogue(session) if r.slug == "editable-probe")
+            stored = (row.kind, row.image_url, row.notes)
+            templates.remove(session, "editable-probe")
+            session.commit()
+    except sqlalchemy.exc.SQLAlchemyError:
+        pytest.skip("Postgres not running — start it with `make up`")
+
+    assert stored == ("reference", "/x.webp", "anatomy")

@@ -6,17 +6,27 @@ anybody being emailed, and a library of campaign archetypes every workspace
 can read.
 """
 
+import re
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from sendox_api.config import Settings
 from sendox_api.db import global_session, tenant_session
 from sendox_api.dependencies import CurrentUser, SettingsDep, Workspace
 from sendox_api.models import Tenant
 from sendox_api.services import public_brand, sandbox, templates, workspaces
 
 router = APIRouter(tags=["sandbox"])
+
+
+def _library_dir(settings: Settings) -> Path:
+    directory = Path(settings.library_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
 
 
 class TrySandboxIn(BaseModel):
@@ -104,6 +114,27 @@ async def list_templates(user: CurrentUser, settings: SettingsDep) -> dict[str, 
                 for t in templates.catalogue(session)
             ]
         }
+
+
+@router.get("/library/{filename}", summary="Serve an uploaded design", include_in_schema=False)
+async def serve_image(filename: str, settings: SettingsDep) -> FileResponse:
+    """Public, and deliberately not under /admin.
+
+    These are shown on the merchant-facing library page, so an operator-only
+    path would 404 for everybody it is actually for — which it did. The URL
+    written on upload has always been `/library/…` while the route sat behind
+    the admin prefix, so every uploaded design pointed at nothing.
+
+    The name is matched against a pattern rather than joined and hoped for:
+    `..` in a path segment is how a file server becomes a filesystem browser.
+    """
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,78}\.(png|jpg|webp|gif)", filename):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+    path = _library_dir(settings) / filename
+    if not path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
+    return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
 
 
 __all__ = ["router"]
