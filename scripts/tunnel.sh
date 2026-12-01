@@ -64,7 +64,15 @@ fi
 if [ "$NAMED" = "1" ]; then
   URL="https://$HOSTNAME_FROM_ENV"
   say "Named tunnel '$TUNNEL_NAME' -> $URL"
-  nohup cloudflared tunnel run --url http://localhost:8000 "$TUNNEL_NAME" > "$LOG" 2>&1 &
+  # --protocol http2, not the default QUIC. cloudflared reaches Cloudflare's
+  # edge over UDP/7844 by default, and on this network that connection dies
+  # repeatedly: 1504 errors in one log, "datagram manager error: write udp4"
+  # and "failed to accept QUIC stream", with the process still alive and the
+  # hostname serving 530. The failure is invisible from here — the API answers
+  # fine on localhost — so it reads as a browser or DNS problem for hours.
+  # HTTP/2 puts the edge connection on TCP, which this network carries
+  # reliably: 0 errors and 30/30 probes since the switch.
+  nohup cloudflared tunnel run --protocol http2 --url http://localhost:8000 "$TUNNEL_NAME" > "$LOG" 2>&1 &
   # Nothing to parse: the hostname is known in advance, which is the point.
   sleep 3
 else
