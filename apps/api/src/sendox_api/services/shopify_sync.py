@@ -172,6 +172,7 @@ def upsert_product(session: Session, tenant_id: uuid.UUID, raw: dict[str, Any]) 
     product.image_url = product_images.square(
         (images[0].get("src") if images else None) or ((raw.get("image") or {}).get("src"))
     )
+    product.media = product_images.all_media(raw)
     product.tags = [t.strip() for t in str(raw.get("tags") or "").split(",") if t.strip()]
     return product
 

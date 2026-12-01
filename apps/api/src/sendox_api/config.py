@@ -101,6 +101,9 @@ class Settings(BaseSettings):
     # need yet. The column that references them holds a URL, so moving to S3
     # later changes this setting and nothing else.
     library_dir: str = "var/library"
+    # Images we derive rather than fetch: a hero with a gradient burned into
+    # it, because the original had nowhere white type could go.
+    assets_dir: str = "var/assets"
     # Where the seeded reference designs live. They ship with the web app and
     # are served by it, so they are not in `library_dir`, which only holds
     # what an operator uploaded. The composer has to read both or it shows
@@ -168,6 +171,12 @@ class Settings(BaseSettings):
     # AI (wired up in phase 0.5)
     anthropic_api_key: str | None = None
     anthropic_model: str = "claude-sonnet-5"
+    # Cataloguing a photograph is not a reasoning task — "what is this of,
+    # and what does it feel like" — and a workspace has a couple of hundred
+    # of them. The small model costs roughly a tenth as much and is as good
+    # at this, so it is used wherever the job is description rather than
+    # judgement.
+    anthropic_small_model: str = "claude-haiku-4-5-20251001"
     # Only needed for an API key that is not scoped to a workspace
     # (sk-ant-usr-...). Console-issued keys carry their own workspace.
     anthropic_workspace_id: str | None = None

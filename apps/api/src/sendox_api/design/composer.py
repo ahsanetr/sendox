@@ -267,18 +267,52 @@ def blocks_block() -> str:
     return "\n".join(lines)
 
 
-def images_block(images: dict[str, str]) -> str:
-    """The pictures the brand has, by name.
+def images_block(images: dict[str, str], pool: list[Any] | None = None) -> str:
+    """The pictures the brand has, by name, with what each is good for.
 
     Named rather than listed as URLs, because a design asks for "the folded
     towels" and should not have to carry a CDN path around to do it. What it
     names is resolved back to a URL at assembly; anything it names that is
-    not here is dropped rather than rendered as a broken image.
+    not here is rejected rather than rendered as a broken image.
+
+    Shape and brightness are stated because they decide where a picture can
+    go. A hero is a wide band with type over it, and a portrait packshot of
+    a pillowcase makes a very tall one; a bright photograph cannot carry
+    white type at all unless it is darkened first, which is worth the model
+    knowing before it designs around one.
     """
     if not images:
         return "# Pictures available\n\nNone. Design without photography."
-    lines = ["# Pictures available", "", "Name one of these in `image.source`:", ""]
-    lines += [f"- {name}" for name in sorted(images)[:40]]
+
+    facts: dict[str, Any] = {row.name: row for row in (pool or []) if getattr(row, "name", "")}
+    lines = [
+        "# Pictures available",
+        "",
+        "Name one of these exactly, in `image.source`. Never describe a picture "
+        "you would like — if it is not on this list the brand does not have it.",
+        "",
+    ]
+    for name in sorted(images)[:60]:
+        row = facts.get(name)
+        if row is None:
+            lines.append(f"- {name}")
+            continue
+        notes = [row.orientation]
+        if row.orientation == "landscape" and row.width >= 1000:
+            notes.append("wide enough for a hero")
+        elif row.orientation == "portrait":
+            notes.append("tall — poor as a hero, good beside text")
+        notes.append(
+            "already dark enough for white type"
+            if row.text_color == "light"
+            else "bright; it will be darkened if you overlay type"
+        )
+        # What it is a picture of, where that has been catalogued. This is
+        # the line that makes choosing possible at all — without it a
+        # designer is picking between forty filenames.
+        subject = (row.subject or "").strip()
+        described = f"{subject}. " if subject else ""
+        lines.append(f"- {name} — {described}{', '.join(notes)}")
     return "\n".join(lines)
 
 
@@ -734,6 +768,7 @@ async def compose(
     product_context: str = "",
     product_ids: dict[str, str],
     images: dict[str, str] | None = None,
+    asset_pool: list[Any] | None = None,
     requested_by: uuid.UUID | None = None,
     title: str = "",
     preview: str = "",
@@ -758,7 +793,7 @@ async def compose(
     # The designer sees the catalogue *and* what photography exists; the
     # writer sees only the catalogue, because a list of picture names is
     # nothing a sentence is written from.
-    design_context = f"{product_context}\n\n{images_block(images or {})}"
+    design_context = f"{product_context}\n\n{images_block(images or {}, asset_pool)}"
 
     # Only library entries that have a picture. An archetype is a
     # description of a goal — "clear outgoing stock" — and belongs to the

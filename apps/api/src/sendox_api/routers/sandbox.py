@@ -137,4 +137,26 @@ async def serve_image(filename: str, settings: SettingsDep) -> FileResponse:
     return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
 
 
+@router.get("/assets/{filename}", summary="Serve a derived image", include_in_schema=False)
+async def serve_asset(filename: str, settings: SettingsDep) -> FileResponse:
+    """Images we made rather than fetched: a hero with a gradient burned in.
+
+    Served by us because that is the point — the original lives on the
+    merchant's CDN and we cannot write a darkened copy back to it, and a
+    hero whose legibility depends on a CSS overlay is illegible in Outlook.
+
+    Same pattern match as the library route, for the same reason: `..` in a
+    path segment is how a file server becomes a filesystem browser.
+    """
+    if not re.fullmatch(r"(logo-)?[a-f0-9]{8,32}-(top|bottom|dark)\.(jpg|png)", filename):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+    path = Path(settings.assets_dir) / filename
+    if not path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
+    # Content-addressed by the source image's hash, so it can never change
+    # under a given URL and may be cached hard.
+    return FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
 __all__ = ["router"]

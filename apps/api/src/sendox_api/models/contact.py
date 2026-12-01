@@ -147,7 +147,13 @@ class Product(UUIDPrimaryKey, TenantScoped, Timestamps, Base):
     status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     price: Mapped[float | None] = mapped_column(nullable=True)
     currency: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # The featured shot, square-cropped, for a product card.
     image_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    # Every other photograph on the product, uncropped. A product page
+    # usually carries the lifestyle shot — the one on a bed, in a room, with
+    # a person in it — and keeping only the featured image threw away the
+    # only pictures a hero could have used.
+    media: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
 
     def __repr__(self) -> str:

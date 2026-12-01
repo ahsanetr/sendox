@@ -72,6 +72,7 @@ async def complete(
     max_tokens: int = DEFAULT_MAX_TOKENS,
     image: Image | None = None,
     images: Sequence[Image] | None = None,
+    model: str | None = None,
 ) -> Completion:
     """One-shot completion. Agents build the prompt; this just sends it.
 
@@ -106,7 +107,7 @@ async def complete(
 
     try:
         message = await client.messages.create(
-            model=settings.anthropic_model,
+            model=model or settings.anthropic_model,
             max_tokens=max_tokens,
             system=system or "",
             messages=[{"role": "user", "content": content}],

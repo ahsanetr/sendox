@@ -1,0 +1,655 @@
+"""Turning a brand's images into a pool the design agent can name.
+
+The order of work here is set by what each step costs.
+
+**Filtering is free and removes most of the problem.** A storefront's
+markup is full of pictures that are not photography: the logo in the header,
+payment-method icons in the footer, an SVG sprite sheet, a tracking pixel.
+They are small, and smallness is a better test than any filename pattern
+because a theme that calls its logo `header-brand-mark-v2.png` still serves
+it at 180 pixels wide.
+
+**Geometry and luminance are arithmetic** over bytes already downloaded, so
+every surviving image gets them. They also carry the most weight: a hero
+sets white type over a photograph, and the thing between that and
+white-on-white is knowing how bright the picture is in the third where the
+type goes.
+
+**Subject and mood need a model**, so they are tagged lazily, in batches,
+and never twice. The cache key is the image's own bytes, so the same
+photograph at a new URL costs nothing.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+import structlog
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from sendox_api.config import Settings
+from sendox_api.models import BrandAsset
+
+log = structlog.get_logger(__name__)
+
+USER_AGENT = "SendoxBot/0.1 (+https://sendox.online/bot)"
+REQUEST_TIMEOUT = httpx.Timeout(15.0, connect=5.0)
+
+# Below this an image is furniture, not photography. A 600px email column
+# means anything narrower than 400 is being upscaled to fill it, which looks
+# worse than leaving the section out.
+MIN_WIDTH = 400
+MIN_HEIGHT = 200
+
+MAX_IMAGE_BYTES = 12_000_000
+
+# Hamming distance between two perceptual hashes below which two images are
+# the same photograph. 64 bits, so 5 is under 8% of them differing — tight
+# enough that two genuinely different shots of the same bedding survive.
+NEAR_DUPLICATE_BITS = 5
+
+# How much a picture's pixels must vary to be a picture at all. Measured
+# across the pixels themselves rather than across the averages of its
+# thirds: random detail averages to the same value in every third, so
+# comparing band averages threw out exactly the photographs it was meant to
+# keep. Taken between the 5th and 95th percentile so one blown highlight
+# does not vouch for an otherwise blank panel.
+FLAT_SPREAD = 0.06
+
+# Contrast ratio white type needs against the third it sits in. Below this
+# the photograph gets a darkened copy rather than unreadable type.
+MIN_OVERLAY_CONTRAST = 4.5
+
+# Names that are furniture whatever their size. Kept short on purpose: size
+# does the real work, and a long list of patterns is a long list of ways to
+# throw away a brand's best photograph.
+FURNITURE = re.compile(
+    r"(?:^|[/_-])(?:logo|icon|sprite|favicon|badge|payment|visa|mastercard|klarna|vipps"
+    r"|placeholder|spacer|pixel|loader|arrow|chevron)(?:[/_.-]|$)",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class Measured:
+    """Everything arithmetic can say about an image."""
+
+    sha256: str
+    phash: str
+    width: int
+    height: int
+    orientation: str
+    luminance: float
+    luminance_top: float
+    luminance_middle: float
+    luminance_bottom: float
+    safe_text_area: str
+    text_color: str
+    flat: bool
+
+
+# ------------------------------------------------------------- measurement
+
+
+def _relative_luminance(r: float, g: float, b: float) -> float:
+    """WCAG relative luminance, for channels already scaled to 0..1."""
+
+    def channel(value: float) -> float:
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+
+
+def contrast(one: float, two: float) -> float:
+    """Contrast ratio between two relative luminances."""
+    light, dark = max(one, two), min(one, two)
+    return (light + 0.05) / (dark + 0.05)
+
+
+def perceptual_hash(image: object) -> str:
+    """A 64-bit difference hash, as 16 hex characters.
+
+    Difference rather than average: it compares each pixel with its right
+    neighbour, so it survives the brightness and contrast changes a CDN's
+    re-encoding introduces, which an average hash does not.
+    """
+    from PIL import Image as Pillow
+
+    small = image.convert("L").resize((9, 8), Pillow.Resampling.LANCZOS)  # type: ignore[attr-defined]
+    pixels = _pixels(small)
+    bits = 0
+    for row in range(8):
+        for col in range(8):
+            left = pixels[row * 9 + col]
+            right = pixels[row * 9 + col + 1]
+            bits = (bits << 1) | (1 if left > right else 0)
+    return f"{bits:016x}"
+
+
+def hamming(one: str, two: str) -> int:
+    """How many bits differ between two hex hashes."""
+    if not one or not two or len(one) != len(two):
+        return 64
+    return bin(int(one, 16) ^ int(two, 16)).count("1")
+
+
+def _pixels(image: object) -> list[Any]:
+    """Every pixel, under whichever name this Pillow calls it.
+
+    `getdata` is deprecated for removal in Pillow 14 and `get_flattened_data`
+    does not exist before 13, and the pin allows both.
+    """
+    reader = getattr(image, "get_flattened_data", None) or image.getdata  # type: ignore[attr-defined]
+    return list(reader())
+
+
+def measure(data: bytes) -> Measured | None:
+    """Geometry and luminance. None if the bytes are not a readable image."""
+    from PIL import Image as Pillow
+    from PIL import UnidentifiedImageError
+
+    try:
+        image = Pillow.open(io.BytesIO(data))
+        image.load()
+    except (UnidentifiedImageError, OSError, ValueError):
+        return None
+
+    width, height = image.size
+    rgb = image.convert("RGB")
+    # Small enough to be quick, large enough that a third is still a third.
+    rgb.thumbnail((120, 120))
+
+    def band(top: float, bottom: float) -> float:
+        w, h = rgb.size
+        box = rgb.crop((0, int(h * top), w, max(int(h * bottom), int(h * top) + 1)))
+        pixels = _pixels(box)
+        if not pixels:
+            return 0.0
+        return sum(_relative_luminance(r / 255, g / 255, b / 255) for r, g, b in pixels) / len(
+            pixels
+        )
+
+    whole = band(0.0, 1.0)
+    top, middle, bottom = band(0.0, 1 / 3), band(1 / 3, 2 / 3), band(2 / 3, 1.0)
+
+    # Flatness, across the pixels themselves.
+    every = sorted(_relative_luminance(r / 255, g / 255, b / 255) for r, g, b in _pixels(rgb))
+    low = every[int(len(every) * 0.05)] if every else 0.0
+    high = every[int(len(every) * 0.95)] if every else 0.0
+
+    # The darkest third wins, because white type is what the hero block sets
+    # and white needs dark behind it. A third light enough that near-black
+    # type would read is offered as such instead.
+    thirds = {"top": top, "middle": middle, "bottom": bottom}
+    darkest = min(thirds, key=lambda k: thirds[k])
+    lightest = max(thirds, key=lambda k: thirds[k])
+
+    if contrast(1.0, thirds[darkest]) >= MIN_OVERLAY_CONTRAST:
+        safe, colour = darkest, "light"
+    elif contrast(0.0, thirds[lightest]) >= MIN_OVERLAY_CONTRAST:
+        safe, colour = lightest, "dark"
+    else:
+        safe, colour = "none", "light"
+
+    return Measured(
+        sha256=hashlib.sha256(data).hexdigest(),
+        phash=perceptual_hash(image),
+        width=width,
+        height=height,
+        orientation=(
+            "landscape"
+            if width > height * 1.15
+            else "portrait"
+            if height > width * 1.15
+            else "square"
+        ),
+        luminance=round(whole, 4),
+        luminance_top=round(top, 4),
+        luminance_middle=round(middle, 4),
+        luminance_bottom=round(bottom, 4),
+        safe_text_area=safe,
+        text_color=colour,
+        flat=(high - low) < FLAT_SPREAD,
+    )
+
+
+# ---------------------------------------------------------------- filtering
+
+
+def name_from(url: str) -> str:
+    """Something sayable, from a filename nobody wrote to be said."""
+    stem = Path(urlparse(url).path).stem
+    words = re.split(r"[_\-.]+", stem)
+    kept = [w for w in words if w and not w.isdigit() and len(w) < 24]
+    # Shopify appends a uuid to re-uploaded files; it is not part of a name.
+    kept = [w for w in kept if not re.fullmatch(r"[0-9a-f]{8,}", w.lower())]
+    return " ".join(kept[:6]).strip() or stem[:60]
+
+
+def reject_reason(url: str, measured: Measured | None) -> str | None:
+    """Why this image is not photography, or None if it is."""
+    if urlparse(url).path.lower().endswith(".svg"):
+        return "vector, not a photograph"
+    if FURNITURE.search(urlparse(url).path):
+        return "looks like site furniture"
+    if measured is None:
+        return "not a readable image"
+    if measured.width < MIN_WIDTH or measured.height < MIN_HEIGHT:
+        return f"too small ({measured.width}x{measured.height})"
+    if measured.flat:
+        return "a flat colour, not a picture"
+    return None
+
+
+# -------------------------------------------------------------- collecting
+
+
+async def fetch(client: httpx.AsyncClient, url: str) -> bytes | None:
+    try:
+        response = await client.get(url)
+    except httpx.HTTPError:
+        return None
+    if response.status_code != 200:
+        return None
+    content = response.content
+    return content[:MAX_IMAGE_BYTES] if content else None
+
+
+async def collect(
+    session: Session,
+    tenant_id: uuid.UUID,
+    candidates: list[tuple[str, str, str | None, str]],
+) -> dict[str, int]:
+    """Download, measure, filter and store. Returns what happened, by outcome.
+
+    `candidates` are `(url, source, product_id, name)`. Everything already
+    stored for this workspace is skipped by URL before anything is
+    downloaded, so a re-crawl costs almost nothing.
+    """
+    known = list(session.scalars(select(BrandAsset)))
+    known_urls = {row.url for row in known}
+    by_sha = {row.sha256: row for row in known}
+    hashes = [(row.phash, row.sha256) for row in known if row.phash]
+
+    counts = {"kept": 0, "rejected": 0, "duplicate": 0, "unreachable": 0, "skipped": 0}
+
+    async with httpx.AsyncClient(
+        timeout=REQUEST_TIMEOUT, follow_redirects=True, headers={"User-Agent": USER_AGENT}
+    ) as client:
+        for url, source, product_id, name in candidates:
+            if url in known_urls:
+                counts["skipped"] += 1
+                continue
+            known_urls.add(url)
+
+            # Cheap rejections first: no point downloading an SVG sprite.
+            early = reject_reason(url, None)
+            if early and early != "not a readable image":
+                counts["rejected"] += 1
+                continue
+
+            data = await fetch(client, url)
+            if data is None:
+                counts["unreachable"] += 1
+                continue
+
+            measured = measure(data)
+            why = reject_reason(url, measured)
+            if why or measured is None:
+                counts["rejected"] += 1
+                continue
+
+            if measured.sha256 in by_sha:
+                counts["duplicate"] += 1
+                continue
+            if any(hamming(measured.phash, other) <= NEAR_DUPLICATE_BITS for other, _ in hashes):
+                counts["duplicate"] += 1
+                continue
+
+            row = BrandAsset(
+                tenant_id=tenant_id,
+                url=url,
+                source=source,
+                product_id=product_id,
+                name=(name or name_from(url))[:300],
+                sha256=measured.sha256,
+                phash=measured.phash,
+                width=measured.width,
+                height=measured.height,
+                orientation=measured.orientation,
+                luminance=measured.luminance,
+                luminance_top=measured.luminance_top,
+                luminance_middle=measured.luminance_middle,
+                luminance_bottom=measured.luminance_bottom,
+                safe_text_area=measured.safe_text_area,
+                text_color=measured.text_color,
+            )
+            session.add(row)
+            by_sha[measured.sha256] = row
+            hashes.append((measured.phash, measured.sha256))
+            counts["kept"] += 1
+
+    session.flush()
+    log.info("assets.collected", tenant=str(tenant_id), **counts)
+    return counts
+
+
+def usable(session: Session, tenant_id: uuid.UUID) -> list[BrandAsset]:
+    """Every picture this workspace can put in an email."""
+    return list(
+        session.scalars(
+            select(BrandAsset)
+            .where(BrandAsset.rejected.is_(None))
+            .order_by(BrandAsset.source.desc(), BrandAsset.width.desc())
+        )
+    )
+
+
+def store_derived(settings: Settings, name: str, data: bytes) -> str:
+    """Write an image we made, and return the path it is served at."""
+    directory = settings_dir(settings)
+    (directory / name).write_bytes(data)
+    return f"/assets/{name}"
+
+
+def settings_dir(settings: Settings) -> Path:
+    """Where derived images — darkened heroes — are written."""
+    directory = Path(settings.assets_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def candidates(session: Session) -> list[tuple[str, str, str | None, str]]:
+    """Every image this workspace has shown us, as `(url, source, product, name)`.
+
+    Both sources were already in the database and neither was being used.
+    Product media is first because a picture attached to a product is known
+    to be of something the brand sells, and a name taken from the product's
+    title is one a design can actually ask for — where a page image's name
+    has to be guessed from its filename.
+    """
+    from sendox_api.models import BrandPage, Product
+
+    out: list[tuple[str, str, str | None, str]] = []
+    seen: set[str] = set()
+
+    def add(url: str, source: str, product_id: str | None, name: str) -> None:
+        clean = (url or "").strip()
+        if clean.startswith("//"):
+            clean = "https:" + clean
+        if not clean.startswith(("http://", "https://")) or clean in seen:
+            return
+        seen.add(clean)
+        out.append((clean, source, product_id, name))
+
+    for product in session.scalars(select(Product)):
+        for index, url in enumerate(product.media or []):
+            # "Salvie sengesett" for the first, "Salvie sengesett 2" after —
+            # distinct enough to name, obvious enough to mean something.
+            suffix = "" if index == 0 else f" {index + 1}"
+            add(url, "product", product.shopify_product_id, f"{product.title}{suffix}")
+
+    for page in session.scalars(select(BrandPage)):
+        for url in page.images or []:
+            add(url, "page", None, "")
+
+    return out
+
+
+# ------------------------------------------------- making a hero readable
+
+
+# How dark the gradient gets at the very edge of the image, 0 to 1. Enough to
+# carry white type, not so much that the photograph becomes a black bar.
+GRADIENT_STRENGTH = 0.72
+
+# The share of the image the gradient covers, from the chosen edge inward.
+GRADIENT_EXTENT = 0.55
+
+
+def needs_darkening(asset: BrandAsset) -> bool:
+    """Whether white type would be unreadable anywhere on this picture.
+
+    Bosant's photography is bright — 163 of 194 of its images want dark type
+    — and `hero_overlay` sets white. Without this the choice is between an
+    unreadable hero and never using a hero at all.
+    """
+    return asset.text_color != "light"
+
+
+def darken(data: bytes, area: str = "bottom") -> bytes | None:
+    """A copy of the photograph with a gradient burned into one end.
+
+    Burned in rather than layered in CSS because this is email: Outlook
+    ignores a gradient overlay, and a hero whose legibility depends on one
+    is a hero that is illegible for a third of the list.
+    """
+    from PIL import Image as Pillow
+    from PIL import UnidentifiedImageError
+
+    try:
+        image = Pillow.open(io.BytesIO(data)).convert("RGB")
+    except (UnidentifiedImageError, OSError, ValueError):
+        return None
+
+    width, height = image.size
+    # One column of alpha, stretched across the width: a gradient is the
+    # same at every x, so building it a pixel at a time would be the same
+    # arithmetic several thousand times over.
+    column = Pillow.new("L", (1, height), 0)
+    span = max(int(height * GRADIENT_EXTENT), 1)
+    peak = int(255 * GRADIENT_STRENGTH)
+    for step in range(span):
+        # Eased rather than linear, so the photograph fades out instead of
+        # ending at a visible line. `step` counts from the chosen edge
+        # inward, so the darkest pixel is always at the edge.
+        strength = int(peak * (1 - (step / span) ** 1.6))
+        row = step if area == "top" else height - 1 - step
+        column.putpixel((0, row), strength)
+
+    mask = column.resize((width, height))
+    shade = Pillow.new("RGB", (width, height), (0, 0, 0))
+    out = Pillow.composite(shade, image, mask)
+
+    buffer = io.BytesIO()
+    out.save(buffer, format="JPEG", quality=86, optimize=True)
+    return buffer.getvalue()
+
+
+async def darkened_url(
+    settings: Settings, session: Session, asset: BrandAsset, origin: str
+) -> str | None:
+    """The darkened copy's URL, made and cached on first use.
+
+    Keyed by the image's own bytes, so two products sharing a photograph
+    share the copy and a re-crawl never makes it twice.
+    """
+    if asset.darkened_url:
+        return asset.darkened_url
+
+    async with httpx.AsyncClient(
+        timeout=REQUEST_TIMEOUT, follow_redirects=True, headers={"User-Agent": USER_AGENT}
+    ) as client:
+        data = await fetch(client, asset.url)
+    if data is None:
+        return None
+
+    # Bottom unless the picture's own bottom is its brightest third, in
+    # which case the top is the lesser evil.
+    area = "top" if asset.luminance_bottom > asset.luminance_top else "bottom"
+    shaded = darken(data, area)
+    if shaded is None:
+        return None
+
+    directory = settings_dir(settings)
+    name = f"{asset.sha256[:24]}-{area}.jpg"
+    (directory / name).write_bytes(shaded)
+
+    asset.darkened_url = f"{origin}/assets/{name}"
+    asset.meta = {**(asset.meta or {}), "darkened_area": area}
+    session.flush()
+    log.info("assets.darkened", sha=asset.sha256[:12], area=area, bytes=len(shaded))
+    return asset.darkened_url
+
+
+# ------------------------------------------------------ subject and mood
+
+
+# What a thumbnail is scaled to before it is sent. Vision bills by pixels, a
+# photograph's subject is obvious at this size, and 512 on the long edge is
+# a fraction of the cost of sending the 4696-pixel original.
+TAG_THUMBNAIL = 512
+
+# One call per image, so a batch is a budget rather than a request shape.
+# Twenty is about a penny at the small model's rates and leaves a workspace
+# of two hundred pictures costing roughly ten.
+DEFAULT_BATCH = 20
+
+TAG_SYSTEM = (
+    "You are cataloguing a photograph for a brand's image library, so that a "
+    "designer can find it later by what it shows.\n"
+    "\n"
+    "Be concrete and short. 'Folded sage bedding on a bed, morning light' is "
+    "useful; 'a beautiful lifestyle image' is not. If it is a plain packshot "
+    "against a blank background, say so — that is the most useful thing a "
+    "designer can know about it.\n"
+    "\n"
+    "Return JSON only: "
+    '{"subject": "what is in the picture, under 15 words", '
+    '"mood": "two or three words for how it feels"}'
+)
+
+
+def thumbnail(data: bytes) -> tuple[bytes, str] | None:
+    """A small copy, for a call that bills by the pixel."""
+    from PIL import Image as Pillow
+    from PIL import UnidentifiedImageError
+
+    try:
+        image = Pillow.open(io.BytesIO(data)).convert("RGB")
+    except (UnidentifiedImageError, OSError, ValueError):
+        return None
+    image.thumbnail((TAG_THUMBNAIL, TAG_THUMBNAIL))
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=80)
+    return buffer.getvalue(), "image/jpeg"
+
+
+def untagged(session: Session, limit: int = DEFAULT_BATCH) -> list[BrandAsset]:
+    """Pictures worth paying to describe, widest first.
+
+    Widest first because a design reaches for the big photographs, and if a
+    budget runs out mid-catalogue the pictures that go undescribed should be
+    the ones least likely to be asked for.
+    """
+    return list(
+        session.scalars(
+            select(BrandAsset)
+            .where(BrandAsset.rejected.is_(None), BrandAsset.tagged_at.is_(None))
+            .order_by(BrandAsset.width.desc())
+            .limit(limit)
+        )
+    )
+
+
+async def tag(
+    settings: Settings, session: Session, tenant_id: uuid.UUID, limit: int = DEFAULT_BATCH
+) -> dict[str, int]:
+    """Describe a batch of pictures, cheaply and once.
+
+    Lazy, because most pictures are never used and describing all of them
+    up front is paying for a catalogue nobody reads. Cached on the row and
+    keyed by the image's own bytes, so a re-crawl, a new URL for the same
+    photograph, or a second workspace importing the same product never pays
+    twice.
+    """
+    import json
+
+    from sendox_api.clients import claude
+
+    if not claude.is_configured(settings):
+        return {"tagged": 0, "skipped": 0, "failed": 0}
+
+    rows = untagged(session, limit)
+    if not rows:
+        return {"tagged": 0, "skipped": 0, "failed": 0}
+
+    # The same bytes may already have been described for another row.
+    seen = {
+        row.sha256: row
+        for row in session.scalars(select(BrandAsset).where(BrandAsset.tagged_at.is_not(None)))
+    }
+
+    counts = {"tagged": 0, "skipped": 0, "failed": 0}
+    input_tokens = output_tokens = 0
+
+    async with httpx.AsyncClient(
+        timeout=REQUEST_TIMEOUT, follow_redirects=True, headers={"User-Agent": USER_AGENT}
+    ) as client:
+        for row in rows:
+            cached = seen.get(row.sha256)
+            if cached is not None:
+                row.subject, row.mood, row.tagged_at = (
+                    cached.subject,
+                    cached.mood,
+                    cached.tagged_at,
+                )
+                counts["skipped"] += 1
+                continue
+
+            data = await fetch(client, row.url)
+            small = thumbnail(data) if data else None
+            if small is None:
+                counts["failed"] += 1
+                continue
+
+            try:
+                completion = await claude.complete(
+                    settings,
+                    prompt="Describe this photograph.",
+                    system=TAG_SYSTEM,
+                    max_tokens=200,
+                    model=settings.anthropic_small_model,
+                    image=claude.Image(data=small[0], media_type=small[1]),
+                )
+            except (claude.ClaudeCallFailed, claude.ClaudeNotConfigured) as exc:
+                log.info("assets.tag_failed", url=row.url[:60], error=str(exc)[:120])
+                counts["failed"] += 1
+                continue
+
+            input_tokens += completion.input_tokens
+            output_tokens += completion.output_tokens
+            try:
+                text = completion.text.strip()
+                start, end = text.find("{"), text.rfind("}")
+                parsed = json.loads(text[start : end + 1])
+            except (ValueError, TypeError):
+                counts["failed"] += 1
+                continue
+
+            row.subject = str(parsed.get("subject") or "")[:300] or None
+            row.mood = str(parsed.get("mood") or "")[:120] or None
+            row.tagged_at = datetime.now(UTC)
+            seen[row.sha256] = row
+            counts["tagged"] += 1
+
+    session.flush()
+    log.info(
+        "assets.tagged",
+        tenant=str(tenant_id),
+        model=settings.anthropic_small_model,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        **counts,
+    )
+    return counts

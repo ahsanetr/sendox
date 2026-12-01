@@ -39,6 +39,7 @@ to abstain rather than to reach.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import re
 from dataclasses import dataclass, field
@@ -487,3 +488,110 @@ async def discover(origin: str) -> Identity:
         on_dark=bool(identity.logo_on_dark),
     )
     return identity
+
+
+# ------------------------------------------- the same mark on a dark band
+
+
+# How much of a mark's ink may deviate from its average hue before it stops
+# being monochrome. A wordmark in one colour recolours cleanly; a logo with
+# a coloured emblem in it does not, and inverting that produces something
+# the brand would not recognise.
+MONOCHROME_SPREAD = 0.12
+
+
+def is_monochrome(data: bytes) -> bool:
+    """Whether a mark is drawn in a single colour.
+
+    Only a monochrome mark can be recoloured safely. Anything with two
+    colours in it — an emblem beside a wordmark, a gradient — comes back
+    from a naive recolour looking like a printing error, and the brand name
+    set in type is a better answer than that.
+    """
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        image = Image.open(io.BytesIO(data)).convert("RGBA")
+    except (UnidentifiedImageError, OSError, ValueError):
+        return False
+    image.thumbnail((80, 80))
+    ink = [(r, g, b) for r, g, b, a in _pixels(image) if a > 128]
+    if not ink:
+        return False
+
+    # Saturation, not hue: a mark drawn in greys and one drawn in a single
+    # flat colour are both monochrome, and hue is meaningless for the first.
+    spreads = []
+    for r, g, b in ink:
+        high, low = max(r, g, b), min(r, g, b)
+        spreads.append(0.0 if high == 0 else (high - low) / high)
+    average = sum(spreads) / len(spreads)
+    return all(abs(s - average) <= MONOCHROME_SPREAD * 2 for s in spreads[::7])
+
+
+def recolour(data: bytes, to: tuple[int, int, int] = (255, 255, 255)) -> bytes | None:
+    """The same mark, drawn in one colour, keeping its transparency.
+
+    Every visible pixel becomes the target colour at its original alpha, so
+    the shape and its anti-aliased edges survive exactly. This is only ever
+    called on a mark that has been found monochrome.
+    """
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        image = Image.open(io.BytesIO(data)).convert("RGBA")
+    except (UnidentifiedImageError, OSError, ValueError):
+        return None
+
+    solid = Image.new("RGBA", image.size, (*to, 255))
+    solid.putalpha(image.getchannel("A"))
+    buffer = io.BytesIO()
+    solid.save(buffer, format="PNG", optimize=True)
+    return buffer.getvalue()
+
+
+async def ensure_dark_logo(
+    settings: object, session: object, profile: object, origin: str
+) -> str | None:
+    """A white version of the brand's mark, for the footer's dark band.
+
+    Only when the mark is monochrome. A logo with two colours in it comes
+    back from a recolour looking like a printing error, and the footer
+    already has a good answer for that case — the brand name set in type.
+
+    Returns the URL, or None when the brand keeps the wordmark.
+    """
+    from sendox_api.services import assets
+
+    existing = getattr(profile, "logo_on_dark_url", None)
+    if existing:
+        return str(existing)
+    light = getattr(profile, "logo_url", None)
+    if not light:
+        return None
+
+    async with httpx.AsyncClient(
+        timeout=REQUEST_TIMEOUT, follow_redirects=True, headers={"User-Agent": USER_AGENT}
+    ) as client:
+        data = await _get(client, str(light), MAX_IMAGE_BYTES)
+    if data is None:
+        return None
+
+    if not is_monochrome(data):
+        log.info("brand_identity.logo_not_monochrome", reason="keeping the wordmark")
+        return None
+
+    white = recolour(data)
+    if white is None:
+        return None
+
+    digest = hashlib.sha256(data).hexdigest()[:24]
+    path = assets.store_derived(settings, f"logo-{digest}-dark.png", white)  # type: ignore[arg-type]
+    url = f"{origin.rstrip('/')}{path}"
+    profile.logo_on_dark_url = url  # type: ignore[attr-defined]
+    sources = dict(getattr(profile, "identity_sources", None) or {})
+    sources["logo_on_dark"] = "recoloured from the light mark"
+    profile.identity_sources = sources  # type: ignore[attr-defined]
+    session.flush()  # type: ignore[attr-defined]
+    log.info("brand_identity.dark_logo_made", url=url)
+    return url

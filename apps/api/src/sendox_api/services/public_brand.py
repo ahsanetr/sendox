@@ -226,7 +226,7 @@ def store_products(session: Session, tenant_id: uuid.UUID, url: str, catalogue: 
     public id, which is the same identifier the connected path stores.
     """
     existing = {
-        row.shopify_product_id
+        row.shopify_product_id: row
         for row in session.scalars(select(Product).where(Product.tenant_id == tenant_id))
     }
 
@@ -234,11 +234,26 @@ def store_products(session: Session, tenant_id: uuid.UUID, url: str, catalogue: 
     for item in catalogue.products:
         public_id = str(item.get("id") or "").strip()
         title = str(item.get("title") or "").strip()
-        if not public_id or not title or public_id in existing:
+        if not public_id or not title:
             continue
 
         price, currency = _first_variant_price(item)
         handle = str(item.get("handle") or "").strip() or None
+
+        # A product we already have is updated rather than skipped. Skipping
+        # made a re-crawl a no-op, which is wrong on its own terms — a price
+        # change never arrived — and meant a column added later stayed empty
+        # for every product already imported.
+        row = existing.get(public_id)
+        if row is not None:
+            row.title = title[:500]
+            row.handle = f"{url}/products/{handle}" if handle else None
+            row.price = price
+            row.currency = currency or None
+            row.image_url = product_images.square(_first_image(item))
+            row.media = product_images.all_media(item)
+            written += 1
+            continue
 
         session.add(
             Product(
@@ -253,10 +268,10 @@ def store_products(session: Session, tenant_id: uuid.UUID, url: str, catalogue: 
                 price=price,
                 currency=currency or None,
                 image_url=product_images.square(_first_image(item)),
+                media=product_images.all_media(item),
                 tags=[t.strip() for t in str(item.get("tags") or "").split(",") if t.strip()],
             )
         )
-        existing.add(public_id)
         written += 1
 
     session.flush()

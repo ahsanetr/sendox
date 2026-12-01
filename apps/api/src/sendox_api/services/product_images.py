@@ -62,3 +62,48 @@ def square(url: str | None, size: int = THUMBNAIL_SIZE) -> str | None:
     params["height"] = str(size)
     params["crop"] = "center"
     return urlunparse(parsed._replace(query=urlencode(params)))
+
+
+def original(url: str | None) -> str | None:
+    """The same image without any crop we asked for.
+
+    A product card wants a square; a hero wants the photograph as shot. The
+    featured image is stored cropped, so collecting assets from it would
+    fill the pool with squares and a hero would be a square — which, in a
+    600-pixel column, is a very tall header.
+    """
+    if not url or not is_shopify_cdn(url):
+        return url
+    parsed = urlparse(url)
+    params = {
+        k: v
+        for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+        if k not in ("width", "height", "crop")
+    }
+    return urlunparse(parsed._replace(query=urlencode(params)))
+
+
+def all_media(raw: dict[str, object]) -> list[str]:
+    """Every image on a product, in the order the merchant arranged them.
+
+    Uncropped, because these are the pool a hero is chosen from. Shopify
+    puts the featured image first, so the rest are the alternate angles and
+    the lifestyle shots.
+    """
+    images = raw.get("images") or []
+    out: list[str] = []
+    if isinstance(images, list):
+        for item in images:
+            src = item.get("src") if isinstance(item, dict) else None
+            if isinstance(src, str) and src.strip():
+                kept = original(src.strip())
+                if kept and kept not in out:
+                    out.append(kept)
+    single = raw.get("image")
+    if isinstance(single, dict):
+        src = single.get("src")
+        if isinstance(src, str) and src.strip():
+            kept = original(src.strip())
+            if kept and kept not in out:
+                out.append(kept)
+    return out[:12]

@@ -9,6 +9,7 @@ from sendox_api.models.auth_token import EmailToken
 from sendox_api.models.base import Base, TenantScoped
 from sendox_api.models.brand import BrandPage, BrandProfile, BrandTone
 from sendox_api.models.brand_analysis import BrandAnalysis
+from sendox_api.models.brand_asset import BrandAsset
 from sendox_api.models.brand_kit import BrandKitRow
 from sendox_api.models.contact import ConsentState, Contact, Event, EventType, Product
 from sendox_api.models.email_render import EmailRender, LayoutChoiceSource
@@ -30,6 +31,7 @@ __all__ = [
     "AuditLog",
     "Base",
     "BrandAnalysis",
+    "BrandAsset",
     "BrandKitRow",
     "BrandPage",
     "BrandProfile",

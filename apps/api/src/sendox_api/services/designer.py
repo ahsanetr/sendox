@@ -55,6 +55,7 @@ from sendox_api.models import (
     ShopifyStore,
 )
 from sendox_api.services import (
+    assets,
     brand_context,
     email_layouts,
     email_styling,
@@ -565,25 +566,21 @@ def _composed_warnings(result: Any, text: str) -> list[str]:
     return warnings
 
 
-def _catalogue_for_composer(
-    session: Session,
-) -> tuple[dict[str, str], dict[str, Any], dict[str, str]]:
-    """Titles to ids, ids to products, and names to photographs.
+def _catalogue_for_composer(session: Session) -> tuple[dict[str, str], dict[str, Any]]:
+    """Titles to ids for the design, and ids to products for the render.
 
     The split is the rule the whole design system rests on: the agent names a
     product by its title and never sees a price, and the price, the URL and
     the photograph are resolved here from what the sync last wrote.
 
-    The third map is the same idea for pictures. A design that wants a
-    lifestyle shot names one; a model asked for a picture will invent a
-    plausible URL, so what it names is resolved against images the brand
-    actually has rather than passed through.
+    Pictures are not here. They come from the asset pool, which holds every
+    photograph the brand has rather than the one square card image a product
+    row carries.
     """
     from sendox_api.design import renderer as block_renderer
 
     titles: dict[str, str] = {}
     resolved: dict[str, Any] = {}
-    images: dict[str, str] = {}
     for product in session.scalars(select(Product).order_by(Product.title)):
         key = product.shopify_product_id
         if not key:
@@ -595,9 +592,49 @@ def _catalogue_for_composer(
             image_url=product.image_url,
             price=_price_of(product),
         )
-        if product.image_url:
-            images[product.title] = product.image_url
-    return titles, resolved, images
+    return titles, resolved
+
+
+# Blocks that set type over a photograph. Anywhere else an image is just an
+# image and its brightness is the designer's business.
+OVERLAY_BLOCKS = ("hero_overlay",)
+
+
+async def _make_heroes_readable(
+    settings: Settings, session: Session, spec: Any, pool: list[Any]
+) -> None:
+    """Swap a bright hero for a darkened copy of itself.
+
+    The alternative is white type on a white sheet, which is what Bosant's
+    photography would have produced: 163 of its 194 pictures are bright
+    enough that white type on them is invisible, and the agent cannot be
+    expected to only ever choose from the other 31.
+
+    Done here rather than in the block, because the block renders a URL and
+    this has to fetch an image, shade it and store it — and done after
+    composition rather than at ingest, because most pictures never end up in
+    a hero and darkening all of them would be paying for 163 copies to use
+    perhaps one.
+    """
+    by_url = {row.url: row for row in pool}
+    origin = settings.tracking_origin.rstrip("/")
+
+    for section in spec.sections:
+        if section.block not in OVERLAY_BLOCKS:
+            continue
+        current = getattr(section, "image_url", "")
+        asset = by_url.get(current)
+        if asset is None or not assets.needs_darkening(asset):
+            continue
+        replacement = await assets.darkened_url(settings, session, asset, origin)
+        if replacement:
+            section.image_url = replacement
+            log.info(
+                "designer.hero_darkened",
+                block=section.block,
+                luminance=asset.luminance,
+                url=replacement,
+            )
 
 
 async def render_composed(
@@ -617,7 +654,14 @@ async def render_composed(
     from sendox_api.design import renderer as block_renderer
 
     kit = derive.load(session, tenant_id)
-    titles, resolved, images = _catalogue_for_composer(session)
+    titles, resolved = _catalogue_for_composer(session)
+
+    # The pictures come from the asset pool, not from product rows. A
+    # product row holds one square-cropped card image; the pool holds every
+    # photograph the brand has, measured, filtered, and knowing whether
+    # white type can sit on it.
+    pool = assets.usable(session, tenant_id)
+    images = {row.name: row.url for row in pool if row.name}
 
     with global_session(settings) as library:
         library_rows = list(templates.catalogue(library))
@@ -633,10 +677,13 @@ async def render_composed(
         product_context=catalogue_block(session),
         product_ids=titles,
         images=images,
+        asset_pool=pool,
         requested_by=requested_by,
         title=(message.subject_variants[0] if message.subject_variants else ""),
         preview=message.preheader,
     )
+
+    await _make_heroes_readable(settings, session, composition.spec, pool)
 
     result = await block_renderer.render(settings, composition.spec, kit, resolved)
     if not result.html:
