@@ -75,6 +75,10 @@ class WorkspaceOut(BaseModel):
     slug: str
     timezone: str
     role: str
+    # A workspace built from a brand's public pages, which can never send.
+    # The UI uses it to label the workspace and to ask for less confirmation
+    # before deleting something that exists to be thrown away.
+    sandbox: bool = False
 
 
 def _user_out(user: User) -> UserOut:
@@ -242,6 +246,7 @@ async def me(user: CurrentUser, settings: SettingsDep) -> dict[str, Any]:
                         slug=tenant.slug,
                         timezone=tenant.timezone,
                         role=role.value,
+                        sandbox=tenant.sandbox,
                     )
                 )
 

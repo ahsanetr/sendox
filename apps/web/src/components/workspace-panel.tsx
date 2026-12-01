@@ -14,6 +14,8 @@ import {
   updateWorkspace,
   type AuditEntry,
   type Invitation,
+  deleteWorkspace,
+  type Me,
   type Member,
   type MemberRole,
 } from "@/lib/api";
@@ -31,15 +33,26 @@ import {
 
 const ASSIGNABLE: MemberRole[] = ["viewer", "editor", "admin", "owner"];
 
-const RANK: Record<MemberRole, number> = { viewer: 0, editor: 1, admin: 2, owner: 3 };
+const RANK: Record<MemberRole, number> = {
+  viewer: 0,
+  editor: 1,
+  admin: 2,
+  owner: 3,
+};
 
 function canManageMembers(role: MemberRole | null): boolean {
   return role !== null && RANK[role] >= RANK.admin;
 }
 
 export function WorkspacePanel() {
-  const { me, activeWorkspace, activeWorkspaceId, setActiveWorkspaceId, role, refresh } =
-    useSession();
+  const {
+    me,
+    activeWorkspace,
+    activeWorkspaceId,
+    setActiveWorkspaceId,
+    role,
+    refresh,
+  } = useSession();
 
   const [members, setMembers] = useState<Member[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
@@ -54,23 +67,26 @@ export function WorkspacePanel() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const loadDetail = useCallback(async (workspaceId: string, currentRole: MemberRole | null) => {
-    setError(null);
-    try {
-      setMembers(await getMembers(workspaceId));
-      // Invitations and the audit log are admin-only; asking as a viewer would
-      // just produce a 403 the user did not cause.
-      if (canManageMembers(currentRole)) {
-        setInvitations(await getInvitations(workspaceId));
-        setAudit(await getAudit(workspaceId));
-      } else {
-        setInvitations([]);
-        setAudit(null);
+  const loadDetail = useCallback(
+    async (workspaceId: string, currentRole: MemberRole | null) => {
+      setError(null);
+      try {
+        setMembers(await getMembers(workspaceId));
+        // Invitations and the audit log are admin-only; asking as a viewer would
+        // just produce a 403 the user did not cause.
+        if (canManageMembers(currentRole)) {
+          setInvitations(await getInvitations(workspaceId));
+          setAudit(await getAudit(workspaceId));
+        } else {
+          setInvitations([]);
+          setAudit(null);
+        }
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
       }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
     const id = activeWorkspaceId;
@@ -139,7 +155,9 @@ export function WorkspacePanel() {
                         : "border-border hover:border-muted-foreground/40"
                     }`}
                   >
-                    <span className="text-sm font-medium">{workspace.name}</span>
+                    <span className="text-sm font-medium">
+                      {workspace.name}
+                    </span>
                     <span className="font-mono text-xs text-muted-foreground">
                       {workspace.slug}
                     </span>
@@ -150,6 +168,15 @@ export function WorkspacePanel() {
                       <RoleBadge role={workspace.role} />
                     </span>
                   </button>
+                  {workspace.role === "owner" && (
+                    <DeleteWorkspace
+                      workspace={workspace}
+                      onDone={() => {
+                        if (selected) setActiveWorkspaceId(null);
+                        refresh();
+                      }}
+                    />
+                  )}
                 </li>
               );
             })}
@@ -276,7 +303,10 @@ export function WorkspacePanel() {
               </Field>
             </div>
             <div className="min-w-36">
-              <Field label="Timezone" hint={`Currently ${activeWorkspace.timezone}`}>
+              <Field
+                label="Timezone"
+                hint={`Currently ${activeWorkspace.timezone}`}
+              >
                 <input
                   id="workspace-timezone"
                   value={timezoneTo}
@@ -301,7 +331,9 @@ export function WorkspacePanel() {
                 })
               }
               disabled={
-                busy !== null || !manage || (!renameTo.trim() && !timezoneTo.trim())
+                busy !== null ||
+                !manage ||
+                (!renameTo.trim() && !timezoneTo.trim())
               }
             >
               {busy === "rename" ? "Saving…" : "Save"}
@@ -322,7 +354,10 @@ export function WorkspacePanel() {
         >
           <ul className="divide-y divide-border">
             {members.map((member) => (
-              <li key={member.user_id} className="flex flex-wrap items-center gap-2 py-2">
+              <li
+                key={member.user_id}
+                className="flex flex-wrap items-center gap-2 py-2"
+              >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm">
                     {member.full_name ?? member.email ?? member.user_id}
@@ -415,7 +450,9 @@ export function WorkspacePanel() {
                   <select
                     id="invite-role"
                     value={inviteRole}
-                    onChange={(event) => setInviteRole(event.target.value as MemberRole)}
+                    onChange={(event) =>
+                      setInviteRole(event.target.value as MemberRole)
+                    }
                     className={selectClass}
                   >
                     {ASSIGNABLE.map((option) => (
@@ -447,7 +484,8 @@ export function WorkspacePanel() {
               {inviteToken && (
                 <div className="mt-3">
                   <Note>
-                    Invitation token (development only — normally this arrives by email):
+                    Invitation token (development only — normally this arrives
+                    by email):
                     <code className="mt-1 block break-all font-mono text-xs">
                       {inviteToken}
                     </code>
@@ -466,10 +504,13 @@ export function WorkspacePanel() {
                         key={invitation.id}
                         className="flex flex-wrap items-center gap-2 py-1.5 text-sm"
                       >
-                        <span className="min-w-0 flex-1 truncate">{invitation.email}</span>
+                        <span className="min-w-0 flex-1 truncate">
+                          {invitation.email}
+                        </span>
                         <RoleBadge role={invitation.role} />
                         <span className="font-mono text-xs text-muted-foreground/70">
-                          expires {new Date(invitation.expires_at).toLocaleDateString()}
+                          expires{" "}
+                          {new Date(invitation.expires_at).toLocaleDateString()}
                         </span>
                       </li>
                     ))}
@@ -487,15 +528,22 @@ export function WorkspacePanel() {
           subtitle="Every workspace change, scoped to this workspace alone"
         >
           {audit.length === 0 ? (
-            <p className="text-xs text-muted-foreground">Nothing recorded yet.</p>
+            <p className="text-xs text-muted-foreground">
+              Nothing recorded yet.
+            </p>
           ) : (
             <ul className="divide-y divide-border">
               {audit.map((entry, index) => (
-                <li key={index} className="flex flex-wrap items-baseline gap-2 py-1.5">
+                <li
+                  key={index}
+                  className="flex flex-wrap items-baseline gap-2 py-1.5"
+                >
                   <span className="font-mono text-xs text-muted-foreground">
                     {new Date(entry.at).toLocaleString()}
                   </span>
-                  <span className="font-mono text-xs font-medium">{entry.action}</span>
+                  <span className="font-mono text-xs font-medium">
+                    {entry.action}
+                  </span>
                   {entry.target && (
                     <span className="min-w-0 truncate text-xs text-muted-foreground">
                       {entry.target}
@@ -513,5 +561,93 @@ export function WorkspacePanel() {
         </Card>
       )}
     </>
+  );
+}
+
+/** Delete, with the amount of friction the thing being deleted deserves.
+ *
+ *  A sandbox goes on one click: it was built from a stranger's public pages
+ *  minutes ago and holds nothing anybody typed. A real brand asks for its
+ *  slug, because this ends contacts, drafts, sends and tracking history at
+ *  once and the database cascades make it irreversible on commit.
+ *
+ *  Making both paths ask the same question would be the mistake. A prompt
+ *  that fires on things nobody minds losing is a prompt people learn to click
+ *  through — and then the one that mattered goes the same way.
+ */
+function DeleteWorkspace({
+  workspace,
+  onDone,
+}: {
+  workspace: Me["workspaces"][number];
+  onDone: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const disposable = Boolean(workspace.sandbox);
+
+  async function remove() {
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteWorkspace(workspace.id, disposable ? undefined : typed);
+      onDone();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      setBusy(false);
+    }
+  }
+
+  if (!asking) {
+    return (
+      <button
+        type="button"
+        onClick={() => setAsking(true)}
+        className="mt-1 ml-3 cursor-pointer text-xs text-muted-foreground underline underline-offset-2 transition-colors hover:text-destructive"
+      >
+        {disposable ? "Delete test-drive" : "Delete workspace"}
+      </button>
+    );
+  }
+
+  return (
+    <div className="mt-1.5 ml-3 flex flex-col gap-1.5 border-l-2 border-destructive/30 pl-3">
+      <p className="text-xs text-subtle-foreground text-pretty">
+        {disposable
+          ? `Delete ${workspace.name}? It was built from public pages, so there is nothing of yours in it.`
+          : `This deletes ${workspace.name} and every contact, draft, send and tracking record in it. Type ${workspace.slug} to confirm.`}
+      </p>
+      {error && (
+        <p className="text-xs text-destructive-soft-foreground">{error}</p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {!disposable && (
+          <input
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+            placeholder={workspace.slug}
+            aria-label={`Type ${workspace.slug} to confirm`}
+            className="h-8 rounded-md border border-input bg-card px-2 font-mono text-xs outline-none focus:border-ring"
+          />
+        )}
+        <button
+          type="button"
+          onClick={() => void remove()}
+          disabled={busy || (!disposable && typed !== workspace.slug)}
+          className="h-8 cursor-pointer rounded-md bg-destructive-soft px-3 text-xs font-semibold text-destructive-soft-foreground transition disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {busy ? "Deleting…" : "Delete"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setAsking(false)}
+          className="h-8 cursor-pointer px-2 text-xs text-muted-foreground hover:text-foreground"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
   );
 }

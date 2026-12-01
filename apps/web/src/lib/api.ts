@@ -224,6 +224,8 @@ export type Me = {
     slug: string;
     timezone: string;
     role: MemberRole;
+    /** Built from a brand's public pages; can never send email. */
+    sandbox?: boolean;
   }[];
 };
 
@@ -1081,3 +1083,14 @@ export const trySandboxBrand = (url: string, name?: string) =>
     method: "POST",
     body: JSON.stringify({ url, name: name || null }),
   });
+
+/** Delete a workspace and everything in it. Owner only, irreversible.
+ *
+ *  A real workspace needs its slug passed back as `confirm`; a sandbox does
+ *  not, because it was built from public pages and exists to be discarded.
+ */
+export const deleteWorkspace = (workspaceId: string, confirm?: string) =>
+  request<{ deleted: boolean; name: string }>(
+    `/workspaces/${workspaceId}${confirm ? `?confirm=${encodeURIComponent(confirm)}` : ""}`,
+    { method: "DELETE" },
+  );

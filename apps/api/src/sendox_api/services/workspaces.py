@@ -4,6 +4,7 @@ import re
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import structlog
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -28,6 +29,9 @@ ROLE_RANK: dict[MemberRole, int] = {
     MemberRole.ADMIN: 2,
     MemberRole.OWNER: 3,
 }
+
+
+log = structlog.get_logger(__name__)
 
 
 def role_allows(actual: MemberRole, required: MemberRole) -> bool:
@@ -160,6 +164,65 @@ def update_settings(
 
 
 # ----------------------------------------------------------------- membership
+
+
+class ConfirmationRequired(Exception):
+    """Deleting a real brand needs the slug typed back."""
+
+
+def delete_workspace(
+    session: Session,
+    *,
+    tenant: Tenant,
+    actor: Membership,
+    confirm: str | None = None,
+) -> str:
+    """Destroy a workspace and everything inside it. Returns its name.
+
+    Owner only, not admin. Every other destructive action here can be undone
+    by somebody with the right role; this one ends contacts, drafts, sends,
+    tracking history and the brand's knowledge base at once, and the database
+    cascades make that irreversible the moment it commits.
+
+    **A real workspace needs its slug typed back.** A sandbox does not: it was
+    built from a stranger's public pages minutes ago, holds nothing a person
+    entered, and the whole point of it is to be thrown away. Asking for
+    confirmation on something genuinely disposable is how confirmation
+    prompts stop being read — and then the one that mattered is clicked
+    through too.
+
+    The audit entry is written before the delete, which is deliberate even
+    though the cascade removes it microseconds later: the workspace's own log
+    is not where this belongs, and the application log is. Writing it here
+    keeps the one code path that can do this honest about having done it.
+    """
+    require_role(actor.role, MemberRole.OWNER)
+
+    if not tenant.sandbox and (confirm or "").strip() != tenant.slug:
+        raise ConfirmationRequired(
+            f"type {tenant.slug!r} to confirm deleting this workspace and everything in it"
+        )
+
+    name = tenant.name
+    log.warning(
+        "workspace.deleted",
+        tenant=str(tenant.id),
+        slug=tenant.slug,
+        sandbox=tenant.sandbox,
+        actor=str(actor.user_id),
+    )
+    audit.record(
+        session,
+        tenant_id=tenant.id,
+        action="workspace.deleted",
+        actor_user_id=actor.user_id,
+        target=tenant.slug,
+        meta={"name": name, "sandbox": tenant.sandbox},
+    )
+    session.flush()
+    session.delete(tenant)
+    session.flush()
+    return name
 
 
 def members(session: Session, tenant_id: uuid.UUID) -> list[Membership]:

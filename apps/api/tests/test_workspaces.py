@@ -341,3 +341,85 @@ def test_the_suite_teardown_spares_workspaces_it_did_not_create(
     with get_sessionmaker(settings)() as session:
         session.execute(sa.text("DELETE FROM tenants WHERE id = :t"), {"t": survivor_id})
         session.commit()
+
+
+# ------------------------------------------------------- deleting a workspace
+
+
+def test_deleting_a_sandbox_needs_no_confirmation(client: TestClient) -> None:
+    """A sandbox was built from a stranger's public pages minutes ago and
+    holds nothing a person typed. Asking to confirm something genuinely
+    disposable is how confirmation prompts stop being read — and then the one
+    that mattered gets clicked through too."""
+    owner = register_and_verify(client, prefix="sandbox-owner")
+    created = client.post(
+        "/sandbox/brands",
+        json={"url": "example.com", "name": "Throwaway"},
+        headers=owner.auth,
+    )
+    assert created.status_code == 202, created.text
+    workspace_id = created.json()["workspace"]["id"]
+
+    gone = client.delete(f"/workspaces/{workspace_id}", headers=owner.auth)
+    assert gone.status_code == 200, gone.text
+    assert gone.json()["deleted"] is True
+
+    remaining = client.get("/auth/me", headers=owner.auth).json()["workspaces"]
+    assert workspace_id not in [w["id"] for w in remaining]
+
+
+def test_deleting_a_real_workspace_requires_its_slug(client: TestClient) -> None:
+    """This ends contacts, drafts, sends and tracking history at once, and the
+    cascades make it irreversible the moment it commits."""
+    owner = register_and_verify(client, prefix="del-owner", workspace_name="Keep This")
+    workspace = first_workspace(client, owner)
+
+    refused = client.delete(f"/workspaces/{workspace['id']}", headers=owner.auth)
+    assert refused.status_code == 409
+    assert workspace["slug"] in refused.json()["detail"]
+
+    wrong = client.delete(f"/workspaces/{workspace['id']}?confirm=not-the-slug", headers=owner.auth)
+    assert wrong.status_code == 409
+
+    # Still there after both refusals.
+    assert client.get(f"/workspaces/{workspace['id']}", headers=owner.auth).status_code == 200
+
+    gone = client.delete(
+        f"/workspaces/{workspace['id']}?confirm={workspace['slug']}", headers=owner.auth
+    )
+    assert gone.status_code == 200, gone.text
+
+
+def test_only_an_owner_may_delete_a_workspace(client: TestClient) -> None:
+    """Admin can do everything else here. Not this."""
+    owner = register_and_verify(client, prefix="del-owner2", workspace_name="Shared Brand")
+    workspace = first_workspace(client, owner)
+    admin = register_and_verify(client, prefix="del-admin")
+
+    invited = client.post(
+        f"/workspaces/{workspace['id']}/invitations",
+        json={"email": admin.email, "role": "admin"},
+        headers=owner.auth,
+    )
+    assert invited.status_code == 201, invited.text
+    token = invited.json()["dev_invitation_token"]
+    accepted = client.post("/invitations/accept", json={"token": token}, headers=admin.auth)
+    assert accepted.status_code == 200, accepted.text
+
+    refused = client.delete(
+        f"/workspaces/{workspace['id']}?confirm={workspace['slug']}", headers=admin.auth
+    )
+    assert refused.status_code == 403
+    assert client.get(f"/workspaces/{workspace['id']}", headers=owner.auth).status_code == 200
+
+
+def test_a_stranger_cannot_delete_a_workspace(client: TestClient) -> None:
+    owner = register_and_verify(client, prefix="del-owner3", workspace_name="Private Brand")
+    workspace = first_workspace(client, owner)
+    stranger = register_and_verify(client, prefix="del-stranger")
+
+    refused = client.delete(
+        f"/workspaces/{workspace['id']}?confirm={workspace['slug']}", headers=stranger.auth
+    )
+    assert refused.status_code in (403, 404)
+    assert client.get(f"/workspaces/{workspace['id']}", headers=owner.auth).status_code == 200

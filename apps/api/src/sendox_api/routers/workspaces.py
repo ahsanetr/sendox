@@ -137,6 +137,34 @@ async def update(
     return payload
 
 
+@router.delete(
+    "/{workspace_id}",
+    status_code=status.HTTP_200_OK,
+    summary="Delete a workspace and everything in it",
+)
+async def destroy(
+    workspace: Workspace, settings: SettingsDep, confirm: str | None = None
+) -> dict[str, Any]:
+    """Owner only, and irreversible.
+
+    A real workspace needs `?confirm=<slug>`; a sandbox does not, because it
+    was built from public pages minutes ago and exists to be discarded.
+    """
+    try:
+        with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+            tenant = session.get(Tenant, workspace.tenant_id)
+            if tenant is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, detail="workspace not found")
+            actor = workspaces.membership_in(session, workspace.tenant_id, workspace.user_id)
+            name = workspaces.delete_workspace(session, tenant=tenant, actor=actor, confirm=confirm)
+    except workspaces.ConfirmationRequired as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except InsufficientRole as exc:
+        raise _http_role_error(exc) from exc
+
+    return {"deleted": True, "name": name}
+
+
 @router.get("/{workspace_id}/members", summary="Who is in this workspace")
 async def list_members(workspace: Workspace, settings: SettingsDep) -> list[MemberOut]:
     with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
