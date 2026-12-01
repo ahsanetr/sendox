@@ -1,0 +1,329 @@
+{
+  "_comment": [
+    "Plan data for the public progress page (sendox.online/progress and",
+    "/progress.json). Edit this file, not the HTML — the page is generated.",
+    "",
+    "Why a second file beside BUILD-PLAN.md: the plan's table is the schedule,",
+    "and it is the right source for phases, week estimates and therefore the",
+    "percentages. It cannot answer 'what works today', and a module's status",
+    "derived from a planned phase is a statement about intent rather than about",
+    "code. So status and the one-line summaries live here, audited against what",
+    "is implemented AND tested, and the weighting still comes from the plan.",
+    "",
+    "This page is public. No secrets, no customer emails, no tenant names other",
+    "than the demo brands, no internal URLs.",
+    "",
+    "Routine: update this after every checkpoint or merged feature."
+  ],
+
+  "updated": "2026-12-01",
+
+  "states": {
+    "done": "built and covered by tests",
+    "partial": "something real runs, but the module is not finished",
+    "todo": "planned, not started"
+  },
+
+  "modules": [
+    {
+      "id": "M1",
+      "name": "Auth, workspaces and roles",
+      "release": "R1",
+      "phase": "1.1",
+      "state": "done",
+      "works": "Sign up, verify by email, reset a password, invite a team, switch workspace. Roles are enforced in the API, not only hidden in the UI."
+    },
+    {
+      "id": "M2",
+      "name": "Billing and usage metering",
+      "release": "R4",
+      "phase": "4.1",
+      "state": "todo",
+      "works": ""
+    },
+    {
+      "id": "M3",
+      "name": "Shopify connection and import",
+      "release": "R1",
+      "phase": "1.2",
+      "state": "done",
+      "works": "OAuth connect, encrypted token store, and a resumable import of customers, orders and products that is safe to re-run."
+    },
+    {
+      "id": "M4",
+      "name": "Shopify webhooks and sync",
+      "release": "R2",
+      "phase": "2.1",
+      "state": "todo",
+      "works": ""
+    },
+    {
+      "id": "M5",
+      "name": "Contacts and behavioural events",
+      "release": "R1",
+      "phase": "1.3",
+      "state": "partial",
+      "works": "Contacts and purchase events are imported and listed, and consent state is respected before any send. No contact detail page, no tags UI, no CSV import yet."
+    },
+    {
+      "id": "M6",
+      "name": "Brand onboarding and site extraction",
+      "release": "R1",
+      "phase": "1.4",
+      "state": "done",
+      "works": "Five onboarding questions, plus a sitemap crawler that reads a storefront's pages, its palette from the theme's CSS, and its logo — telling the version drawn for a light background from the one drawn for a dark one."
+    },
+    {
+      "id": "M7",
+      "name": "Brand knowledge vectorisation",
+      "release": "R1",
+      "phase": "1.5",
+      "state": "done",
+      "works": "Crawled pages are chunked, embedded and stored in Chroma, and the merchant can read back exactly what the AI learned and exclude a page from it."
+    },
+    {
+      "id": "M8",
+      "name": "RAG retrieval and prompt assembly",
+      "release": "R1",
+      "phase": "1.6",
+      "state": "done",
+      "works": "Every generation retrieves against the brand's own knowledge and stores the assembled prompt, so any output can be traced to what it was given."
+    },
+    {
+      "id": "M9",
+      "name": "Strategy Agent",
+      "release": "R2",
+      "phase": "2.4",
+      "state": "todo",
+      "works": ""
+    },
+    {
+      "id": "M10",
+      "name": "Copywriting Agent",
+      "release": "R1",
+      "phase": "1.7",
+      "state": "done",
+      "works": "Writes three subject lines, a preheader and body copy in the brand's own voice, and may only cite products and pages that actually exist."
+    },
+    {
+      "id": "M11",
+      "name": "Design Agent and email renderer",
+      "release": "R1",
+      "phase": "1.8",
+      "state": "partial",
+      "works": "Composes each email from a library of responsive blocks, inspired by a shared reference library; produces a design plan that the Copywriting Agent fills. The block library and brand kits are done; the composer that replaces fixed layouts is in progress."
+    },
+    {
+      "id": "M12",
+      "name": "Validation and approval queue",
+      "release": "R1",
+      "phase": "1.9",
+      "state": "done",
+      "works": "Checks every product claim against the catalogue, scores spam risk and brand voice, and holds anything it cannot verify for a human."
+    },
+    {
+      "id": "M13",
+      "name": "Campaign engine",
+      "release": "R1",
+      "phase": "1.13",
+      "state": "todo",
+      "works": ""
+    },
+    {
+      "id": "M14",
+      "name": "Flow engine",
+      "release": "R2",
+      "phase": "2.2",
+      "state": "todo",
+      "works": ""
+    },
+    {
+      "id": "M15",
+      "name": "Signup forms",
+      "release": "R4",
+      "phase": "4.2",
+      "state": "todo",
+      "works": ""
+    },
+    {
+      "id": "M16",
+      "name": "Domain authentication and sending",
+      "release": "R1",
+      "phase": "1.10",
+      "state": "done",
+      "works": "A wizard that sets up SPF, DKIM and DMARC, checks the DNS live, and a send queue that respects the provider's quota."
+    },
+    {
+      "id": "M17",
+      "name": "Open and click tracking",
+      "release": "R1",
+      "phase": "1.11",
+      "state": "done",
+      "works": "Opens and clicks from real inboxes land in the database, behind signed tokens so the endpoints cannot be used to forge events."
+    },
+    {
+      "id": "M18",
+      "name": "Bounces, complaints, unsubscribes",
+      "release": "R1",
+      "phase": "1.12",
+      "state": "todo",
+      "works": ""
+    },
+    {
+      "id": "M19",
+      "name": "Optimisation Agent",
+      "release": "R3",
+      "phase": "3.1",
+      "state": "todo",
+      "works": ""
+    },
+    {
+      "id": "M20",
+      "name": "Predictive customer intelligence",
+      "release": "R3",
+      "phase": "3.5",
+      "state": "todo",
+      "works": ""
+    },
+    {
+      "id": "M21",
+      "name": "Conversational copilot",
+      "release": "R4",
+      "phase": "4.3",
+      "state": "todo",
+      "works": ""
+    },
+    {
+      "id": "M22",
+      "name": "Analytics and attribution",
+      "release": "R2",
+      "phase": "2.5",
+      "state": "todo",
+      "works": ""
+    },
+    {
+      "id": "M23",
+      "name": "SMS",
+      "release": "R3",
+      "phase": "3.2",
+      "state": "todo",
+      "works": ""
+    },
+    {
+      "id": "M24",
+      "name": "WhatsApp",
+      "release": "R3",
+      "phase": "3.3",
+      "state": "todo",
+      "works": ""
+    },
+    {
+      "id": "M25",
+      "name": "Cross-channel consent",
+      "release": "R3",
+      "phase": "3.4",
+      "state": "todo",
+      "works": ""
+    }
+  ],
+
+  "design_track": {
+    "module": "M11",
+    "title": "Design system",
+    "blurb": "Replacing three fixed layouts with a block library the agent composes from, so two emails from one brand look different and both look designed.",
+    "checkpoints": [
+      {
+        "id": "CP1",
+        "title": "Brand kit, first blocks, golden render",
+        "state": "done",
+        "date": "2026-12-01",
+        "note": "Every colour, font and size a block may read moved into one brand kit. A test proves no block can emit a colour of its own."
+      },
+      {
+        "id": "CP2",
+        "title": "21 blocks, 6 reference specs, brand kits persisted",
+        "state": "done",
+        "date": "2026-12-01",
+        "note": "Six reference emails rebuilt as structured specs. Kits persist with derived values and merchant edits kept apart, so a re-crawl cannot wipe a correction."
+      },
+      {
+        "id": "CP2.1",
+        "title": "Mobile stacking, square crops, crawler palette and logo",
+        "state": "done",
+        "date": "2026-12-01",
+        "note": "Product grids stack on a phone and a browser test fails if any button label wraps. Thumbnails are square-cropped at sync. The crawler now reads a brand's palette and mark, so a derived kit is no longer grey."
+      },
+      {
+        "id": "CP3",
+        "title": "Composer: brief to design plan to EmailSpec",
+        "state": "building",
+        "date": "",
+        "note": "The library is design knowledge, not a set of layouts to pick from. The agent designs each email itself by synthesising several references."
+      },
+      {
+        "id": "CP3.1",
+        "title": "Wiring the composer into the render endpoint",
+        "state": "todo",
+        "date": "",
+        "note": ""
+      },
+      {
+        "id": "CP4",
+        "title": "Visual QA loop, and verified emails back into the library",
+        "state": "todo",
+        "date": "",
+        "note": ""
+      }
+    ]
+  },
+
+  "pipeline": {
+    "blurb": "What happens between a prompt and a measured result. Each step is marked by whether it runs today.",
+    "steps": [
+      { "step": "Prompt", "state": "live", "note": "A goal in plain words" },
+      { "step": "Strategy brief", "state": "partial", "note": "Goal and audience parsed; the Strategy Agent itself is R2" },
+      { "step": "Context", "state": "live", "note": "Brand kit, brand knowledge, products" },
+      { "step": "Design plan", "state": "building", "note": "Checkpoint 3" },
+      { "step": "Copy", "state": "live", "note": "Subject, preheader, body, CTA" },
+      { "step": "EmailSpec", "state": "live", "note": "Structured sections, validated" },
+      { "step": "Render", "state": "live", "note": "MJML, strict validation, under 90 KB" },
+      { "step": "Visual QA", "state": "todo", "note": "Checkpoint 4" },
+      { "step": "Content validation", "state": "live", "note": "Claims, spam risk, brand voice" },
+      { "step": "Approval", "state": "live", "note": "Anything unverifiable waits for a human" },
+      { "step": "Send", "state": "partial", "note": "Domain authenticated and throttled; the campaign engine is M13" },
+      { "step": "Measure", "state": "live", "note": "Opens and clicks from real inboxes" },
+      { "step": "Learn", "state": "todo", "note": "Optimisation Agent, R3" }
+    ]
+  },
+
+  "changelog": [
+    {
+      "date": "2026-12-01",
+      "note": "Crawler reads a brand's palette and logo, so derived kits carry the brand's own colours instead of a neutral grey."
+    },
+    {
+      "date": "2026-12-01",
+      "note": "Product grids stack on phones; a browser check fails the build if a button label wraps."
+    },
+    {
+      "date": "2026-12-01",
+      "note": "Checkpoint 2: 21 responsive blocks, six reference emails rebuilt as specs, brand kits persisted."
+    },
+    {
+      "date": "2026-12-01",
+      "note": "Checkpoint 1: one brand kit holds every colour, font and size a block may read."
+    },
+    {
+      "date": "2026-12-01",
+      "note": "Shared reference library, catalogued by the model and curated by an operator."
+    },
+    {
+      "date": "2026-12-01",
+      "note": "Agent test-drive: add a public brand and watch every agent run, without sending anything."
+    },
+    {
+      "date": "2026-11-30",
+      "note": "Open and click tracking verified end to end on a real inbox over the public internet."
+    }
+  ]
+}

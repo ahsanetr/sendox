@@ -148,70 +148,110 @@ export function progress(): {
   };
 }
 
-/** The SRS's functional modules, M1-M25.
+/** The detail the plan's table cannot hold.
  *
- *  Names are fixed here because they come from the scope document and do not
- *  change; *status* is derived from the build plan, because that is the thing
- *  that moves. Splitting it this way keeps the page self-updating without
- *  making a public page depend on prose parsed out of a table cell.
+ *  `BUILD-PLAN.md` is the schedule. It is the right source for phases, their
+ *  week estimates, and therefore every percentage on this page — and it is
+ *  deliberately the only source for those, so the numbers cannot be nudged.
  *
- *  A module can appear in two phases — M3 is built in R1 and deepened in R2,
- *  M13 ships minimally then fully — so a module counts as done when any phase
- *  delivering it is done.
+ *  It cannot answer "what works today", and a module's status inferred from a
+ *  planned phase is a statement about intent rather than about code. Those
+ *  live in `docs/progress-detail.json`, audited against what is implemented
+ *  *and* tested. The two can legitimately disagree: phase 1.8 delivered the
+ *  three MJML layouts it promised and is done, while M11 as it is now defined
+ *  — composing each email from a block library — is not. Showing that
+ *  honestly is the entire point of the page.
  */
-const MODULE_NAMES: Record<string, string> = {
-  M1: "Auth, workspaces and roles",
-  M2: "Billing and usage metering",
-  M3: "Shopify connection and import",
-  M4: "Shopify webhooks and sync",
-  M5: "Contacts and behavioural events",
-  M6: "Brand onboarding and site extraction",
-  M7: "Brand knowledge vectorisation",
-  M8: "RAG retrieval and prompt assembly",
-  M9: "Strategy Agent",
-  M10: "Copywriting Agent",
-  M11: "Design Agent and email renderer",
-  M12: "Validation and approval queue",
-  M13: "Campaign engine",
-  M14: "Flow engine",
-  M15: "Signup forms",
-  M16: "Domain authentication and sending",
-  M17: "Open and click tracking",
-  M18: "Bounces, complaints, unsubscribes",
-  M19: "Optimisation Agent",
-  M20: "Predictive customer intelligence",
-  M21: "Conversational copilot",
-  M22: "Analytics and attribution",
-  M23: "SMS",
-  M24: "WhatsApp",
-  M25: "Cross-channel consent",
-};
+
+export type ModuleState = "done" | "partial" | "todo";
 
 export type Module = {
   id: string;
   name: string;
-  state: Phase["state"];
+  release: string;
+  phase: string;
+  state: ModuleState;
+  works: string;
 };
 
-const RANK = { done: 2, partial: 1, todo: 0 } as const;
+export type Checkpoint = {
+  id: string;
+  title: string;
+  state: "done" | "building" | "todo";
+  date: string;
+  note: string;
+};
 
-export function modules(phases: Phase[]): Module[] {
-  const best = new Map<string, Phase["state"]>();
+export type PipelineStep = {
+  step: string;
+  state: "live" | "partial" | "building" | "todo";
+  note: string;
+};
 
-  for (const phase of phases) {
-    for (const id of phase.modules) {
-      const current = best.get(id);
-      if (current === undefined || RANK[phase.state] > RANK[current]) {
-        best.set(id, phase.state);
-      }
-    }
+export type Detail = {
+  updated: string;
+  modules: Module[];
+  design_track: {
+    module: string;
+    title: string;
+    blurb: string;
+    checkpoints: Checkpoint[];
+  };
+  pipeline: { blurb: string; steps: PipelineStep[] };
+  changelog: { date: string; note: string }[];
+};
+
+function detailPath(): string {
+  return join(process.cwd(), "..", "..", "docs", "progress-detail.json");
+}
+
+export function detail(): Detail {
+  const parsed = JSON.parse(readFileSync(detailPath(), "utf8")) as Detail;
+
+  // A module quietly dropped from the file would silently vanish from a
+  // public page that claims to list all twenty-five, which is the one failure
+  // mode worth failing the build over.
+  const expected = Array.from({ length: 25 }, (_, i) => `M${i + 1}`);
+  const missing = expected.filter(
+    (id) => !parsed.modules.some((m) => m.id === id),
+  );
+  if (missing.length > 0) {
+    throw new Error(`progress-detail.json is missing ${missing.join(", ")}`);
   }
 
-  return Object.keys(MODULE_NAMES)
-    .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
-    .map((id) => ({
-      id,
-      name: MODULE_NAMES[id],
-      state: best.get(id) ?? "todo",
-    }));
+  return parsed;
+}
+
+/** Everything the page and `/progress.json` both need, assembled once. */
+export function snapshot() {
+  const plan = progress();
+  const extra = detail();
+  const modules = [...extra.modules].sort(
+    (a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)),
+  );
+
+  return {
+    updated: extra.updated,
+    percent: plan.percent,
+    weeksBuilt: Number(plan.built.toFixed(1)),
+    weeksPlanned: plan.planned,
+    releases: plan.releases.map((r) => ({
+      id: r.id,
+      name: r.name,
+      blurb: r.blurb,
+      percent: Math.round(r.fraction * 100),
+      phases: r.phases.length,
+      phasesDone: r.phases.filter((p) => p.state === "done").length,
+      phasesPartial: r.phases.filter((p) => p.state === "partial").length,
+    })),
+    modules,
+    counts: {
+      built: modules.filter((m) => m.state === "done").length,
+      partDone: modules.filter((m) => m.state === "partial").length,
+      total: modules.length,
+    },
+    designTrack: extra.design_track,
+    pipeline: extra.pipeline,
+    changelog: extra.changelog,
+  };
 }

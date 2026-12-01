@@ -2,7 +2,12 @@ import type { Metadata } from "next";
 
 import Link from "next/link";
 
-import { modules, progress, type Module, type Release } from "@/lib/progress";
+import {
+  snapshot,
+  type Checkpoint,
+  type ModuleState,
+  type PipelineStep,
+} from "@/lib/progress";
 
 /** A public, honest view of how far the project has got.
  *
@@ -23,10 +28,18 @@ export const metadata: Metadata = {
 };
 
 export default function ProgressPage() {
-  const { releases, phases, built: weeksBuilt, planned, percent } = progress();
-  const all = modules(phases);
-  const built = all.filter((m) => m.state === "done").length;
-  const partDone = all.filter((m) => m.state === "partial").length;
+  const {
+    updated,
+    percent,
+    weeksBuilt,
+    weeksPlanned,
+    releases,
+    modules: all,
+    counts,
+    designTrack,
+    pipeline,
+    changelog,
+  } = snapshot();
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-[52rem] px-6 py-14 sm:px-8 sm:py-20">
@@ -59,6 +72,13 @@ export default function ProgressPage() {
           project at COMSATS University Islamabad. This page is generated from
           the build plan, so it cannot flatter the work.
         </p>
+        <p className="text-[0.8125rem] text-muted-foreground">
+          Last updated <time dateTime={updated}>{longDate(updated)}</time>
+          <span aria-hidden> · </span>
+          <a href="/progress.json" className="prose-link font-medium">
+            the same data as JSON
+          </a>
+        </p>
       </header>
 
       <section aria-labelledby="overall" className="mt-12">
@@ -70,13 +90,14 @@ export default function ProgressPage() {
             {percent}%
           </p>
           <p className="pb-1.5 text-right text-[0.8125rem] leading-snug text-muted-foreground">
-            <span className="tabular">{weeksBuilt.toFixed(1)}</span> of{" "}
-            <span className="tabular">{planned.toFixed(0)}</span> planned weeks
+            <span className="tabular">{weeksBuilt}</span> of{" "}
+            <span className="tabular">{weeksPlanned.toFixed(0)}</span> planned
+            weeks
             <br />
             delivered and verified
           </p>
         </div>
-        <Meter fraction={weeksBuilt / planned} tall />
+        <Meter fraction={weeksBuilt / weeksPlanned} tall />
       </section>
 
       <section aria-labelledby="releases" className="mt-12">
@@ -102,33 +123,51 @@ export default function ProgressPage() {
             Functional modules
           </h2>
           <p className="tabular text-[0.8125rem] text-muted-foreground">
-            <span className="font-semibold text-foreground">{built} built</span>
-            {partDone > 0 && `, ${partDone} part-done`} of {all.length}
+            <span className="font-semibold text-foreground">
+              {counts.built} built
+            </span>
+            {counts.partDone > 0 && `, ${counts.partDone} part-done`} of{" "}
+            {counts.total}
           </p>
         </div>
 
-        {/* Two columns on anything wider than a phone. Twenty-five rows in one
-            column is a scroll; in two it is a glance. */}
-        <ul className="mt-4 grid gap-x-8 gap-y-0 sm:grid-cols-2">
+        {/* One column, not two. Each row now carries a sentence about what
+            works, and a two-column grid of sentences is a wall. */}
+        <ul className="mt-4 flex flex-col">
           {all.map((module) => (
             <li
               key={module.id}
-              className="flex items-baseline gap-2.5 border-b border-border py-2 text-[0.875rem] last:border-b-0 sm:[&:nth-last-child(2)]:border-b-0"
+              className="flex gap-2.5 border-b border-border py-2.5 text-[0.875rem] last:border-b-0"
             >
               <Status state={module.state} />
-              <span className="tabular w-8 shrink-0 text-xs font-bold text-teal">
+              <span className="tabular w-8 shrink-0 pt-px text-xs font-bold text-teal">
                 {module.id}
               </span>
-              <span
-                className={
-                  module.state === "todo" ? "text-muted-foreground" : ""
-                }
-              >
-                {module.name}
-              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <span
+                    className={
+                      module.state === "todo"
+                        ? "text-muted-foreground"
+                        : "font-medium"
+                    }
+                  >
+                    {module.name}
+                  </span>
+                  <span className="tabular ml-auto shrink-0 text-xs text-muted-foreground">
+                    {module.release}
+                  </span>
+                </div>
+                {module.works && (
+                  <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-pretty text-subtle-foreground">
+                    {module.works}
+                  </p>
+                )}
+              </div>
             </li>
           ))}
         </ul>
+
         {/* Drawn with the same component as the rows, so the legend cannot
             drift from what it explains. */}
         <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-muted-foreground">
@@ -142,6 +181,120 @@ export default function ProgressPage() {
             <li key={state} className="flex items-center gap-1.5">
               <Status state={state} />
               {label}
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section aria-labelledby="design" className="mt-12">
+        <h2
+          id="design"
+          className="text-xs font-semibold tracking-[0.06em] text-muted-foreground uppercase"
+        >
+          {designTrack.module} · {designTrack.title}
+        </h2>
+        <p className="mt-2 max-w-[52ch] text-[0.8125rem] leading-relaxed text-pretty text-subtle-foreground">
+          {designTrack.blurb}
+        </p>
+        <ol className="mt-4 flex flex-col">
+          {designTrack.checkpoints.map((checkpoint) => (
+            <li
+              key={checkpoint.id}
+              className="flex gap-2.5 border-b border-border py-2.5 text-[0.875rem] last:border-b-0"
+            >
+              <Status state={asModuleState(checkpoint.state)} />
+              <span className="tabular w-11 shrink-0 pt-px text-xs font-bold text-teal">
+                {checkpoint.id}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <span
+                    className={
+                      checkpoint.state === "todo"
+                        ? "text-muted-foreground"
+                        : "font-medium"
+                    }
+                  >
+                    {checkpoint.title}
+                  </span>
+                  <span className="tabular ml-auto shrink-0 text-xs text-muted-foreground">
+                    {checkpoint.date
+                      ? shortDate(checkpoint.date)
+                      : label(checkpoint)}
+                  </span>
+                </div>
+                {checkpoint.note && (
+                  <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-pretty text-subtle-foreground">
+                    {checkpoint.note}
+                  </p>
+                )}
+              </div>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section aria-labelledby="pipeline" className="mt-12">
+        <h2
+          id="pipeline"
+          className="text-xs font-semibold tracking-[0.06em] text-muted-foreground uppercase"
+        >
+          The pipeline
+        </h2>
+        <p className="mt-2 max-w-[52ch] text-[0.8125rem] leading-relaxed text-pretty text-subtle-foreground">
+          {pipeline.blurb}
+        </p>
+        <ol className="mt-4 flex flex-col">
+          {pipeline.steps.map((item, index) => (
+            <li
+              key={item.step}
+              className="flex items-baseline gap-2.5 border-b border-border py-2 text-[0.875rem] last:border-b-0"
+            >
+              <span className="tabular w-5 shrink-0 text-xs text-muted-foreground">
+                {index + 1}
+              </span>
+              <span
+                className={
+                  item.state === "todo"
+                    ? "text-muted-foreground"
+                    : "font-medium"
+                }
+              >
+                {item.step}
+              </span>
+              <span className="hidden text-[0.8125rem] text-subtle-foreground sm:inline">
+                {item.note}
+              </span>
+              <span className="ml-auto shrink-0">
+                <Badge state={item.state} />
+              </span>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section aria-labelledby="changelog" className="mt-12">
+        <h2
+          id="changelog"
+          className="text-xs font-semibold tracking-[0.06em] text-muted-foreground uppercase"
+        >
+          Recently
+        </h2>
+        <ul className="mt-4 flex flex-col">
+          {changelog.map((entry, index) => (
+            <li
+              key={`${entry.date}-${index}`}
+              className="flex gap-3 border-b border-border py-2.5 text-[0.875rem] last:border-b-0"
+            >
+              <time
+                dateTime={entry.date}
+                className="tabular w-16 shrink-0 text-xs text-muted-foreground"
+              >
+                {shortDate(entry.date)}
+              </time>
+              <span className="text-pretty text-subtle-foreground">
+                {entry.note}
+              </span>
             </li>
           ))}
         </ul>
@@ -169,12 +322,76 @@ export default function ProgressPage() {
   );
 }
 
+/** Dates are written out rather than left as ISO, which reads as a machine
+ *  stamp on a page meant for people. */
+function longDate(iso: string): string {
+  return new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+function shortDate(iso: string): string {
+  return new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
+}
+
+/** A checkpoint has one state more than a module does — "building" — because
+ *  a checkpoint is small enough to be visibly underway. It is drawn with the
+ *  module's half-filled ring, which already means exactly that. */
+function asModuleState(state: Checkpoint["state"]): ModuleState {
+  if (state === "done") return "done";
+  if (state === "building") return "partial";
+  return "todo";
+}
+
+function label(checkpoint: Checkpoint): string {
+  return checkpoint.state === "building" ? "in progress" : "planned";
+}
+
+const BADGE: Record<
+  PipelineStep["state"],
+  { text: string; className: string }
+> = {
+  live: {
+    text: "live",
+    className: "bg-primary-wash text-primary-soft-foreground",
+  },
+  partial: {
+    text: "partial",
+    className: "bg-surface-sunken text-subtle-foreground",
+  },
+  building: {
+    text: "building",
+    className: "bg-surface-sunken text-subtle-foreground",
+  },
+  todo: { text: "planned", className: "text-muted-foreground" },
+};
+
+/** A word, not a colour. The pipeline has four states and four shades of the
+ *  same green would be unreadable to anyone who cannot separate them. */
+function Badge({ state }: { state: PipelineStep["state"] }) {
+  const { text, className } = BADGE[state];
+  return (
+    <span
+      className={`rounded px-1.5 py-0.5 text-[0.6875rem] font-semibold ${className}`}
+    >
+      {text}
+    </span>
+  );
+}
+
 /** Built, part-built, or not started — in that order of visual weight.
  *
  *  A filled tick for done, a half-filled ring for partial, an empty ring for
  *  planned. Shape carries the meaning as well as colour, so the page still
  *  reads correctly in greyscale or to anyone who cannot separate the greens. */
-function Status({ state }: { state: Module["state"] }) {
+function Status({ state }: { state: ModuleState }) {
   if (state === "done") {
     return (
       <span
@@ -211,10 +428,11 @@ function Status({ state }: { state: Module["state"] }) {
   );
 }
 
-function ReleaseRow({ release }: { release: Release }) {
-  const done = release.phases.filter((p) => p.state === "done").length;
-  const partial = release.phases.filter((p) => p.state === "partial").length;
-
+function ReleaseRow({
+  release,
+}: {
+  release: ReturnType<typeof snapshot>["releases"][number];
+}) {
   return (
     <li className="flex flex-col gap-2 py-4">
       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
@@ -224,13 +442,13 @@ function ReleaseRow({ release }: { release: Release }) {
         <span className="font-semibold tracking-[-0.01em]">{release.name}</span>
         <span
           className={`tabular ml-auto text-[0.8125rem] font-semibold ${
-            release.fraction === 0 ? "text-muted-foreground" : ""
+            release.percent === 0 ? "text-muted-foreground" : ""
           }`}
         >
-          {Math.round(release.fraction * 100)}%
+          {release.percent}%
         </span>
       </div>
-      <Meter fraction={release.fraction} />
+      <Meter fraction={release.percent / 100} />
       {/* The separator is dropped once the blurb wraps, which it does on a
           phone — a line that opens with a stranded "·" reads as a bullet. */}
       <p className="text-[0.8125rem] text-muted-foreground">
@@ -239,8 +457,8 @@ function ReleaseRow({ release }: { release: Release }) {
           {" · "}
         </span>
         <span className="tabular block sm:inline">
-          {done} of {release.phases.length} phases
-          {partial > 0 && `, ${partial} part-done`}
+          {release.phasesDone} of {release.phases} phases
+          {release.phasesPartial > 0 && `, ${release.phasesPartial} part-done`}
         </span>
       </p>
     </li>
