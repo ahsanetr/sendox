@@ -83,8 +83,9 @@ fmt: ## Auto-format everything
 	cd $(API) && $(UV) run ruff format . && $(UV) run ruff check --fix .
 
 .PHONY: migrate
-migrate: ## Apply database migrations
+migrate: ## Apply database migrations and sync the shared template library
 	cd $(API) && $(UV) run alembic upgrade head
+	@$(MAKE) --no-print-directory seed-templates
 
 .PHONY: migration
 migration: ## Autogenerate a migration: make migration m="add contacts"

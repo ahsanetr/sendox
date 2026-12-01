@@ -258,12 +258,27 @@ def test_the_application_role_cannot_write_templates(settings: Settings) -> None
 
 
 def test_the_application_role_can_read_templates(settings: Settings) -> None:
+    """Seeds first, because a fresh database has no library.
+
+    The earlier version asserted against whatever happened to be in the
+    developer's database and passed only because it had been seeded by hand.
+    CI builds Postgres from the migrations, which create the table and no
+    rows, so it failed there — the same mistake as the RLS test that read
+    the laptop instead of the contract. A test that needs state creates it.
+    """
+    from sendox_api.db import get_sessionmaker
+
     try:
+        with get_sessionmaker(settings)() as owner:
+            templates.sync(owner)
+            owner.commit()
         with global_session(settings) as session:
             rows = templates.catalogue(session)
     except sqlalchemy.exc.SQLAlchemyError:
         pytest.skip("Postgres not running — start it with `make up`")
+
     assert len(rows) >= len(templates.ARCHETYPES)
+    assert {row.slug for row in rows} >= {str(a["slug"]) for a in templates.ARCHETYPES}
 
 
 def test_syncing_twice_changes_nothing_the_second_time(settings: Settings) -> None:
