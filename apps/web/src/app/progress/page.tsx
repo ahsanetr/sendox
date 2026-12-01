@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import Link from "next/link";
 
-import { progress, type Release } from "@/lib/progress";
+import { modules, progress, type Module, type Release } from "@/lib/progress";
 
 /** A public, honest view of how far the project has got.
  *
@@ -22,24 +22,11 @@ export const metadata: Metadata = {
     "What is built, what is not, and how much of the plan remains. Final year project, COMSATS University Islamabad.",
 };
 
-const WORKING = [
-  "Connect a Shopify store and import its customers, orders and products",
-  "Read the brand's own site and catalogue, and show every source it learned from",
-  "Write an email in the brand's voice, with the exact prompt behind it kept",
-  "Build it into three responsive layouts that hold up in Gmail and Apple Mail",
-  "Refuse to send a claim the catalogue cannot back up",
-  "Authenticate a sending domain with SPF, DKIM and DMARC, and deliver through Amazon SES",
-  "Count who opened it and what they clicked, with mail-provider prefetches kept separate",
-];
-
-const NEXT = [
-  "Bounce and complaint handling, with one-click unsubscribe",
-  "Send to a segment, with per-campaign results",
-  "Flows, the campaign engine and the strategy agent",
-];
-
 export default function ProgressPage() {
-  const { releases, built, planned, percent } = progress();
+  const { releases, phases, built: weeksBuilt, planned, percent } = progress();
+  const all = modules(phases);
+  const built = all.filter((m) => m.state === "done").length;
+  const partDone = all.filter((m) => m.state === "partial").length;
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-[52rem] px-6 py-14 sm:px-8 sm:py-20">
@@ -83,13 +70,13 @@ export default function ProgressPage() {
             {percent}%
           </p>
           <p className="pb-1.5 text-right text-[0.8125rem] leading-snug text-muted-foreground">
-            <span className="tabular">{built.toFixed(1)}</span> of{" "}
+            <span className="tabular">{weeksBuilt.toFixed(1)}</span> of{" "}
             <span className="tabular">{planned.toFixed(0)}</span> planned weeks
             <br />
             delivered and verified
           </p>
         </div>
-        <Meter fraction={built / planned} tall />
+        <Meter fraction={weeksBuilt / planned} tall />
       </section>
 
       <section aria-labelledby="releases" className="mt-12">
@@ -106,50 +93,59 @@ export default function ProgressPage() {
         </ul>
       </section>
 
-      <div className="mt-12 grid gap-10 sm:grid-cols-2">
-        <section aria-labelledby="working">
+      <section aria-labelledby="modules" className="mt-12">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <h2
-            id="working"
+            id="modules"
             className="text-xs font-semibold tracking-[0.06em] text-muted-foreground uppercase"
           >
-            Working today
+            Functional modules
           </h2>
-          <ul className="mt-4 flex flex-col gap-2.5">
-            {WORKING.map((line) => (
-              <li
-                key={line}
-                className="flex gap-2.5 text-[0.9375rem] leading-snug text-pretty"
-              >
-                <Tick />
-                <span>{line}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
+          <p className="tabular text-[0.8125rem] text-muted-foreground">
+            <span className="font-semibold text-foreground">{built} built</span>
+            {partDone > 0 && `, ${partDone} part-done`} of {all.length}
+          </p>
+        </div>
 
-        <section aria-labelledby="next">
-          <h2
-            id="next"
-            className="text-xs font-semibold tracking-[0.06em] text-muted-foreground uppercase"
-          >
-            Next
-          </h2>
-          <ul className="mt-4 flex flex-col gap-2.5">
-            {NEXT.map((line) => (
-              <li
-                key={line}
-                className="flex gap-2.5 text-[0.9375rem] leading-snug text-pretty text-subtle-foreground"
+        {/* Two columns on anything wider than a phone. Twenty-five rows in one
+            column is a scroll; in two it is a glance. */}
+        <ul className="mt-4 grid gap-x-8 gap-y-0 sm:grid-cols-2">
+          {all.map((module) => (
+            <li
+              key={module.id}
+              className="flex items-baseline gap-2.5 border-b border-border py-2 text-[0.875rem] last:border-b-0 sm:[&:nth-last-child(2)]:border-b-0"
+            >
+              <Status state={module.state} />
+              <span className="tabular w-8 shrink-0 text-xs font-bold text-teal">
+                {module.id}
+              </span>
+              <span
+                className={
+                  module.state === "todo" ? "text-muted-foreground" : ""
+                }
               >
-                <span
-                  aria-hidden
-                  className="mt-[0.5rem] size-1.5 shrink-0 rounded-full bg-input"
-                />
-                <span>{line}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      </div>
+                {module.name}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {/* Drawn with the same component as the rows, so the legend cannot
+            drift from what it explains. */}
+        <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-muted-foreground">
+          {(
+            [
+              ["done", "built"],
+              ["partial", "part-done"],
+              ["todo", "planned"],
+            ] as const
+          ).map(([state, label]) => (
+            <li key={state} className="flex items-center gap-1.5">
+              <Status state={state} />
+              {label}
+            </li>
+          ))}
+        </ul>
+      </section>
 
       <footer className="mt-14 border-t border-border pt-5 text-[0.8125rem] text-muted-foreground">
         <p className="text-pretty">
@@ -170,6 +166,48 @@ export default function ProgressPage() {
         </p>
       </footer>
     </main>
+  );
+}
+
+/** Built, part-built, or not started — in that order of visual weight.
+ *
+ *  A filled tick for done, a half-filled ring for partial, an empty ring for
+ *  planned. Shape carries the meaning as well as colour, so the page still
+ *  reads correctly in greyscale or to anyone who cannot separate the greens. */
+function Status({ state }: { state: Module["state"] }) {
+  if (state === "done") {
+    return (
+      <span
+        aria-label="built"
+        className="mt-0.5 grid size-[0.9375rem] shrink-0 place-items-center rounded-full bg-primary"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          className="size-2.5"
+          fill="none"
+          stroke="var(--primary-foreground)"
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M20 6 9 17l-5-5" />
+        </svg>
+      </span>
+    );
+  }
+  if (state === "partial") {
+    return (
+      <span
+        aria-label="part-built"
+        className="mt-0.5 size-[0.9375rem] shrink-0 rounded-full border-2 border-primary bg-[linear-gradient(90deg,var(--primary)_50%,transparent_50%)]"
+      />
+    );
+  }
+  return (
+    <span
+      aria-label="not started"
+      className="mt-0.5 size-[0.9375rem] shrink-0 rounded-full border-2 border-input"
+    />
   );
 }
 
@@ -233,26 +271,5 @@ function Meter({
         style={{ width: percent === 0 ? "0" : `${Math.max(percent, 2)}%` }}
       />
     </div>
-  );
-}
-
-function Tick() {
-  return (
-    <span
-      aria-hidden
-      className="mt-0.5 grid size-[1.125rem] shrink-0 place-items-center rounded-full bg-primary"
-    >
-      <svg
-        viewBox="0 0 24 24"
-        className="size-3"
-        fill="none"
-        stroke="var(--primary-foreground)"
-        strokeWidth="3.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M20 6 9 17l-5-5" />
-      </svg>
-    </span>
   );
 }

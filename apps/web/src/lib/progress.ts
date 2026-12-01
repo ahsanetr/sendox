@@ -21,6 +21,7 @@ export type Phase = {
   title: string;
   weeks: number;
   state: "done" | "partial" | "todo";
+  modules: string[];
 };
 
 export type Release = {
@@ -99,6 +100,7 @@ function parse(markdown: string): Phase[] {
       title: titleOf(cells[0] ?? ""),
       weeks: weeksCell ? Number(weeksCell) : R0_WEEKS_EACH,
       state: stateOf(cells[0] ?? ""),
+      modules: [...new Set((cells[0] ?? "").match(/M\d{1,2}/g) ?? [])],
     });
   }
 
@@ -112,6 +114,7 @@ const CREDIT = { done: 1, partial: 0.5, todo: 0 } as const;
 
 export function progress(): {
   releases: Release[];
+  phases: Phase[];
   built: number;
   planned: number;
   percent: number;
@@ -138,8 +141,77 @@ export function progress(): {
 
   return {
     releases,
+    phases,
     built,
     planned,
     percent: Math.round((built / planned) * 100),
   };
+}
+
+/** The SRS's functional modules, M1-M25.
+ *
+ *  Names are fixed here because they come from the scope document and do not
+ *  change; *status* is derived from the build plan, because that is the thing
+ *  that moves. Splitting it this way keeps the page self-updating without
+ *  making a public page depend on prose parsed out of a table cell.
+ *
+ *  A module can appear in two phases — M3 is built in R1 and deepened in R2,
+ *  M13 ships minimally then fully — so a module counts as done when any phase
+ *  delivering it is done.
+ */
+const MODULE_NAMES: Record<string, string> = {
+  M1: "Auth, workspaces and roles",
+  M2: "Billing and usage metering",
+  M3: "Shopify connection and import",
+  M4: "Shopify webhooks and sync",
+  M5: "Contacts and behavioural events",
+  M6: "Brand onboarding and site extraction",
+  M7: "Brand knowledge vectorisation",
+  M8: "RAG retrieval and prompt assembly",
+  M9: "Strategy Agent",
+  M10: "Copywriting Agent",
+  M11: "Design Agent and email renderer",
+  M12: "Validation and approval queue",
+  M13: "Campaign engine",
+  M14: "Flow engine",
+  M15: "Signup forms",
+  M16: "Domain authentication and sending",
+  M17: "Open and click tracking",
+  M18: "Bounces, complaints, unsubscribes",
+  M19: "Optimisation Agent",
+  M20: "Predictive customer intelligence",
+  M21: "Conversational copilot",
+  M22: "Analytics and attribution",
+  M23: "SMS",
+  M24: "WhatsApp",
+  M25: "Cross-channel consent",
+};
+
+export type Module = {
+  id: string;
+  name: string;
+  state: Phase["state"];
+};
+
+const RANK = { done: 2, partial: 1, todo: 0 } as const;
+
+export function modules(phases: Phase[]): Module[] {
+  const best = new Map<string, Phase["state"]>();
+
+  for (const phase of phases) {
+    for (const id of phase.modules) {
+      const current = best.get(id);
+      if (current === undefined || RANK[phase.state] > RANK[current]) {
+        best.set(id, phase.state);
+      }
+    }
+  }
+
+  return Object.keys(MODULE_NAMES)
+    .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
+    .map((id) => ({
+      id,
+      name: MODULE_NAMES[id],
+      state: best.get(id) ?? "todo",
+    }));
 }
