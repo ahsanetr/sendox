@@ -60,7 +60,13 @@ def unique_slug(session: Session, name: str) -> str:
 
 
 def create_workspace(
-    session: Session, owner: User, name: str, timezone: str = "UTC"
+    session: Session,
+    owner: User,
+    name: str,
+    timezone: str = "UTC",
+    *,
+    sandbox: bool = False,
+    source_url: str | None = None,
 ) -> tuple[Tenant, Membership]:
     """Create a workspace with its creator as owner.
 
@@ -69,7 +75,15 @@ def create_workspace(
     transaction, which is what lets the owner's membership satisfy the row-level
     security policy instead of bypassing it.
     """
-    tenant = Tenant(name=name.strip(), slug=unique_slug(session, name), timezone=timezone)
+    tenant = Tenant(
+        name=name.strip(),
+        slug=unique_slug(session, name),
+        timezone=timezone,
+        # A sandbox workspace is built from a brand's public pages to watch the
+        # agents work. `sender.plan` refuses to dispatch from one.
+        sandbox=sandbox,
+        source_url=source_url,
+    )
     session.add(tenant)
     session.flush()
 

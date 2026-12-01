@@ -1,13 +1,27 @@
 "use client";
 
-import { Building2, CheckCheck, DownloadCloud, Sparkles, Store } from "lucide-react";
+import {
+  Building2,
+  CheckCheck,
+  DownloadCloud,
+  Sparkles,
+  Store,
+} from "lucide-react";
 import Link from "next/link";
 
 import { getBrandProfile, getImportedData, getShopifyStatus } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { usePolledResource } from "@/lib/use-polled-resource";
+import { SandboxProgress } from "@/components/app/sandbox-progress";
 import { PageHeader } from "@/components/app/page-header";
-import { Button, EmptyState, Figures, Pill, Section, Table } from "@/components/app/primitives";
+import {
+  Button,
+  EmptyState,
+  Figures,
+  Pill,
+  Section,
+  Table,
+} from "@/components/app/primitives";
 
 export default function HomePage() {
   const { activeWorkspace } = useSession();
@@ -18,7 +32,12 @@ export default function HomePage() {
         title={activeWorkspace?.name ?? "Home"}
         description="What Sendox is waiting on, and what it has done for you."
       />
-      {activeWorkspace ? <Overview workspaceId={activeWorkspace.id} /> : <NoWorkspace />}
+      <SandboxProgress />
+      {activeWorkspace ? (
+        <Overview workspaceId={activeWorkspace.id} />
+      ) : (
+        <NoWorkspace />
+      )}
     </>
   );
 }
@@ -127,7 +146,9 @@ function Overview({ workspaceId }: { workspaceId: string }) {
                 ["Voice", brand.tone],
               ].map(([label, value]) => (
                 <div key={label} className="px-4 py-2.5">
-                  <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+                  <dt className="text-xs font-medium text-muted-foreground">
+                    {label}
+                  </dt>
                   <dd className="mt-0.5 line-clamp-2 text-sm leading-relaxed">
                     {value ?? "—"}
                   </dd>
@@ -154,7 +175,10 @@ function Overview({ workspaceId }: { workspaceId: string }) {
           <Figures
             items={[
               { label: "Contacts", value: counts.contacts.toLocaleString() },
-              { label: "Recorded events", value: counts.events.toLocaleString() },
+              {
+                label: "Recorded events",
+                value: counts.events.toLocaleString(),
+              },
               { label: "Products", value: counts.products.toLocaleString() },
             ]}
           />
@@ -172,15 +196,29 @@ function Overview({ workspaceId }: { workspaceId: string }) {
               >
                 {data.top_contacts.map((contact) => (
                   <tr key={contact.email} className="row-hover">
-                    <td className="px-4 py-2.5 font-medium">{contact.name ?? "—"}</td>
-                    <td className="px-4 py-2.5 text-muted-foreground">{contact.email}</td>
-                    <td className="tabular px-4 py-2.5 text-right">{contact.orders}</td>
+                    <td className="px-4 py-2.5 font-medium">
+                      {contact.name ?? "—"}
+                    </td>
+                    <td className="px-4 py-2.5 text-muted-foreground">
+                      {contact.email}
+                    </td>
+                    <td className="tabular px-4 py-2.5 text-right">
+                      {contact.orders}
+                    </td>
                     <td className="tabular px-4 py-2.5 text-right">
                       {contact.spent.toFixed(2)}
                     </td>
                     <td className="px-4 py-2.5">
-                      <Pill tone={contact.consent === "subscribed" ? "positive" : "neutral"}>
-                        {contact.consent === "subscribed" ? "Subscribed" : contact.consent}
+                      <Pill
+                        tone={
+                          contact.consent === "subscribed"
+                            ? "positive"
+                            : "neutral"
+                        }
+                      >
+                        {contact.consent === "subscribed"
+                          ? "Subscribed"
+                          : contact.consent}
                       </Pill>
                     </td>
                   </tr>

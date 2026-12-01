@@ -11,6 +11,7 @@ from sendox_api.models.brand import BrandPage, BrandProfile, BrandTone
 from sendox_api.models.brand_analysis import BrandAnalysis
 from sendox_api.models.contact import ConsentState, Contact, Event, EventType, Product
 from sendox_api.models.email_render import EmailRender, LayoutChoiceSource
+from sendox_api.models.email_template import EmailTemplate
 from sendox_api.models.invitation import Invitation
 from sendox_api.models.membership import MemberRole, Membership
 from sendox_api.models.message import Message, MessageChannel, MessageStatus
@@ -35,6 +36,7 @@ __all__ = [
     "Contact",
     "DomainStatus",
     "EmailRender",
+    "EmailTemplate",
     "EmailToken",
     "Event",
     "EventKind",

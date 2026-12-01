@@ -98,6 +98,16 @@ db-reset: ## Drop and recreate the schema (DESTROYS local data)
 status-page: ## Regenerate docs/status-page.html from live API data (then publish it)
 	$(UV) run --quiet python scripts/status-page.py
 
+.PHONY: seed-templates
+seed-templates: ## Sync the shared campaign archetypes into the database
+	@cd $(API) && $(UV) run python -c "from sendox_api.config import Settings; \
+from sendox_api.db import get_sessionmaker; \
+from sendox_api.services import templates; \
+s=Settings(); \
+sess=get_sessionmaker(s)(); \
+print('added %d, updated %d' % templates.sync(sess)); \
+sess.commit()"
+
 .PHONY: tunnel
 tunnel: ## Start a public tunnel and write its URL into .env and shopify.app.toml
 	./scripts/tunnel.sh

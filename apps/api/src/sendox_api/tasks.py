@@ -410,3 +410,113 @@ def dispatch_send_run(self: Any, tenant_id: str, run_id: str) -> dict[str, Any]:
         "suppressed": suppressed,
         "more": remaining,
     }
+
+
+@celery_app.task(name="sendox.run_sandbox_pipeline", bind=True, max_retries=0)
+def run_sandbox_pipeline(self: Any, tenant_id: str) -> dict[str, Any]:
+    """Catalogue, pages, voice, copy, design, checks — in that order, once.
+
+    One task rather than a chain of six, because every stage needs the one
+    before it and a chain that fails in the middle leaves a workspace whose
+    state nobody can read. Here a failure stops at a known point and
+    `sandbox.progress` reports exactly how far it got, since progress is read
+    off the artifacts rather than off a status this task would have to keep
+    updating.
+
+    `max_retries=0` on purpose. Each stage costs a model call or somebody
+    else's bandwidth, and a retry would repeat the expensive half to fix the
+    cheap half. Re-running the whole thing is a deliberate act.
+    """
+    import asyncio
+    import uuid as _uuid
+
+    from sqlalchemy.orm import Session
+
+    from sendox_api.clients import chroma
+    from sendox_api.clients.storefront import StorefrontCrawler
+    from sendox_api.db import tenant_session
+    from sendox_api.models import Message, Tenant
+    from sendox_api.services import (
+        brand_analysis,
+        brand_knowledge,
+        brand_profile,
+        copywriter,
+        designer,
+        public_brand,
+        sandbox,
+        validation,
+    )
+
+    def _message(session: Session, message_id: _uuid.UUID) -> Message:
+        row: Message | None = session.get(Message, message_id)
+        if row is None:
+            raise RuntimeError("the draft disappeared between stages")
+        return row
+
+    settings = get_settings()
+    tenant = _uuid.UUID(tenant_id)
+    done: list[str] = []
+
+    with tenant_session(settings, tenant) as session:
+        row = session.get(Tenant, tenant)
+        if row is None or not row.sandbox or not row.source_url:
+            return {"status": "skipped", "reason": "not a sandbox workspace with a source URL"}
+        url = row.source_url
+
+    async def run() -> dict[str, Any]:
+        # 1. The catalogue, from what the shop already serves to anyone.
+        with tenant_session(settings, tenant) as session:
+            catalogue = await public_brand.fetch_catalogue(url)
+            if catalogue.products:
+                public_brand.store_products(session, tenant, url, catalogue)
+                done.append("catalogue")
+
+        # 2. The brand's own writing. Rate-limited inside the crawler, because
+        #    this is somebody's shop and a crawl must never be why a customer
+        #    waits.
+        report = await StorefrontCrawler(url).crawl()
+        if not report.pages:
+            return {"status": "empty", "reason": "nothing readable on that site", "done": done}
+
+        with tenant_session(settings, tenant) as session:
+            brand_profile.record_pages(session, tenant, None, report.pages)
+            profile = brand_profile.ensure_profile(session, tenant)
+            if profile.logo_url is None:
+                guessed = brand_profile.guess_assets(report.pages)
+                if guessed is not None:
+                    profile.logo_url = guessed
+        done.append("pages")
+
+        chunks = brand_knowledge.chunks_from_pages(tenant, report.pages)
+        await chroma.aupsert_chunks(settings, tenant, chunks)
+
+        # 3. What the agent concludes about voice and audience.
+        with tenant_session(settings, tenant) as session:
+            await brand_analysis.analyse(settings, session, tenant)
+        done.append("analysis")
+
+        # 4-6. The three agents, each reading what the one before it wrote.
+        with tenant_session(settings, tenant) as session:
+            brief = copywriter.Brief(goal=sandbox.DEFAULT_BRIEF)
+            message = await copywriter.write(settings, session, tenant, brief)
+            message_id = message.id
+        done.append("draft")
+
+        # Re-read the message in each session: it was written in a
+        # transaction that has since committed, and the agents take the row
+        # rather than its id.
+        with tenant_session(settings, tenant) as session:
+            await designer.render(settings, session, tenant, _message(session, message_id))
+        done.append("render")
+
+        with tenant_session(settings, tenant) as session:
+            await validation.validate(settings, session, tenant, _message(session, message_id))
+        done.append("validation")
+
+        return {"status": "ok", "done": done, "message_id": str(message_id)}
+
+    try:
+        return asyncio.run(run())
+    except Exception as exc:  # noqa: BLE001 - the stage reached is the useful part
+        log.error("sandbox.pipeline_failed", tenant=tenant_id, done=done, error=str(exc))
+        return {"status": "failed", "done": done, "error": str(exc)[:500]}

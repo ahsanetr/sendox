@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BookOpen,
   Boxes,
   ChevronDown,
   Home,
@@ -26,6 +27,7 @@ const NAV: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/flows", label: "Flows", icon: Workflow },
   { href: "/contacts", label: "Contacts", icon: Users },
   { href: "/brand", label: "Brand", icon: Sparkles },
+  { href: "/templates", label: "Library", icon: BookOpen },
   { href: "/sending", label: "Sending", icon: Send },
 ];
 
@@ -51,7 +53,11 @@ export function Sidebar() {
     <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col gap-6 border-r border-sidebar-border bg-sidebar px-3.5 py-5 text-sidebar-foreground">
       <Link href="/" className="flex items-center gap-2.5 px-2">
         <span className="grid size-[30px] place-items-center rounded-lg bg-primary">
-          <Send className="size-4 text-primary-foreground" strokeWidth={2.2} aria-hidden />
+          <Send
+            className="size-4 text-primary-foreground"
+            strokeWidth={2.2}
+            aria-hidden
+          />
         </span>
         <span className="text-[1.125rem] font-bold tracking-[-0.02em] text-foreground">
           Sendox
@@ -82,7 +88,10 @@ export function Sidebar() {
                   : "Prototype plan"}
               </span>
             </span>
-            <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <ChevronDown
+              className="size-4 shrink-0 text-muted-foreground"
+              aria-hidden
+            />
           </button>
 
           {switcherOpen && (
@@ -145,8 +154,8 @@ export function Sidebar() {
           Prototype build
         </span>
         <span className="text-xs leading-relaxed text-subtle-foreground">
-          Campaigns, flows and the AI copilot arrive in later releases. What works
-          today is listed on{" "}
+          Campaigns, flows and the AI copilot arrive in later releases. What
+          works today is listed on{" "}
           <Link href="/dev" className="prose-link">
             System
           </Link>

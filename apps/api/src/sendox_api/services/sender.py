@@ -52,6 +52,7 @@ from sendox_api.models import (
     SendingDomain,
     SendRun,
     SendStatus,
+    Tenant,
     TrackedLink,
 )
 from sendox_api.services import designer, rate_limit, sending_domains, tracking
@@ -87,6 +88,28 @@ class Plan:
 
 
 # ------------------------------------------------------------------- guards
+
+
+def _not_a_sandbox(session: Session, tenant_id: uuid.UUID) -> None:
+    """Refuse to send from a workspace built out of someone's public pages.
+
+    A sandbox workspace exists to watch the agents work on a real brand's
+    voice and catalogue. That brand was never asked, has agreed to nothing,
+    and its customers are not ours to write to. The guard is here rather than
+    in the router because this is the single place every dispatch passes
+    through: a new caller that forgets the check still cannot send.
+
+    It is the first guard, before the message and the domain are even loaded,
+    so the refusal says the true reason rather than complaining about an
+    unverified domain that is beside the point.
+    """
+    tenant = session.get(Tenant, tenant_id)
+    if tenant is not None and tenant.sandbox:
+        raise CannotSend(
+            "this is a sandbox workspace, built from public pages to test the "
+            "agents. It cannot send email, and the brand it was built from "
+            "never agreed to be emailed."
+        )
 
 
 def _approved_message(session: Session, message_id: uuid.UUID) -> Message:
@@ -193,6 +216,7 @@ def plan(
     available without doing it, and so the API can reject a bad run
     synchronously instead of in a worker nobody is watching.
     """
+    _not_a_sandbox(session, tenant_id)
     message = _approved_message(session, message_id)
     domain = _verified_domain(session)
     render = _latest_render(session, message_id)

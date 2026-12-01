@@ -1028,3 +1028,56 @@ export const controlSendRun = (
       body: action === "stop" ? JSON.stringify({ reason }) : undefined,
     },
   );
+
+/** A campaign archetype from the shared library.
+ *
+ *  Global, not per workspace: these rows are written by us and identical for
+ *  everyone, which is why they can be shown to every brand. `layout_id` points
+ *  at one of the Design Agent's real layouts, so an archetype can be built
+ *  rather than only read about.
+ */
+export type CampaignTemplate = {
+  slug: string;
+  name: string;
+  goal: string;
+  when_to_use: string;
+  pitfall: string;
+  layout_id: string;
+  subject_examples: string[];
+  structure: string[];
+};
+
+export const getTemplates = () =>
+  request<{ templates: CampaignTemplate[] }>("/templates");
+
+/** How far the agents have got in a sandbox workspace.
+ *
+ *  Derived from the artifacts rather than a status column, so it cannot drift
+ *  from what actually exists and a resumed run skips what is already there.
+ */
+export type SandboxProgress = {
+  sandbox: boolean;
+  source_url: string | null;
+  finished: boolean;
+  done: number;
+  total: number;
+  message_id: string | null;
+  stages: { key: string; label: string; done: boolean; detail: string }[];
+};
+
+export const getSandboxProgress = (workspaceId: string) =>
+  request<SandboxProgress>(`/workspaces/${workspaceId}/sandbox`);
+
+export const trySandboxBrand = (url: string, name?: string) =>
+  request<{
+    workspace: {
+      id: string;
+      name: string;
+      sandbox: boolean;
+      source_url: string;
+    };
+    note: string;
+  }>("/sandbox/brands", {
+    method: "POST",
+    body: JSON.stringify({ url, name: name || null }),
+  });
