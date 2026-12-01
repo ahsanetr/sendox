@@ -381,3 +381,61 @@ def test_the_block_list_does_not_describe_a_boolean_as_text() -> None:
     text = composer.blocks_block()
     assert "`on_dark`: true or false" in text
     assert "goes in `props`" in text
+
+
+def test_an_invented_image_url_never_reaches_the_email() -> None:
+    """A model asked for a picture will happily invent a plausible URL for
+    one, and a broken image icon where the hero should be is worse than no
+    hero at all."""
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {
+                "block": "lifestyle_image",
+                "purpose": "set the scene",
+                "image": {"source": "https://cdn.invented/lifestyle.jpg", "reason": "mood"},
+            },
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    with pytest.raises(ValueError, match="does not have"):
+        composer.to_spec(
+            design,
+            {},
+            kit(),
+            product_ids={},
+            images={"Ultramykt håndkle": "https://cdn.test/t.jpg"},
+        )
+
+
+def test_a_picture_named_loosely_still_resolves() -> None:
+    """The plan says "the folded towels" where the catalogue says
+    "Ultramykt håndkle"; an exact-match lookup would reject almost
+    everything a design legitimately asks for."""
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {
+                "block": "lifestyle_image",
+                "purpose": "set the scene",
+                "image": {"source": "Ultramykt håndkle, folded", "reason": "mood"},
+            },
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    spec = composer.to_spec(
+        design, {}, kit(), product_ids={}, images={"Ultramykt håndkle": "https://cdn.test/t.jpg"}
+    )
+    assert spec.sections[0].image_url == "https://cdn.test/t.jpg"  # type: ignore[union-attr]
+
+
+def test_the_designer_is_told_which_pictures_exist() -> None:
+    text = composer.images_block({"Ultramykt håndkle": "https://cdn.test/t.jpg"})
+    assert "Ultramykt håndkle" in text
+    assert "https://cdn.test/t.jpg" not in text, "names, not URLs — the plan names things"
+
+
+def test_a_brand_with_no_photography_is_told_so() -> None:
+    assert "Design without photography" in composer.images_block({})

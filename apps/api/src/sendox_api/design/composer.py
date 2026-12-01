@@ -248,6 +248,21 @@ def blocks_block() -> str:
     return "\n".join(lines)
 
 
+def images_block(images: dict[str, str]) -> str:
+    """The pictures the brand has, by name.
+
+    Named rather than listed as URLs, because a design asks for "the folded
+    towels" and should not have to carry a CDN path around to do it. What it
+    names is resolved back to a URL at assembly; anything it names that is
+    not here is dropped rather than rendered as a broken image.
+    """
+    if not images:
+        return "# Pictures available\n\nNone. Design without photography."
+    lines = ["# Pictures available", "", "Name one of these in `image.source`:", ""]
+    lines += [f"- {name}" for name in sorted(images)[:40]]
+    return "\n".join(lines)
+
+
 def library_block(inspirations: list[Inspiration]) -> str:
     """The moodboard, in words, in the order the pictures were attached.
 
@@ -514,6 +529,29 @@ def _coerce(field: Any, value: Any, existing: Any, kit: BrandKit) -> Any:
     return {"label": value, "url": url or kit.site_url or "#"}
 
 
+def _resolve_image(source: str, images: dict[str, str]) -> str:
+    """A named image, resolved to a URL the brand owns, or nothing.
+
+    Matched loosely because the plan says "the folded towels lifestyle shot"
+    where the catalogue says "Ultramykt håndkle" — an exact-match lookup
+    would reject almost everything the design legitimately asked for.
+    """
+    wanted = source.strip()
+    if not wanted:
+        return ""
+    # Already a URL we handed it.
+    if wanted in images.values():
+        return wanted
+    lowered = {name.lower(): url for name, url in images.items()}
+    if wanted.lower() in lowered:
+        return lowered[wanted.lower()]
+    for name, url in lowered.items():
+        if name and (name in wanted.lower() or wanted.lower() in name):
+            return url
+    log.info("composer.image_not_found", source=wanted[:80])
+    return ""
+
+
 def _product_capacity(field: Any) -> int | None:
     """How many products a field holds, or None if it is not a product field."""
     from sendox_api.design.spec import ProductRef
@@ -534,6 +572,7 @@ def to_spec(
     kit: BrandKit,
     *,
     product_ids: dict[str, str],
+    images: dict[str, str] | None = None,
     title: str = "",
     preview: str = "",
 ) -> EmailSpec:
@@ -577,8 +616,27 @@ def to_spec(
                 continue
             props[target] = _coerce(fields[target], value, props.get(target), kit)
 
+        # An image the brand actually has, or none. The plan names a source
+        # in words — a product title, an asset name — and a model asked for
+        # a picture will happily invent a plausible URL for one. Resolving
+        # through what the sync and the brand profile actually hold is the
+        # difference between an email with a photograph in it and an email
+        # with a broken image icon where the photograph should be.
         if "image_url" in fields and planned.image and planned.image.source:
-            props["image_url"] = planned.image.source
+            found = _resolve_image(planned.image.source, images or {})
+            if found:
+                props["image_url"] = found
+            elif fields["image_url"].is_required():
+                # Named, required, and not a picture the brand has. Said
+                # plainly, because "image_url: field required" would send the
+                # model looking for a missing field rather than for the
+                # photograph it invented.
+                raise ValueError(
+                    f"section s{index} ({planned.block}) asks for the image "
+                    f"'{planned.image.source}', which this brand does not have. "
+                    f"Name one of the pictures listed, or use a block that "
+                    f"needs no photograph."
+                )
 
         named = [t for t in planned.products if t in product_ids]
         for field_name, model_field in fields.items():
@@ -656,6 +714,7 @@ async def compose(
     brand_context: str = "",
     product_context: str = "",
     product_ids: dict[str, str],
+    images: dict[str, str] | None = None,
     requested_by: uuid.UUID | None = None,
     title: str = "",
     preview: str = "",
@@ -683,6 +742,11 @@ async def compose(
     # moodboard places is how a sale brief ended up shown five paragraphs
     # and one photograph: their wording matches a sale brief closely, and
     # none of them can teach the model what a sale email looks like.
+    # The designer sees the catalogue *and* what photography exists; the
+    # writer sees only the catalogue, because a list of picture names is
+    # nothing a sentence is written from.
+    design_context = f"{product_context}\n\n{images_block(images or {})}"
+
     designs = [row for row in library_rows if getattr(row, "image_url", None)]
     inspirations = gather(
         candidates_from(designs or library_rows),
@@ -712,7 +776,7 @@ async def compose(
                 brief,
                 inspirations,
                 brand_context=brand_context,
-                product_context=product_context,
+                product_context=design_context,
                 requested_by=requested_by,
                 correction=correction,
                 existing=existing,
@@ -759,6 +823,7 @@ async def compose(
                 filled,
                 kit,
                 product_ids=product_ids,
+                images=images,
                 title=(title or brief.goal)[:200],
                 preview=(preview or brief.offer or brief.goal)[:200],
             )

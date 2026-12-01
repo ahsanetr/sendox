@@ -565,17 +565,25 @@ def _composed_warnings(result: Any, text: str) -> list[str]:
     return warnings
 
 
-def _catalogue_for_composer(session: Session) -> tuple[dict[str, str], dict[str, Any]]:
-    """Titles to ids for the design, and ids to products for the render.
+def _catalogue_for_composer(
+    session: Session,
+) -> tuple[dict[str, str], dict[str, Any], dict[str, str]]:
+    """Titles to ids, ids to products, and names to photographs.
 
     The split is the rule the whole design system rests on: the agent names a
     product by its title and never sees a price, and the price, the URL and
     the photograph are resolved here from what the sync last wrote.
+
+    The third map is the same idea for pictures. A design that wants a
+    lifestyle shot names one; a model asked for a picture will invent a
+    plausible URL, so what it names is resolved against images the brand
+    actually has rather than passed through.
     """
     from sendox_api.design import renderer as block_renderer
 
     titles: dict[str, str] = {}
     resolved: dict[str, Any] = {}
+    images: dict[str, str] = {}
     for product in session.scalars(select(Product).order_by(Product.title)):
         key = product.shopify_product_id
         if not key:
@@ -587,7 +595,9 @@ def _catalogue_for_composer(session: Session) -> tuple[dict[str, str], dict[str,
             image_url=product.image_url,
             price=_price_of(product),
         )
-    return titles, resolved
+        if product.image_url:
+            images[product.title] = product.image_url
+    return titles, resolved, images
 
 
 async def render_composed(
@@ -607,7 +617,7 @@ async def render_composed(
     from sendox_api.design import renderer as block_renderer
 
     kit = derive.load(session, tenant_id)
-    titles, resolved = _catalogue_for_composer(session)
+    titles, resolved, images = _catalogue_for_composer(session)
 
     with global_session(settings) as library:
         library_rows = list(templates.catalogue(library))
@@ -622,6 +632,7 @@ async def render_composed(
         brand_context=brand_context.as_prompt_block(brand_context.compose(session, tenant_id)),
         product_context=catalogue_block(session),
         product_ids=titles,
+        images=images,
         requested_by=requested_by,
         title=(message.subject_variants[0] if message.subject_variants else ""),
         preview=message.preheader,
