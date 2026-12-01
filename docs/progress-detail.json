@@ -107,8 +107,8 @@
       "name": "Design Agent and email renderer",
       "release": "R1",
       "phase": "1.8",
-      "state": "done",
-      "works": "Composes each email from a library of responsive blocks, inspired by a shared reference library; produces a design plan that the Copywriting Agent fills. Each email is designed rather than chosen, and the plan records which reference inspired which section."
+      "state": "partial",
+      "works": "Composes each email from a library of responsive blocks, inspired by a shared reference library; produces a design plan that the Copywriting Agent fills. The pipeline is built and unit-tested; the end-to-end run across three briefs has not passed yet."
     },
     {
       "id": "M12",
@@ -252,15 +252,15 @@
       {
         "id": "CP3",
         "title": "Composer: brief to design plan to EmailSpec",
-        "state": "done",
-        "date": "2026-12-01",
+        "state": "building",
+        "date": "",
         "note": "Brief, then six reference designs re-ranked for difference from each other and shown as pictures, then a design plan saying what each section is for and which reference it took its idea from, then copy written into the slots the plan declared. A design more than three quarters the same shape as any one reference is sent back."
       },
       {
         "id": "CP3.1",
         "title": "Composer wired into the render endpoint",
-        "state": "done",
-        "date": "2026-12-01",
+        "state": "building",
+        "date": "",
         "note": "Rendering a draft now designs it. The plan is stored on the render and the email's provenance — which reference inspired which section — is shown beside it. Falls back to the three fixed layouts when the model is unavailable."
       },
       {
