@@ -11,13 +11,28 @@ belong in code and in version control where a change is reviewable, not in a
 migration that can only run once.
 """
 
+import json
+import re
+import uuid
+
 import structlog
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from sendox_api.clients import claude
+from sendox_api.config import Settings
 from sendox_api.models import EmailTemplate
 
 log = structlog.get_logger(__name__)
+
+# The layouts the Design Agent can actually build. A template pointing at
+# anything else is a dead end for whoever follows it.
+KNOWN_LAYOUTS = {"announcement", "single-product", "product-showcase"}
+
+
+class CannotAnalyse(RuntimeError):
+    """The model could not read the design, or did not answer usefully."""
+
 
 # `layout_id` points at the Design Agent's real layouts, so an archetype a
 # merchant likes can be built rather than only read about.
@@ -741,3 +756,115 @@ def as_prompt_block(session: Session, limit: int = 14) -> str:
             ]
 
     return "\n".join(line for line in lines if line is not None).strip()
+
+
+# What the model is asked to produce from a design it is shown. Deliberately
+# the same fields an operator edits by hand: the AI's job is a first draft of
+# the entry, not a different kind of record that then needs reconciling.
+ANALYSIS_SCHEMA = """Return a single JSON object, no prose around it:
+
+{
+  "name": "a short name for this design, 2-5 words, naming the brand if its
+           logo is legible",
+  "goal": "one sentence on what this email is trying to achieve",
+  "when_to_use": "two sentences on the situation where this shape works, and
+                  the situation where it does not",
+  "pitfall": "the way this kind of email is most often got wrong — the thing a
+              designer copying it would not think of",
+  "notes": "the anatomy, as a single line of blocks separated by ' · '. This is
+            the field the Design Agent actually reuses, so describe structure
+            and never copy",
+  "layout_id": "announcement | single-product | product-showcase",
+  "subject_examples": ["one plausible subject line in this shape, in English"],
+  "structure": ["each block in reading order, 3-7 entries, short"]
+}"""
+
+ANALYSIS_SYSTEM = (
+    "You are cataloguing a marketing email design for a reference library.\n"
+    "\n"
+    "You are shown a full-length screenshot of one email. Describe its "
+    "*anatomy* — the blocks it is built from, in order — because that is the "
+    "part another email can reuse. Never reproduce its words, its offer, its "
+    "prices or its product names: a library entry that carries somebody "
+    "else's copy is a trap for whoever reads it next.\n"
+    "\n"
+    "Name the failure mode honestly. Every design pattern has one, and it is "
+    "the most useful thing in the entry — anyone can see what the design looks "
+    "like, nobody can see what goes wrong when it is copied badly.\n"
+    "\n"
+    "If the screenshot is not a marketing email, say so in `goal` and keep "
+    "everything else minimal rather than inventing a description.\n"
+    "\n"
+    "`layout_id` is which of three renderers could build this: "
+    "`announcement` for no product blocks, `single-product` for one, "
+    "`product-showcase` for two or three.\n"
+    "\n"
+    "Return JSON only."
+)
+
+
+async def analyse(settings: Settings, image: bytes, media_type: str) -> dict[str, object]:
+    """Ask the model what a design is, and get back a library entry.
+
+    A first draft, explicitly. The operator edits it afterwards, which is why
+    the fields are the ones they already edit rather than a separate
+    AI-shaped record that would then need reconciling with the human one.
+
+    Raises `CannotAnalyse` rather than returning a half-filled entry: a
+    template whose description is a guess is worse than one an operator has
+    to write, because nobody can tell which is which later.
+    """
+    if not claude.is_configured(settings):
+        raise CannotAnalyse("ANTHROPIC_API_KEY is not set, so designs cannot be read")
+
+    try:
+        completion = await claude.complete(
+            settings,
+            ANALYSIS_SCHEMA,
+            system=ANALYSIS_SYSTEM,
+            image=claude.Image(data=image, media_type=media_type),
+        )
+    except claude.ClaudeCallFailed as exc:
+        raise CannotAnalyse(str(exc)) from exc
+
+    try:
+        parsed = json.loads(_only_json(completion.text))
+    except (ValueError, TypeError) as exc:
+        raise CannotAnalyse("the model did not return readable JSON") from exc
+
+    if not isinstance(parsed, dict):
+        raise CannotAnalyse("the model returned something that was not an object")
+
+    layout = str(parsed.get("layout_id") or "")
+    return {
+        "name": str(parsed.get("name") or "Untitled design")[:120],
+        "goal": str(parsed.get("goal") or ""),
+        "when_to_use": str(parsed.get("when_to_use") or ""),
+        "pitfall": str(parsed.get("pitfall") or ""),
+        "notes": str(parsed.get("notes") or ""),
+        # A layout the renderer does not have is a dead pointer, so an
+        # unrecognised one falls back rather than being stored.
+        "layout_id": layout if layout in KNOWN_LAYOUTS else "announcement",
+        "subject_examples": [str(x) for x in parsed.get("subject_examples") or []][:3],
+        "structure": [str(x) for x in parsed.get("structure") or []][:8],
+        "kind": "reference",
+    }
+
+
+def _only_json(text: str) -> str:
+    """The object, with any fence or preamble stripped."""
+    start, end = text.find("{"), text.rfind("}")
+    return text[start : end + 1] if start >= 0 and end > start else text
+
+
+def slug_for(session: Session, name: str) -> str:
+    """A readable, unique slug. Collisions get a numeric suffix."""
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60] or "design"
+    taken = set(session.scalars(select(EmailTemplate.slug)))
+    if base not in taken:
+        return base
+    for n in range(2, 200):
+        candidate = f"{base}-{n}"
+        if candidate not in taken:
+            return candidate
+    return f"{base}-{uuid.uuid4().hex[:6]}"

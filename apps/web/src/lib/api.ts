@@ -1,6 +1,8 @@
 // Typed client for the Sendox API. One place that knows the base URL and the
 // response shapes, so components stay free of fetch plumbing.
 
+import { shrinkForUpload } from "@/lib/shrink";
+
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
@@ -1161,10 +1163,10 @@ export const deleteAdminTemplate = (slug: string) =>
     method: "DELETE",
   });
 
-/** Upload a design. Multipart, so the JSON content-type must be dropped. */
+/** Upload a design for an entry that already exists. */
 export async function uploadTemplateImage(slug: string, file: File) {
   const form = new FormData();
-  form.append("file", file);
+  form.append("file", await shrinkForUpload(file));
   const response = await fetch(`${API_BASE}/admin/templates/${slug}/image`, {
     method: "POST",
     body: form,
@@ -1201,3 +1203,24 @@ export const resendVerification = (email: string) =>
     "/auth/resend-verification",
     { method: "POST", body: JSON.stringify({ email, password: "" }) },
   );
+
+/** Upload a design with no entry yet: the model names and describes it.
+ *
+ *  Shrunk in the browser first — see `shrinkForUpload` for why that is about
+ *  reliability as much as bandwidth.
+ */
+export async function addTemplateDesign(file: File) {
+  const form = new FormData();
+  form.append("file", await shrinkForUpload(file));
+  const response = await fetch(`${API_BASE}/admin/templates`, {
+    method: "POST",
+    body: form,
+    credentials: "include",
+    cache: "no-store",
+  });
+  const body = (await response.json().catch(() => null)) as unknown;
+  if (!response.ok) {
+    throw new ApiError(readDetail(body, response.statusText), response.status);
+  }
+  return body as { template: AdminTemplate; note: string };
+}

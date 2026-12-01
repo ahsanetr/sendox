@@ -164,6 +164,65 @@ def _library_dir(settings: SettingsDep) -> Path:
     return directory
 
 
+@router.post(
+    "/templates",
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload a design and let the model catalogue it",
+)
+async def add_design(
+    file: Annotated[UploadFile, File()],
+    operator: PlatformAdmin,
+    settings: SettingsDep,
+) -> dict[str, Any]:
+    """Upload a design with no slug, no name and no form to fill in.
+
+    The library is only useful if it is easy to grow, and making somebody
+    invent a slug and write six fields before they can add one picture is how
+    a library stays at twelve entries forever. So the model looks at the
+    design and drafts the entry; the operator edits it afterwards.
+
+    The image is stored even when the model cannot read it. A design in the
+    library with a thin description is recoverable by editing; a failed upload
+    that threw the file away is not.
+    """
+    del operator
+    suffix = IMAGE_TYPES.get(file.content_type or "")
+    if suffix is None:
+        raise HTTPException(
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"upload a PNG, JPEG, WebP or GIF — not {file.content_type!r}",
+        )
+
+    body = await file.read(MAX_IMAGE_BYTES + 1)
+    if len(body) > MAX_IMAGE_BYTES:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"images must be under {MAX_IMAGE_BYTES // (1024 * 1024)}MB",
+        )
+    if not body:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="the file was empty")
+
+    try:
+        fields = await templates.analyse(settings, body, file.content_type or "image/png")
+        note = ""
+    except templates.CannotAnalyse as exc:
+        # Keep the design, say plainly that the description is missing. The
+        # operator can write it; they cannot recover a file we discarded.
+        fields = {"name": Path(file.filename or "design").stem[:120], "kind": "reference"}
+        note = f"The model could not read this design: {exc}. Describe it by hand."
+
+    with get_sessionmaker(settings)() as owner:
+        slug = templates.slug_for(owner, str(fields["name"]))
+        path = _library_dir(settings) / f"{slug}{suffix}"
+        path.write_bytes(body)
+        fields["image_url"] = f"{settings.tracking_origin}/library/{path.name}"
+        row = templates.upsert(owner, slug, fields)
+        body_out = _as_dict(row)
+        owner.commit()
+
+    return {"template": body_out, "note": note}
+
+
 @router.post("/templates/{slug}/image", summary="Upload the design for one entry")
 async def upload_image(
     slug: str,

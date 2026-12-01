@@ -1,10 +1,12 @@
 "use client";
 
-import { ShieldAlert, Trash2, Upload } from "lucide-react";
+import { Pencil, ShieldAlert, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 
 import {
+  addTemplateDesign,
   deleteAdminTenant,
+  putAdminTemplate,
   getAdminTemplates,
   getAdminTenants,
   uploadTemplateImage,
@@ -115,7 +117,9 @@ export default function AdminPage() {
           chooses a layout. Edits here survive a deploy — seeding only inserts
           entries that are missing.
         </p>
-        <ul className="grid gap-3 lg:grid-cols-2">
+        <AddDesigns onAdded={refresh} />
+
+        <ul className="mt-4 grid gap-3 lg:grid-cols-2">
           {templates.map((template) => (
             <TemplateRow
               key={template.slug}
@@ -209,6 +213,7 @@ function TemplateRow({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
   async function upload(file: File | undefined) {
@@ -237,41 +242,226 @@ function TemplateRow({
           />
         )}
       </span>
+
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate font-medium">{template.name}</span>
-          <Pill tone={template.kind === "reference" ? "teal" : "neutral"}>
-            {template.kind}
-          </Pill>
-        </div>
-        <p className="line-clamp-2 text-[0.8125rem] text-muted-foreground text-pretty">
-          {template.notes || template.goal}
-        </p>
-        {problem && (
-          <p className="text-xs text-destructive-soft-foreground">{problem}</p>
-        )}
-        <div className="mt-auto">
-          <input
-            ref={input}
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif"
-            className="hidden"
-            onChange={(event) => void upload(event.target.files?.[0])}
+        {editing ? (
+          <EditTemplate
+            template={template}
+            onSaved={() => {
+              setEditing(false);
+              onChanged();
+            }}
+            onCancel={() => setEditing(false)}
           />
-          <Button
-            variant="quiet"
-            onClick={() => input.current?.click()}
-            disabled={busy}
-          >
-            <Upload className="mr-1.5 size-3.5" aria-hidden />
-            {busy
-              ? "Uploading…"
-              : template.image_url
-                ? "Replace design"
-                : "Upload design"}
-          </Button>
-        </div>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="truncate font-medium">{template.name}</span>
+              <Pill tone={template.kind === "reference" ? "teal" : "neutral"}>
+                {template.kind}
+              </Pill>
+            </div>
+            <p className="line-clamp-2 text-[0.8125rem] text-pretty text-muted-foreground">
+              {template.notes || template.goal}
+            </p>
+            {problem && (
+              <p className="text-xs text-destructive-soft-foreground">
+                {problem}
+              </p>
+            )}
+            <div className="mt-auto flex flex-wrap gap-2">
+              <input
+                ref={input}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                className="hidden"
+                onChange={(event) => void upload(event.target.files?.[0])}
+              />
+              <Button
+                variant="quiet"
+                onClick={() => input.current?.click()}
+                disabled={busy}
+              >
+                <Upload className="mr-1.5 size-3.5" aria-hidden />
+                {busy
+                  ? "Uploading…"
+                  : template.image_url
+                    ? "Replace"
+                    : "Upload"}
+              </Button>
+              <Button variant="quiet" onClick={() => setEditing(true)}>
+                <Pencil className="mr-1.5 size-3.5" aria-hidden />
+                Edit
+              </Button>
+            </div>
+          </>
+        )}
       </div>
     </li>
+  );
+}
+
+/** Drop in any number of designs; the model names and describes each one.
+ *
+ *  No slug, no name, no form before the picture. A library is only useful if
+ *  it is easy to grow, and making somebody invent an identifier and write six
+ *  fields per upload is how one stays at twelve entries forever.
+ *
+ *  Uploaded one at a time rather than in parallel. These cross a tunnel that
+ *  has been dropping connections, and each one also costs a model call —
+ *  nine at once is nine chances to fail together and a bill for the ones that
+ *  did not.
+ */
+function AddDesigns({ onAdded }: { onAdded: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [problems, setProblems] = useState<string[]>([]);
+
+  async function upload(files: FileList | null) {
+    if (!files?.length) return;
+    const list = Array.from(files);
+    const failed: string[] = [];
+
+    for (const [index, file] of list.entries()) {
+      setProgress(`Reading ${file.name} (${index + 1} of ${list.length})…`);
+      try {
+        await addTemplateDesign(file);
+      } catch (cause) {
+        failed.push(
+          `${file.name}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      }
+    }
+
+    setProgress(null);
+    setProblems(failed);
+    onAdded();
+    if (input.current) input.current.value = "";
+  }
+
+  return (
+    <div className="rounded-xl border border-dashed border-input p-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <input
+          ref={input}
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          className="hidden"
+          onChange={(event) => void upload(event.target.files)}
+        />
+        <Button
+          onClick={() => input.current?.click()}
+          disabled={progress !== null}
+        >
+          <Upload className="mr-1.5 size-4" aria-hidden />
+          {progress ? "Working…" : "Add designs"}
+        </Button>
+        <p className="text-[0.8125rem] text-muted-foreground text-pretty">
+          {progress ??
+            "Drop in any email screenshots. The model reads each one and writes the entry — you can correct it below."}
+        </p>
+      </div>
+      {problems.length > 0 && (
+        <ul className="mt-2 flex flex-col gap-1">
+          {problems.map((line) => (
+            <li key={line} className="text-xs text-destructive-soft-foreground">
+              {line}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Correct what the model wrote. Four fields, because those are the four it
+ *  can be wrong about in a way that matters: the name, what the design is
+ *  for, its anatomy, and which renderer could build it. */
+function EditTemplate({
+  template,
+  onSaved,
+  onCancel,
+}: {
+  template: AdminTemplate;
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  const [draft, setDraft] = useState({
+    name: template.name,
+    goal: template.goal,
+    notes: template.notes,
+    pitfall: template.pitfall,
+    layout_id: template.layout_id,
+  });
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await putAdminTemplate(template.slug, { ...template, ...draft });
+      onSaved();
+    } catch (cause) {
+      setProblem(cause instanceof Error ? cause.message : String(cause));
+      setBusy(false);
+    }
+  }
+
+  const field =
+    "w-full rounded-md border border-input bg-card px-2 py-1.5 text-[0.8125rem] outline-none focus:border-ring";
+
+  return (
+    <div className="flex flex-col gap-2">
+      <input
+        value={draft.name}
+        onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+        aria-label="Name"
+        className={field}
+      />
+      <textarea
+        value={draft.goal}
+        onChange={(e) => setDraft({ ...draft, goal: e.target.value })}
+        aria-label="What it is for"
+        rows={2}
+        className={field}
+      />
+      <textarea
+        value={draft.notes}
+        onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+        aria-label="Anatomy"
+        rows={3}
+        className={field}
+      />
+      <textarea
+        value={draft.pitfall}
+        onChange={(e) => setDraft({ ...draft, pitfall: e.target.value })}
+        aria-label="What goes wrong"
+        rows={2}
+        className={field}
+      />
+      <select
+        value={draft.layout_id}
+        onChange={(e) => setDraft({ ...draft, layout_id: e.target.value })}
+        aria-label="Layout"
+        className={field}
+      >
+        <option value="announcement">announcement</option>
+        <option value="single-product">single-product</option>
+        <option value="product-showcase">product-showcase</option>
+      </select>
+      {problem && (
+        <p className="text-xs text-destructive-soft-foreground">{problem}</p>
+      )}
+      <div className="flex gap-2">
+        <Button onClick={() => void save()} disabled={busy}>
+          {busy ? "Saving…" : "Save"}
+        </Button>
+        <Button variant="quiet" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </div>
   );
 }

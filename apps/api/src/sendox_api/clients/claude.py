@@ -6,9 +6,11 @@ configured?" question — so a missing API key is a clear message rather than a
 stack trace from inside a request handler.
 """
 
+from base64 import b64encode
 from dataclasses import dataclass
 
 from anthropic import AnthropicError, AsyncAnthropic
+from anthropic.types import ImageBlockParam, TextBlockParam
 
 from sendox_api.config import Settings
 
@@ -47,12 +49,21 @@ def _client(settings: Settings) -> AsyncAnthropic:
     return AsyncAnthropic(api_key=settings.anthropic_api_key, timeout=REQUEST_TIMEOUT_SECONDS)
 
 
+@dataclass(frozen=True, slots=True)
+class Image:
+    """An image to look at, alongside the prompt."""
+
+    data: bytes
+    media_type: str
+
+
 async def complete(
     settings: Settings,
     prompt: str,
     *,
     system: str | None = None,
     max_tokens: int = DEFAULT_MAX_TOKENS,
+    image: Image | None = None,
 ) -> Completion:
     """One-shot completion. Agents build the prompt; this just sends it.
 
@@ -61,12 +72,30 @@ async def complete(
     the failure looks like the model ignoring you.
     """
     client = _client(settings)
+
+    # An image, when there is one, goes before the text. The model reads in
+    # order, and a question asked before the thing it is about produces an
+    # answer about the question.
+    content: list[TextBlockParam | ImageBlockParam] = []
+    if image is not None:
+        content.append(
+            ImageBlockParam(
+                type="image",
+                source={
+                    "type": "base64",
+                    "media_type": image.media_type,  # type: ignore[typeddict-item]
+                    "data": b64encode(image.data).decode(),
+                },
+            )
+        )
+    content.append(TextBlockParam(type="text", text=prompt))
+
     try:
         message = await client.messages.create(
             model=settings.anthropic_model,
             max_tokens=max_tokens,
             system=system or "",
-            messages=[{"role": "user", "content": prompt}],
+            messages=[{"role": "user", "content": content}],
         )
     except AnthropicError as exc:
         raise ClaudeCallFailed(str(exc)) from exc

@@ -12,6 +12,7 @@ that nothing in the database can grant it.
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from sendox_api.config import Settings
@@ -191,3 +192,103 @@ def test_a_merchant_cannot_edit_the_library(client: TestClient) -> None:
     user = register_and_verify(client, prefix="merchant")
     refused = client.put("/admin/templates/launch", json={"name": "Hijacked"}, headers=user.auth)
     assert refused.status_code == 404
+
+
+# ------------------------------------------------ cataloguing an upload
+
+
+def test_a_slug_is_derived_from_the_name(settings: Settings) -> None:
+    from sendox_api.db import get_sessionmaker
+    from sendox_api.services import templates
+
+    try:
+        with get_sessionmaker(settings)() as session:
+            first = templates.slug_for(session, "Louvera — Father's Day!")
+    except Exception:  # noqa: BLE001
+        pytest.skip("Postgres not running")
+    assert first == "louvera-father-s-day"
+
+
+def test_a_colliding_slug_gets_a_suffix_rather_than_overwriting(settings: Settings) -> None:
+    """Two uploads of the same design must not silently replace each other."""
+    from sendox_api.db import get_sessionmaker
+    from sendox_api.services import templates
+
+    try:
+        with get_sessionmaker(settings)() as session:
+            templates.upsert(session, "collision-test", {"name": "Collision test"})
+            session.commit()
+            again = templates.slug_for(session, "Collision test")
+            session.execute(
+                __import__("sqlalchemy").text(
+                    "DELETE FROM email_templates WHERE slug = 'collision-test'"
+                )
+            )
+            session.commit()
+    except Exception:  # noqa: BLE001
+        pytest.skip("Postgres not running")
+    assert again == "collision-test-2"
+
+
+def test_an_unknown_layout_from_the_model_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A layout the renderer does not have is a dead pointer for whoever
+    follows it, so it is corrected on the way in rather than stored."""
+    import asyncio
+
+    from sendox_api.clients import claude
+    from sendox_api.services import templates
+
+    async def fake(*_: object, **__: object) -> claude.Completion:
+        return claude.Completion(
+            text='{"name":"X","layout_id":"carousel","structure":[],"subject_examples":[]}',
+            model="test",
+            input_tokens=1,
+            output_tokens=1,
+        )
+
+    monkeypatch.setattr(claude, "is_configured", lambda _: True)
+    monkeypatch.setattr(claude, "complete", fake)
+    out = asyncio.run(templates.analyse(Settings(env="test"), b"x", "image/png"))
+    assert out["layout_id"] == "announcement"
+
+
+def test_unreadable_model_output_is_refused_rather_than_half_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A template whose description is a guess is worse than one somebody has
+    to write, because nobody can tell which is which later."""
+    import asyncio
+
+    from sendox_api.clients import claude
+    from sendox_api.services import templates
+
+    async def fake(*_: object, **__: object) -> claude.Completion:
+        return claude.Completion(
+            text="I cannot do that", model="t", input_tokens=1, output_tokens=1
+        )
+
+    monkeypatch.setattr(claude, "is_configured", lambda _: True)
+    monkeypatch.setattr(claude, "complete", fake)
+    with pytest.raises(templates.CannotAnalyse):
+        asyncio.run(templates.analyse(Settings(env="test"), b"x", "image/png"))
+
+
+def test_a_merchant_cannot_upload_a_design(client: TestClient) -> None:
+    user = register_and_verify(client, prefix="not-operator")
+    refused = client.post(
+        "/admin/templates",
+        files={"file": ("x.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+        headers=user.auth,
+    )
+    assert refused.status_code == 404
+
+
+def test_a_non_image_is_refused_by_type(client: TestClient) -> None:
+    operator = register_and_verify(client, prefix="uploader")
+    allowed = app_for(operator.email)
+    refused = allowed.post(
+        "/admin/templates",
+        files={"file": ("payload.svg", b"<svg/>", "image/svg+xml")},
+        headers=operator.auth,
+    )
+    assert refused.status_code == 415
