@@ -43,7 +43,12 @@ import {
 } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
-import { WritingProgress } from "./writing-progress";
+import {
+  AgentProgress,
+  BUILDING,
+  WRITING,
+  type Outcome,
+} from "./agent-progress";
 import { usePolledResource } from "@/lib/use-polled-resource";
 import { Button, EmptyState, Pill } from "@/components/app/primitives";
 
@@ -86,6 +91,11 @@ export function MessageStudio() {
   const [showPrompt, setShowPrompt] = useState(false);
   const [goal, setGoal] = useState("");
   const [busy, setBusy] = useState(false);
+  // Kept after the request finishes: the outcome is the part worth
+  // reading, and a panel that vanishes on completion makes a failure look
+  // like nothing having happened.
+  const [writeOutcome, setWriteOutcome] = useState<Outcome | null>(null);
+  const [buildOutcome, setBuildOutcome] = useState<Outcome | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [subjectIndex, setSubjectIndex] = useState(0);
   const [render, setRender] = useState<EmailRenderDetail | null>(null);
@@ -191,11 +201,22 @@ export function MessageStudio() {
     if (!workspaceId || !selected) return;
     setRendering(true);
     setError(null);
+    setBuildOutcome({ status: "running" });
     try {
-      setRender(await renderMessage(workspaceId, selected.id, layout));
+      const built = await renderMessage(workspaceId, selected.id, layout);
+      const sections = built.design_plan?.sections?.length ?? 0;
+      setBuildOutcome({
+        status: "done",
+        summary: sections
+          ? `Designed from ${sections} blocks · ${Math.round(built.html_bytes / 1024)} KB`
+          : `Built with the ${built.layout.id} layout · ${Math.round(built.html_bytes / 1024)} KB`,
+      });
+      setRender(built);
       setTab("email");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setBuildOutcome({ status: "failed", error: message });
+      setError(null);
     } finally {
       setRendering(false);
     }
@@ -205,8 +226,13 @@ export function MessageStudio() {
     if (!workspaceId || goal.trim().length < 3) return;
     setBusy(true);
     setError(null);
+    setWriteOutcome({ status: "running" });
     try {
       const draft = await writeMessage(workspaceId, goal.trim());
+      setWriteOutcome({
+        status: "done",
+        summary: `Draft written — ${draft.subject_variants.length} subject lines to choose from.`,
+      });
       setSelected(draft);
       setSubjectIndex(0);
       setRender(null);
@@ -216,7 +242,9 @@ export function MessageStudio() {
       setGoal("");
       refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setWriteOutcome({ status: "failed", error: message });
+      setError(null); // the panel carries it, so it is not said twice
     } finally {
       setBusy(false);
     }
@@ -263,8 +291,8 @@ export function MessageStudio() {
             {busy ? "Writing…" : "Write a draft"}
           </Button>
         </div>
-        {busy ? (
-          <WritingProgress />
+        {writeOutcome ? (
+          <AgentProgress stages={WRITING} outcome={writeOutcome} />
         ) : (
           <p className="mt-1.5 text-xs text-muted-foreground">
             The agent reads your brand answers, what it learned from your
@@ -341,6 +369,7 @@ export function MessageStudio() {
               onTab={setTab}
               render={render}
               rendering={rendering}
+              buildOutcome={buildOutcome}
               onBuild={() => void build()}
             />
             <Rail
@@ -350,6 +379,7 @@ export function MessageStudio() {
               onOpenPrompt={() => void openPrompt()}
               render={render}
               rendering={rendering}
+              buildOutcome={buildOutcome}
               layouts={list?.layouts ?? []}
               onBuild={(layout) => void build(layout)}
               validation={validation}
@@ -387,6 +417,7 @@ function Preview({
   onTab,
   render,
   rendering,
+  buildOutcome,
   onBuild,
 }: {
   message: MessageDetail;
@@ -395,6 +426,7 @@ function Preview({
   onTab: (tab: "copy" | "email") => void;
   render: EmailRenderDetail | null;
   rendering: boolean;
+  buildOutcome: Outcome | null;
   onBuild: () => void;
 }) {
   const { activeWorkspace } = useSession();
@@ -448,7 +480,12 @@ function Preview({
       </div>
 
       {tab === "email" ? (
-        <EmailPreview render={render} rendering={rendering} onBuild={onBuild} />
+        <EmailPreview
+          render={render}
+          rendering={rendering}
+          buildOutcome={buildOutcome}
+          onBuild={onBuild}
+        />
       ) : (
         <CopyPreview
           message={message}
@@ -527,10 +564,12 @@ function CopyPreview({
 function EmailPreview({
   render,
   rendering,
+  buildOutcome,
   onBuild,
 }: {
   render: EmailRenderDetail | null;
   rendering: boolean;
+  buildOutcome: Outcome | null;
   onBuild: () => void;
 }) {
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
@@ -542,16 +581,21 @@ function EmailPreview({
           className="mx-auto size-6 text-muted-foreground"
           aria-hidden
         />
-        <p className="mt-3 text-[0.8125rem] text-muted-foreground">
+        <p className="mt-3 text-[0.8125rem] text-pretty text-muted-foreground">
           This draft has not been built into an email yet. The Design Agent
-          picks a layout from the three in the library, fills the product blocks
-          from your catalogue and applies your brand styling.
+          designs it from the block library, inspired by the reference designs,
+          then fills the products and prices from your catalogue.
         </p>
         <div className="mt-4 flex justify-center">
           <Button onClick={onBuild} disabled={rendering}>
             {rendering ? "Building…" : "Build the email"}
           </Button>
         </div>
+        {buildOutcome && (
+          <div className="mx-auto mt-4 max-w-md text-left">
+            <AgentProgress stages={BUILDING} outcome={buildOutcome} />
+          </div>
+        )}
       </div>
     );
   }
@@ -620,6 +664,7 @@ function Rail({
   onOpenPrompt,
   render,
   rendering,
+  buildOutcome,
   layouts,
   onBuild,
   validation,
@@ -636,6 +681,7 @@ function Rail({
   onOpenPrompt: () => void;
   render: EmailRenderDetail | null;
   rendering: boolean;
+  buildOutcome: Outcome | null;
   layouts: EmailLayoutInfo[];
   onBuild: (layout?: string) => void;
   validation: ValidationDetail | null;
@@ -698,6 +744,7 @@ function Rail({
         <LayoutPanel
           render={render}
           rendering={rendering}
+          buildOutcome={buildOutcome}
           layouts={layouts}
           onBuild={onBuild}
         />
@@ -858,11 +905,13 @@ function Block({ label, text }: { label: string; text: string }) {
 function LayoutPanel({
   render,
   rendering,
+  buildOutcome,
   layouts,
   onBuild,
 }: {
   render: EmailRenderDetail;
   rendering: boolean;
+  buildOutcome: Outcome | null;
   layouts: EmailLayoutInfo[];
   onBuild: (layout?: string) => void;
 }) {
@@ -981,6 +1030,9 @@ function LayoutPanel({
           {rendering ? "Building…" : "Rebuild"}
         </Button>
       </div>
+      {buildOutcome && (
+        <AgentProgress stages={BUILDING} outcome={buildOutcome} />
+      )}
       <p className="mt-2 text-xs text-muted-foreground">
         Every build is kept. This is version {render.version} of this draft.
       </p>
