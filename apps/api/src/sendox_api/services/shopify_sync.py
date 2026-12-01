@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from sendox_api.clients.shopify import ShopifyClient, ShopifyProtectedDataError
 from sendox_api.models import ConsentState, Contact, Event, EventType, Product
+from sendox_api.services import product_images
 
 log = structlog.get_logger(__name__)
 
@@ -168,8 +169,8 @@ def upsert_product(session: Session, tenant_id: uuid.UUID, raw: dict[str, Any]) 
     product.vendor = raw.get("vendor") or None
     product.status = raw.get("status") or None
     product.price = float(variants[0].get("price") or 0) if variants else None
-    product.image_url = (images[0].get("src") if images else None) or (
-        (raw.get("image") or {}).get("src")
+    product.image_url = product_images.square(
+        (images[0].get("src") if images else None) or ((raw.get("image") or {}).get("src"))
     )
     product.tags = [t.strip() for t in str(raw.get("tags") or "").split(",") if t.strip()]
     return product

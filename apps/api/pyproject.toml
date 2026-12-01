@@ -20,6 +20,9 @@ dependencies = [
     "pyjwt>=2.9",
     "cryptography>=43",
     "selectolax>=0.3",
+    # Reading a logo's pixels, to tell a white-on-transparent mark from a
+    # dark one. Nothing else in the stack can decode a PNG.
+    "pillow>=11",
     # SES, and the DNS resolver the domain-auth validator checks records with.
     "boto3>=1.35",
     "dnspython>=2.7",

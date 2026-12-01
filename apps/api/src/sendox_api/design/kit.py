@@ -137,6 +137,10 @@ class BrandKit(BaseModel):
     # brand whose only mark is white-on-transparent must leave this None and
     # take the wordmark, or it renders invisible.
     logo_url: str | None = None
+    # The same mark drawn for a dark surface. The footer sits on
+    # `colors.primary`, where the light-surface mark would be invisible, so
+    # without this the footer can only set the name as type.
+    logo_on_dark_url: str | None = None
     logo_width: str = "120px"
     site_url: str = ""
 

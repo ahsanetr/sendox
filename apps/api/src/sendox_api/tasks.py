@@ -128,7 +128,7 @@ def index_brand_knowledge(self: Any, tenant_id: str, store_id: str) -> dict[str,
     from sendox_api.clients.storefront import StorefrontCrawler
     from sendox_api.db import tenant_session
     from sendox_api.models import ShopifyStore
-    from sendox_api.services import brand_knowledge, brand_profile
+    from sendox_api.services import brand_identity, brand_knowledge, brand_profile
 
     settings = get_settings()
     tenant = _uuid.UUID(tenant_id)
@@ -167,13 +167,13 @@ def index_brand_knowledge(self: Any, tenant_id: str, store_id: str) -> dict[str,
                 for page in brand_profile.pages_for(session, tenant)
                 if not page.is_included
             }
-            # The logo is only guessed when there is nothing to overwrite: once a
-            # merchant has corrected it, a later crawl must not undo that.
-            profile = brand_profile.ensure_profile(session, tenant)
-            if profile.logo_url is None:
-                guessed = brand_profile.guess_assets(report.pages)
-                if guessed is not None:
-                    profile.logo_url = guessed
+        # The storefront's palette and mark. Read from the home page rather
+        # than from the crawl, which keeps text and discards everything that
+        # says what the brand looks like. `record_identity` only fills what
+        # the merchant has not set, so a correction survives a re-crawl.
+        identity = await brand_identity.discover(crawler.origin)
+        with tenant_session(settings, tenant) as session:
+            brand_profile.record_identity(session, tenant, identity)
 
         indexable = [page for page in report.pages if page.url not in excluded]
         chunks = brand_knowledge.chunks_from_pages(tenant, indexable)
@@ -438,6 +438,7 @@ def run_sandbox_pipeline(self: Any, tenant_id: str) -> dict[str, Any]:
     from sendox_api.models import Message, Tenant
     from sendox_api.services import (
         brand_analysis,
+        brand_identity,
         brand_knowledge,
         brand_profile,
         copywriter,
@@ -489,13 +490,13 @@ def run_sandbox_pipeline(self: Any, tenant_id: str) -> dict[str, Any]:
         if not report.pages:
             return {"status": "empty", "reason": "nothing readable on that site", "done": done}
 
+        # How the brand looks, not just what it says. Without this every
+        # derived kit comes out the same neutral charcoal, because the
+        # crawl above captures no colour and no mark at all.
+        identity = await brand_identity.discover(origin)
         with tenant_session(settings, tenant) as session:
             brand_profile.record_pages(session, tenant, None, report.pages)
-            profile = brand_profile.ensure_profile(session, tenant)
-            if profile.logo_url is None:
-                guessed = brand_profile.guess_assets(report.pages)
-                if guessed is not None:
-                    profile.logo_url = guessed
+            brand_profile.record_identity(session, tenant, identity)
         done.append("pages")
 
         chunks = brand_knowledge.chunks_from_pages(tenant, report.pages)

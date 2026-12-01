@@ -9,11 +9,15 @@ import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
+import structlog
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sendox_api.clients.storefront import Page
 from sendox_api.models import BrandPage, BrandProfile, BrandTone
+from sendox_api.services.brand_identity import Identity
+
+log = structlog.get_logger(__name__)
 
 
 def get_profile(session: Session, tenant_id: uuid.UUID) -> BrandProfile | None:
@@ -134,15 +138,44 @@ def set_page_excluded(
     return page
 
 
-def guess_assets(pages: Sequence[Page]) -> str | None:
-    """The brand's logo, guessed from the home page's first image.
+def record_identity(
+    session: Session,
+    tenant_id: uuid.UUID,
+    identity: Identity,
+) -> BrandProfile:
+    """Store what was read off the storefront, without overwriting the merchant.
 
-    A guess, and labelled as one everywhere it surfaces: themes put a promo
-    banner above the logo often enough that this is wrong perhaps a third of the
-    time. It exists so the merchant has something to correct rather than a blank
-    field to fill, which is a much harder thing to ask for.
+    A re-crawl must not undo a correction. Each field is written only where
+    the profile has nothing, and `identity_sources` records which fields the
+    crawl is responsible for — so a value the merchant typed is never
+    attributed to us, and never silently replaced by the next ingest.
     """
-    home = next((page for page in pages if page.kind == "home"), None)
-    if home is None or not home.images:
-        return None
-    return home.images[0]
+    profile = ensure_profile(session, tenant_id)
+    sources = dict(profile.identity_sources or {})
+
+    def owned(field: str) -> bool:
+        """True if this value is ours to replace rather than the merchant's."""
+        return field in sources
+
+    if identity.colors and (not profile.brand_colors or owned("colors")):
+        profile.brand_colors = identity.colors
+        sources["colors"] = identity.sources.get("colors", "storefront")
+
+    if identity.logo_on_light and (profile.logo_url is None or owned("logo_on_light")):
+        profile.logo_url = identity.logo_on_light
+        sources["logo_on_light"] = identity.sources.get("logo_on_light", "storefront")
+
+    if identity.logo_on_dark and (profile.logo_on_dark_url is None or owned("logo_on_dark")):
+        profile.logo_on_dark_url = identity.logo_on_dark
+        sources["logo_on_dark"] = identity.sources.get("logo_on_dark", "storefront")
+
+    profile.identity_sources = sources
+    session.flush()
+    log.info(
+        "brand_profile.identity_recorded",
+        tenant=str(tenant_id),
+        colors=len(profile.brand_colors or []),
+        on_light=bool(profile.logo_url),
+        on_dark=bool(profile.logo_on_dark_url),
+    )
+    return profile

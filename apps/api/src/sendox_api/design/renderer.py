@@ -87,8 +87,32 @@ def head(spec: EmailSpec, kit: BrandKit) -> str:
       a {{ color: inherit; }}
       @media (max-width: 480px) {{
         .hero-h1 div {{ font-size: {kit.type.hero_size_mobile} !important; }}
-        .mob-pad {{ padding-left: 20px !important; padding-right: 20px !important; }}
-        .mob-btn a {{ padding-left: 22px !important; padding-right: 22px !important; }}
+
+        /* A section's padding lives on the td inside it, not on the div the
+           css-class lands on. Setting it on the div added twenty pixels a
+           side instead of cutting forty down to twenty, so every email was
+           coming out *narrower* on a phone than it was meant to. */
+        .mob-pad > table > tbody > tr > td {{
+          padding-left: 20px !important;
+          padding-right: 20px !important;
+        }}
+
+        /* Full width, and tighter tracking. A phone has no room for a label
+           set at two pixels a letter, and a button the width of its column
+           is both easier to hit and the only thing that reliably stops a
+           long call to action breaking across lines. */
+        /* The card name is held at two lines so that buttons in a row line
+           up. Stacked, there is no row to line up with, and the reservation
+           is just a gap under every one-line name. */
+        .card-name {{ height: auto !important; }}
+
+        .mob-btn table {{ width: 100% !important; }}
+        .mob-btn a {{
+          display: block !important;
+          padding-left: 16px !important;
+          padding-right: 16px !important;
+          letter-spacing: 1px !important;
+        }}
       }}
     </mj-style>
   </mj-head>"""

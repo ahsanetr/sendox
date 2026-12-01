@@ -182,13 +182,6 @@ async def test_images_are_extracted_without_duplicates_or_placeholders(crawled) 
     assert not any("tracking-pixel" in url for url in home.images)
 
 
-async def test_the_logo_guess_prefers_the_home_page(crawled) -> None:  # type: ignore[no-untyped-def]
-    """A guess, but a defensible one: the first image on the home page."""
-    from sendox_api.services.brand_profile import guess_assets
-
-    assert (guess_assets(crawled.pages) or "").endswith("logo.png?v=1700000000")
-
-
 async def test_pages_without_images_report_none(crawled) -> None:  # type: ignore[no-untyped-def]
     """Absence must be an empty tuple, not a crash or a borrowed list."""
     bare = [page for page in crawled.pages if not page.images]

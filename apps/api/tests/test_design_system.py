@@ -16,6 +16,7 @@ either way.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -363,3 +364,48 @@ def test_every_reference_compiles_under_strict_validation(slug: str, settings: S
     assert out.errors == [], slug
     assert out.html
     assert out.bytes < renderer.MAX_HTML_BYTES, f"{slug} is {out.bytes} bytes"
+
+
+@pytest.mark.integration
+def test_no_button_wraps_and_nothing_overflows_a_phone(settings: Settings, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Renders every reference and measures it in a real browser at 375px.
+
+    Measuring is the point. The grids used to wrap `HANDLE NÅ` one letter per
+    line, and nothing in a string assertion would have said so — the markup
+    was valid, the email compiled, and it only fell apart once a layout
+    engine gave a 50% column 167px to work with.
+    """
+    import asyncio
+    import shutil
+    import subprocess
+
+    if not _mjml_up(settings):
+        pytest.skip("MJML sidecar not running")
+    web = Path(__file__).resolve().parents[2] / "web"
+    if not shutil.which("node") or not (web / "node_modules" / "playwright").exists():
+        pytest.skip("node with playwright not available")
+
+    for slug, spec in references.REFERENCES.items():
+        kit = reference_kits.BOSANT if slug.startswith("bosant") else reference_kits.LOUVERA
+        products = {
+            pid: renderer.Product(
+                title="Ultramykt håndkle",
+                url=f"https://shop.test/{pid}",
+                image_url="https://shop.test/p.jpg",
+                price="479 kr",
+                compare_at="798 kr",
+            )
+            for section in spec.sections
+            for pid in _ids_named_anywhere(section)
+        }
+        out = asyncio.run(renderer.render(settings, spec, kit, products))
+        (tmp_path / f"{slug}.html").write_text(out.html)
+
+    done = subprocess.run(
+        ["node", "scripts/email-mobile-check.mjs", str(tmp_path)],
+        cwd=web,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr

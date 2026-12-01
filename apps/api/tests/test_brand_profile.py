@@ -18,6 +18,7 @@ from sendox_api.clients.storefront import Page
 from sendox_api.config import Settings
 from sendox_api.db import get_sessionmaker, tenant_session
 from sendox_api.services import brand_profile
+from sendox_api.services.brand_identity import Identity
 from tests.helpers import first_workspace, register_and_verify
 
 pytestmark = pytest.mark.integration
@@ -275,35 +276,58 @@ def test_another_workspace_cannot_read_this_brands_pages(
     assert "trade secret" not in profile.text
 
 
-def test_the_logo_guess_is_not_overwritten_once_corrected(
-    client: TestClient, settings: Settings
-) -> None:
-    """A merchant fixing our guess must not have it undone by the next crawl."""
+def test_a_correction_survives_the_next_crawl(client: TestClient, settings: Settings) -> None:
+    """A merchant fixing our guess must not have it undone by the next crawl.
+
+    `record_identity` only writes a field it already owns — tracked in
+    `identity_sources` — so anything the merchant typed is left alone no
+    matter how confident the next ingest is.
+    """
     owner = register_and_verify(client, prefix="brand", workspace_name="Northwind")
     tenant = uuid.UUID(first_workspace(client, owner)["id"])
 
-    # Written through a session that is not tenant-scoped would be refused by
-    # RLS, so this exercises the service exactly as the task does.
+    # Written through a tenant-scoped session, because RLS would refuse any
+    # other kind — which is exactly how the task does it.
     with tenant_session(settings, tenant) as session:
         profile = brand_profile.ensure_profile(session, tenant)
         profile.logo_url = "https://cdn.example/the-real-logo.png"
+        profile.brand_colors = ["#123456"]
 
-    crawled = [
-        Page(
-            url="https://shop.example/",
-            title="Home",
-            text="hello " * 30,
-            kind="home",
-            images=("https://cdn.example/a-promo-banner.jpg",),
-        )
-    ]
-
-    # What the task does: guess only when there is nothing to overwrite.
+    found = Identity(
+        colors=["#7c8456", "#f8f6f2"],
+        logo_on_light="https://cdn.example/a-promo-banner.jpg",
+        logo_on_dark="https://cdn.example/mark-white.png",
+        sources={"colors": "theme CSS custom properties"},
+    )
     with tenant_session(settings, tenant) as session:
-        profile = brand_profile.ensure_profile(session, tenant)
-        if profile.logo_url is None:
-            profile.logo_url = brand_profile.guess_assets(crawled)
+        profile = brand_profile.record_identity(session, tenant, found)
+
         assert profile.logo_url == "https://cdn.example/the-real-logo.png"
+        assert profile.brand_colors == ["#123456"]
+        # The dark mark was empty, so there was nothing of theirs to protect.
+        assert profile.logo_on_dark_url == "https://cdn.example/mark-white.png"
+
+
+def test_a_recrawl_replaces_what_the_previous_crawl_found(
+    client: TestClient, settings: Settings
+) -> None:
+    """The flip side: our own stale value must not outlive a re-read."""
+    owner = register_and_verify(client, prefix="brand", workspace_name="Northwind")
+    tenant = uuid.UUID(first_workspace(client, owner)["id"])
+
+    with tenant_session(settings, tenant) as session:
+        brand_profile.record_identity(
+            session,
+            tenant,
+            Identity(colors=["#111111"], sources={"colors": "theme CSS custom properties"}),
+        )
+    with tenant_session(settings, tenant) as session:
+        profile = brand_profile.record_identity(
+            session,
+            tenant,
+            Identity(colors=["#7c8456"], sources={"colors": "theme CSS custom properties"}),
+        )
+        assert profile.brand_colors == ["#7c8456"]
 
 
 def test_the_crawl_timestamp_moves_on_a_recrawl(client: TestClient, settings: Settings) -> None:

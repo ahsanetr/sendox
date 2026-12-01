@@ -35,6 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sendox_api.models import Product
+from sendox_api.services import product_images
 
 log = structlog.get_logger(__name__)
 
@@ -251,7 +252,7 @@ def store_products(session: Session, tenant_id: uuid.UUID, url: str, catalogue: 
                 status="active",
                 price=price,
                 currency=currency or None,
-                image_url=_first_image(item),
+                image_url=product_images.square(_first_image(item)),
                 tags=[t.strip() for t in str(item.get("tags") or "").split(",") if t.strip()],
             )
         )

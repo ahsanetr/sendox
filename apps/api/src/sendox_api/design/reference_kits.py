@@ -26,10 +26,12 @@ from sendox_api.design.kit import (
 
 LOUVERA = BrandKit(
     name="Louvera",
-    # Louvera's hosted mark is the white-on-transparent variant, which is
-    # invisible on the header's light background — so this fixture takes the
-    # wordmark, which is what the reference emails show anyway.
-    logo_url=None,
+    # The dark-on-transparent variant, which is what `brand_identity` files
+    # as the mark for a light surface. Louvera also publishes a white one,
+    # and picking that by hand is how this fixture first rendered an
+    # invisible header.
+    logo_url="https://louvera.no/cdn/shop/files/LOUVERA_1.webp?v=1762887724&width=875",
+    logo_width="150px",
     site_url="https://louvera.no",
     colors=Palette(
         primary="#1f3a2e",

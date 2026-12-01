@@ -73,12 +73,8 @@ def _button(kit: BrandKit, button: Button, *, pill: bool = False, width: str = "
     padding = style.closing_inner_padding if pill else style.inner_padding
     transform = "uppercase" if style.uppercase else "none"
     sizing = f' width="{width}"' if width else ""
-    # The pill's generous side padding is what makes it a pill on desktop and
-    # what wraps its label onto three lines at 375px, so the narrow screen
-    # trades the padding back for a single line.
-    mobile = ' css-class="mob-btn"' if pill else ""
     return (
-        f'<mj-button href="{esc(button.url)}"{mobile}'
+        f'<mj-button href="{esc(button.url)}" css-class="mob-btn"'
         f' background-color="{kit.colors.button_bg}"'
         f' color="{kit.colors.button_text}" border-radius="{radius}"'
         f' inner-padding="{padding}" font-size="{style.font_size}"'
@@ -170,7 +166,7 @@ def hero_overlay(section: HeroOverlay, kit: BrandKit, _: list[Resolved]) -> str:
         # Inverted on the photograph: the brand's button colour is usually
         # dark, and dark on a dark photograph is a button nobody finds.
         button = (
-            f'<mj-button href="{esc(section.button.url)}"'
+            f'<mj-button href="{esc(section.button.url)}" css-class="mob-btn"'
             f' background-color="{kit.colors.on_primary}" color="{kit.colors.text}"'
             f' border-radius="{kit.button.radius}" inner-padding="14px 34px"'
             f' font-size="14px" font-weight="{kit.button.font_weight}"'
@@ -253,59 +249,66 @@ def _swatches(kit: BrandKit, product: Resolved) -> str:
     return f'<mj-text align="center" css-class="swatches" padding="0 0 10px">{dots}</mj-text>'
 
 
-def product_grid_2(section: ProductGrid2, kit: BrandKit, products: list[Resolved]) -> str:
-    """Two products in a row, or one on its own.
+def _tile_image(kit: BrandKit, product: Resolved, padding: str = "0 0 14px") -> str:
+    """The product photograph on the brand's tile colour.
 
-    `mj-group` keeps them side by side and lets them stack on a phone, which
-    a pair of plain columns does not do reliably in Outlook.
+    `container-background-color` rather than a background on the column: the
+    tile has to stop at the photograph, and the column now carries the card's
+    words too.
+    """
+    return (
+        f'<mj-image container-background-color="{kit.colors.tile}"'
+        f' src="{esc(product.image_url or "")}" alt="{esc(product.title)}"'
+        f' href="{esc(product.url)}" padding="{padding}" />'
+    )
+
+
+def product_grid_2(section: ProductGrid2, kit: BrandKit, products: list[Resolved]) -> str:
+    """Two products in a row, or one on its own — and one under the other
+    on a phone.
+
+    Each product is a single column holding its photograph, name, price and
+    button, which is the only arrangement that survives stacking. Images in
+    one row and details in another reads correctly at 600px and becomes
+    image, image, name, name on a 375px screen.
+
+    So: no `mj-group`. A group is precisely the instruction not to stack, and
+    two 50% columns at 375px leave a button 167px wide to set `HANDLE NÅ` in,
+    which it does one letter per line.
     """
     if not products:
         return ""
-    width = "100%" if len(products) == 1 else "50%"
+    single = len(products) == 1
+    joined = bool(section.joiner.strip()) and len(products) == 2
+    # A joiner needs a column of its own to sit in, and takes its width from
+    # the two either side of it.
+    width = "100%" if single else ("46%" if joined else "50%")
 
-    # The tile colour sits on the column, not the image. `mj-image` does not
-    # accept `background-color` — the reference file sets it there via an
-    # mj-class and MJML drops it silently under soft validation, so that tile
-    # never actually rendered. Strict caught it on the first compile.
-    images = "".join(
-        f'<mj-column width="{width}" padding="0 8px"'
-        f' background-color="{kit.colors.tile}">'
-        f'<mj-image src="{esc(p.image_url or "")}"'
-        f' alt="{esc(p.title)}" href="{esc(p.url)}" /></mj-column>'
-        for p in products
-    )
-
-    details = ""
-    for p in products:
-        meta_line = ""
-        details += (
+    cells: list[str] = []
+    for index, p in enumerate(products):
+        if joined and index == 1:
+            cells.append(
+                f'<mj-column width="8%" vertical-align="middle">'
+                f'<mj-text align="center" font-size="22px"'
+                f' color="{kit.colors.muted}" padding="0">'
+                f"{esc(section.joiner)}</mj-text></mj-column>"
+            )
+        cells.append(
             f'<mj-column width="{width}" padding="0 8px">'
+            f"{_tile_image(kit, p)}"
             f'<mj-text font-size="18px" line-height="1.3" letter-spacing="-0.3px"'
-            f' color="{kit.colors.text}" align="center" padding="0 0 10px">{esc(p.title)}</mj-text>'
+            f' color="{kit.colors.text}" align="center" padding="0 0 10px"'
+            f' css-class="card-name" height="47px">{esc(p.title)}</mj-text>'
             f"{_swatches(kit, p) if section.products[0].show_swatches else ''}"
-            f"{meta_line}"
             f'<mj-text align="center" font-size="14px" color="{kit.colors.text}"'
             f' padding="0 0 20px">{_price(kit, p)}</mj-text>'
             f"{_button(kit, Button(label=section.button_label, url=p.url), width='100%')}"
             f"</mj-column>"
         )
 
-    joiner = ""
-    if section.joiner and len(products) == 2:
-        joiner = (
-            f'<mj-section background-color="{kit.colors.bg}" padding="6px 0">'
-            f'<mj-column><mj-text align="center" font-size="22px"'
-            f' color="{kit.colors.muted}">{esc(section.joiner)}</mj-text>'
-            f"</mj-column></mj-section>"
-        )
-
     return f"""<mj-section background-color="{kit.colors.bg}" padding="24px 30px 0"
              css-class="mob-pad">
-  <mj-group>{images}</mj-group>
-</mj-section>
-{joiner}
-<mj-section background-color="{kit.colors.bg}" padding="18px 30px 0" css-class="mob-pad">
-  <mj-group>{details}</mj-group>
+{"".join(cells)}
 </mj-section>"""
 
 
@@ -337,7 +340,7 @@ def dark_banner_cta(section: DarkBannerCta, kit: BrandKit, _: list[Resolved]) ->
         style = kit.button
         radius = style.closing_radius if section.pill else style.radius
         parts.append(
-            f'<mj-button href="{esc(section.button.url)}"'
+            f'<mj-button href="{esc(section.button.url)}" css-class="mob-btn"'
             f' background-color="{kit.colors.on_primary}" color="{kit.colors.text}"'
             f' border-radius="{radius}" inner-padding="{style.closing_inner_padding}"'
             f' font-size="{style.font_size}" font-weight="{style.font_weight}"'
@@ -378,10 +381,23 @@ def footer(_: Footer, kit: BrandKit, __: list[Resolved]) -> str:
             f'<mj-text align="center" color="{kit.colors.on_primary_muted}"'
             f' font-size="12px" padding="0 0 14px">{joined}</mj-text>'
         )
+    # The brand's own mark when it has one drawn for a dark surface, and the
+    # name set as type when it does not. Never `logo_url`: that one is drawn
+    # for white and would disappear here entirely.
+    if kit.logo_on_dark_url:
+        mark = (
+            f'<mj-image src="{esc(kit.logo_on_dark_url)}" alt="{esc(kit.name)}"'
+            f' width="{kit.logo_width}" href="{esc(kit.site_url)}"'
+            f' padding="0 0 14px" />'
+        )
+    else:
+        mark = (
+            f'<mj-text align="center" color="{kit.colors.on_primary}" font-size="15px"'
+            f' letter-spacing="3px" padding="0 0 14px">{esc(kit.name.upper())}</mj-text>'
+        )
     return f"""<mj-section background-color="{kit.colors.primary}" padding="34px 40px">
   <mj-column>
-    <mj-text align="center" color="{kit.colors.on_primary}" font-size="15px"
-             letter-spacing="3px" padding="0 0 14px">{esc(kit.name.upper())}</mj-text>
+    {mark}
     {links}
     <mj-text align="center" color="{kit.colors.on_primary_faint}" font-size="11px"
              line-height="1.6">
@@ -407,7 +423,7 @@ def _card(kit: BrandKit, product: Resolved, label: str, *, compact: bool = False
     return (
         f'<mj-text font-size="{name_size}" line-height="1.3" letter-spacing="-0.3px"'
         f' color="{kit.colors.text}" align="center" padding="0 0 8px"'
-        f' height="{two_lines}">'
+        f' css-class="card-name" height="{two_lines}">'
         f"{esc(product.title)}</mj-text>"
         f"{_swatches(kit, product)}"
         f'<mj-text align="center" font-size="14px" color="{kit.colors.text}"'
@@ -450,27 +466,19 @@ def section_intro(section: SectionIntro, kit: BrandKit, _: list[Resolved]) -> st
 
 
 def product_grid_3(section: ProductGrid3, kit: BrandKit, products: list[Resolved]) -> str:
+    """Three across at 600px, three down on a phone. See `product_grid_2`."""
     if not products:
         return ""
     width = f"{100 / len(products):.2f}%"
-    images = "".join(
-        f'<mj-column width="{width}" padding="0 6px"'
-        f' background-color="{kit.colors.tile}">'
-        f'<mj-image src="{esc(p.image_url or "")}" alt="{esc(p.title)}"'
-        f' href="{esc(p.url)}" /></mj-column>'
-        for p in products
-    )
-    details = "".join(
+    cells = "".join(
         f'<mj-column width="{width}" padding="0 6px">'
+        f"{_tile_image(kit, p, '0 0 12px')}"
         f"{_card(kit, p, section.button_label, compact=True)}</mj-column>"
         for p in products
     )
     return f"""<mj-section background-color="{kit.colors.bg}" padding="20px 26px 0"
              css-class="mob-pad">
-  <mj-group>{images}</mj-group>
-</mj-section>
-<mj-section background-color="{kit.colors.bg}" padding="14px 26px 0" css-class="mob-pad">
-  <mj-group>{details}</mj-group>
+{cells}
 </mj-section>"""
 
 
@@ -502,6 +510,7 @@ def product_feature(section: ProductFeature, kit: BrandKit, products: list[Resol
         f'<mj-text align="left" font-size="14px" color="{kit.colors.text}"'
         f' padding="0 0 18px">{_price(kit, product)}</mj-text>'
         f'<mj-button href="{esc(product.url)}" align="left" width="170px"'
+        f' css-class="mob-btn"'
         f' background-color="{kit.colors.button_bg}" color="{kit.colors.button_text}"'
         f' border-radius="{kit.button.radius}" inner-padding="{kit.button.inner_padding}"'
         f' font-size="{kit.button.font_size}" font-weight="{kit.button.font_weight}"'
@@ -685,12 +694,7 @@ def grouped_product_grid(
             pair = taken[start : start + 2]
             cells = "".join(
                 f'<mj-column width="50%" padding="0 8px">'
-                # `container-background-color`, not `background-color`:
-                # mj-image rejects the latter outright under strict
-                # validation, and drops it silently under soft.
-                f'<mj-image container-background-color="{kit.colors.tile}"'
-                f' src="{esc(p.image_url or "")}" alt="{esc(p.title)}"'
-                f' href="{esc(p.url)}" padding="0 0 8px" />'
+                f"{_tile_image(kit, p, '0 0 8px')}"
                 f'<mj-text align="center" font-size="12px" color="{kit.colors.text}"'
                 f' padding="0 0 4px">{esc(p.title)}</mj-text>'
                 f'<mj-text align="center" font-size="12px" padding="0 0 10px">'
@@ -699,7 +703,7 @@ def grouped_product_grid(
             )
             out.append(
                 f'<mj-section background-color="{kit.colors.bg}" padding="0 26px 10px"'
-                f' css-class="mob-pad"><mj-group>{cells}</mj-group></mj-section>'
+                f' css-class="mob-pad">{cells}</mj-section>'
             )
     return "\n".join(out)
 

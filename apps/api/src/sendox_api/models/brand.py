@@ -69,8 +69,17 @@ class BrandProfile(UUIDPrimaryKey, TenantScoped, Timestamps, Base):
     # Assets lifted from the storefront, as URLs rather than files. Downloading
     # and re-hosting a merchant's logo is a storage and licensing problem we do
     # not need yet; the URL is enough to show it and to put it in an email.
+    # The mark for a light surface — a header on white. A brand usually
+    # publishes two versions of one logo and only one of them works on each,
+    # so storing a single URL guarantees that half the time it renders as a
+    # white rectangle on white.
     logo_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    # The mark for a dark surface — a footer, a closing band.
+    logo_on_dark_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     brand_colors: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    # Where each of the above came from, so the UI can distinguish "read off
+    # your theme" from "guessed" from "you typed this".
+    identity_sources: Mapped[dict[str, str]] = mapped_column(JSONB, nullable=False, default=dict)
 
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

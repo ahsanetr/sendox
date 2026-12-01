@@ -116,6 +116,41 @@ def _voice(session: Session, profile: BrandProfile | None) -> str:
     return " · ".join(dict.fromkeys(p for p in parts if p))[:600]
 
 
+def _legible(colour: str, on: str = "#ffffff", target: float = MIN_ON_PRIMARY) -> str:
+    """The same hue, darkened until it can be read.
+
+    A brand's accent is chosen to work on a product photograph, not to carry
+    a price at fourteen pixels. Bosant's sage comes in at 3.97:1 on white —
+    legible as decoration, too soft for the one number the email is about.
+    Scaling each channel keeps the hue the brand actually chose, where
+    swapping in a stock red would hand them a colour they have never used.
+    """
+    best = colour
+    for step in range(1, 21):
+        if contrast_ratio(best, on) >= target:
+            return best
+        factor = 1 - step * 0.05
+        r, g, b = (int(colour[i : i + 2], 16) for i in (1, 3, 5))
+        best = f"#{int(r * factor):02x}{int(g * factor):02x}{int(b * factor):02x}"
+    return best
+
+
+def _tile(colours: list[str], primary: str) -> str | None:
+    """The brand's quiet surface: product tiles, reassurance bands.
+
+    The palest colour in the palette that is still a colour. Most of a
+    brand's character on a white page is carried here rather than by the
+    accent — Bosant's warm cream and Louvera's cool grey are the difference
+    between two emails that read as different companies and two that read as
+    the same template. Returns None when the brand has nothing pale, which
+    leaves the kit default rather than inventing a tint.
+    """
+    pale = [c for c in colours if c != primary and relative_luminance(c) > 0.80 and c != "#ffffff"]
+    if not pale:
+        return None
+    return max(pale, key=relative_luminance)
+
+
 def derive(session: Session, tenant_id: uuid.UUID) -> BrandKit:
     """Build this workspace's kit from its own brand knowledge."""
     tenant = session.get(Tenant, tenant_id)
@@ -127,9 +162,12 @@ def derive(session: Session, tenant_id: uuid.UUID) -> BrandKit:
 
     palette = Palette(
         primary=primary,
-        sale=accent,
+        sale=_legible(accent),
         button_bg=primary,
     )
+    tile = _tile(colours, primary)
+    if tile:
+        palette.tile = tile
     # White on a dark band, near-black on a pale one. Computed, not assumed:
     # a brand whose primary is a mid-tone needs the dark option and would be
     # unreadable with the default.
@@ -144,11 +182,13 @@ def derive(session: Session, tenant_id: uuid.UUID) -> BrandKit:
     return BrandKit(
         name=name,
         logo_url=(profile.logo_url if profile else None) or None,
+        logo_on_dark_url=(profile.logo_on_dark_url if profile else None) or None,
         site_url=site,
         colors=palette,
-        # Typography cannot be read off a storefront yet — the crawler keeps
-        # text, not stylesheets — so this is the sans default until a merchant
-        # overrides it. Saying so here is better than pretending it was read.
+        # Typography is not derived yet. `brand_identity` now reads the
+        # theme's stylesheets for colour, so the font family is within reach,
+        # but a web font that is wrong in Outlook is worse than a sans
+        # default — so this stays the default until a merchant overrides it.
         type=Typography(),
         voice=_voice(session, profile),
         footer_note=f"You are receiving this because you subscribed to {name}.",
