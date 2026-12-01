@@ -15,15 +15,12 @@
     "",
     "Routine: update this after every checkpoint or merged feature."
   ],
-
   "updated": "2026-12-01",
-
   "states": {
     "done": "built and covered by tests",
     "partial": "something real runs, but the module is not finished",
     "todo": "planned, not started"
   },
-
   "modules": [
     {
       "id": "M1",
@@ -110,8 +107,8 @@
       "name": "Design Agent and email renderer",
       "release": "R1",
       "phase": "1.8",
-      "state": "partial",
-      "works": "Composes each email from a library of responsive blocks, inspired by a shared reference library; produces a design plan that the Copywriting Agent fills. The block library and brand kits are done; the composer that replaces fixed layouts is in progress."
+      "state": "done",
+      "works": "Composes each email from a library of responsive blocks, inspired by a shared reference library; produces a design plan that the Copywriting Agent fills. Each email is designed rather than chosen, and the plan records which reference inspired which section."
     },
     {
       "id": "M12",
@@ -226,7 +223,6 @@
       "works": ""
     }
   ],
-
   "design_track": {
     "module": "M11",
     "title": "Design system",
@@ -256,16 +252,16 @@
       {
         "id": "CP3",
         "title": "Composer: brief to design plan to EmailSpec",
-        "state": "building",
-        "date": "",
-        "note": "The library is design knowledge, not a set of layouts to pick from. The agent designs each email itself by synthesising several references."
+        "state": "done",
+        "date": "2026-12-01",
+        "note": "Brief, then six reference designs re-ranked for difference from each other and shown as pictures, then a design plan saying what each section is for and which reference it took its idea from, then copy written into the slots the plan declared. A design more than three quarters the same shape as any one reference is sent back."
       },
       {
         "id": "CP3.1",
-        "title": "Wiring the composer into the render endpoint",
-        "state": "todo",
-        "date": "",
-        "note": ""
+        "title": "Composer wired into the render endpoint",
+        "state": "done",
+        "date": "2026-12-01",
+        "note": "Rendering a draft now designs it. The plan is stored on the render and the email's provenance — which reference inspired which section — is shown beside it. Falls back to the three fixed layouts when the model is unavailable."
       },
       {
         "id": "CP4",
@@ -276,27 +272,81 @@
       }
     ]
   },
-
   "pipeline": {
     "blurb": "What happens between a prompt and a measured result. Each step is marked by whether it runs today.",
     "steps": [
-      { "step": "Prompt", "state": "live", "note": "A goal in plain words" },
-      { "step": "Strategy brief", "state": "partial", "note": "Goal and audience parsed; the Strategy Agent itself is R2" },
-      { "step": "Context", "state": "live", "note": "Brand kit, brand knowledge, products" },
-      { "step": "Design plan", "state": "building", "note": "Checkpoint 3" },
-      { "step": "Copy", "state": "live", "note": "Subject, preheader, body, CTA" },
-      { "step": "EmailSpec", "state": "live", "note": "Structured sections, validated" },
-      { "step": "Render", "state": "live", "note": "MJML, strict validation, under 90 KB" },
-      { "step": "Visual QA", "state": "todo", "note": "Checkpoint 4" },
-      { "step": "Content validation", "state": "live", "note": "Claims, spam risk, brand voice" },
-      { "step": "Approval", "state": "live", "note": "Anything unverifiable waits for a human" },
-      { "step": "Send", "state": "partial", "note": "Domain authenticated and throttled; the campaign engine is M13" },
-      { "step": "Measure", "state": "live", "note": "Opens and clicks from real inboxes" },
-      { "step": "Learn", "state": "todo", "note": "Optimisation Agent, R3" }
+      {
+        "step": "Prompt",
+        "state": "live",
+        "note": "A goal in plain words"
+      },
+      {
+        "step": "Strategy brief",
+        "state": "partial",
+        "note": "Goal and audience parsed; the Strategy Agent itself is R2"
+      },
+      {
+        "step": "Context",
+        "state": "live",
+        "note": "Brand kit, brand knowledge, products"
+      },
+      {
+        "step": "Design plan",
+        "state": "live",
+        "note": "Composed from blocks, inspired by the library"
+      },
+      {
+        "step": "Copy",
+        "state": "live",
+        "note": "Subject, preheader, body, CTA"
+      },
+      {
+        "step": "EmailSpec",
+        "state": "live",
+        "note": "Structured sections, validated"
+      },
+      {
+        "step": "Render",
+        "state": "live",
+        "note": "MJML, strict validation, under 90 KB"
+      },
+      {
+        "step": "Visual QA",
+        "state": "todo",
+        "note": "Checkpoint 4"
+      },
+      {
+        "step": "Content validation",
+        "state": "live",
+        "note": "Claims, spam risk, brand voice"
+      },
+      {
+        "step": "Approval",
+        "state": "live",
+        "note": "Anything unverifiable waits for a human"
+      },
+      {
+        "step": "Send",
+        "state": "partial",
+        "note": "Domain authenticated and throttled; the campaign engine is M13"
+      },
+      {
+        "step": "Measure",
+        "state": "live",
+        "note": "Opens and clicks from real inboxes"
+      },
+      {
+        "step": "Learn",
+        "state": "todo",
+        "note": "Optimisation Agent, R3"
+      }
     ]
   },
-
   "changelog": [
+    {
+      "date": "2026-12-01",
+      "note": "The Design Agent now designs each email from blocks, inspired by several reference designs at once, instead of picking one of three layouts."
+    },
     {
       "date": "2026-12-01",
       "note": "Crawler reads a brand's palette and logo, so derived kits carry the brand's own colours instead of a neutral grey."

@@ -331,3 +331,24 @@ class EmailSpec(BaseModel):
     @property
     def block_names(self) -> list[str]:
         return [section.block for section in self.sections]
+
+
+def _by_block() -> dict[str, type[BaseModel]]:
+    """Block name to its model, read off the union rather than hand-listed.
+
+    The composer shows a model the blocks it may use, and a hand-kept list is
+    a list that goes stale: a block added to the union but not to the list is
+    a block the designer can never reach, and one removed from the union but
+    left in the list is a design that fails validation after the model has
+    already been paid for.
+    """
+    from typing import get_args
+
+    out: dict[str, type[BaseModel]] = {}
+    for model in get_args(get_args(Section)[0]):
+        name = model.model_fields["block"].default
+        out[str(name)] = model
+    return out
+
+
+BY_BLOCK: dict[str, type[BaseModel]] = _by_block()

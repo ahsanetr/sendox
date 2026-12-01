@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 import structlog
@@ -90,12 +91,18 @@ async def run(
     assembled: AssembledPrompt,
     requested_by: uuid.UUID | None = None,
     existing_log: PromptLog | None = None,
+    images: Sequence[claude.Image] | None = None,
 ) -> tuple[PromptLog, str]:
     """Send the assembled prompt; return its log row and the raw reply text.
 
     `existing_log` lets a retry reuse the row from the first attempt rather than
     writing a second one, so the log shows one generation that took three goes
     instead of three generations that each failed once.
+
+    `images` are reference designs for the composer to look at. They are not
+    written to the log: the log is read by people, a row holding six base64
+    screenshots is unreadable, and the prompt already names which references
+    were shown.
     """
     row = existing_log or open_log(
         settings, session, tenant_id, agent=agent, assembled=assembled, requested_by=requested_by
@@ -106,7 +113,12 @@ async def run(
 
     started = time.perf_counter()
     try:
-        completion = await claude.complete(settings, prompt=assembled.body, system=assembled.system)
+        completion = await claude.complete(
+            settings,
+            prompt=assembled.body,
+            system=assembled.system,
+            images=images,
+        )
     except claude.ClaudeNotConfigured as exc:
         _fail(settings, session, row, started, str(exc), retryable=False)
         raise GenerationUnavailable(str(exc)) from exc

@@ -86,6 +86,21 @@ class EmailRender(UUIDPrimaryKey, TenantScoped, Timestamps, Base):
     # MJML compiler errors, plus the cross-client checks from `designer.check`.
     warnings: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
 
+    # What the design agent decided, and why. The whole plan: the idea in a
+    # sentence, every section's purpose, which reference each borrowed from
+    # and which element of it. Kept as a document rather than a second table
+    # because it is written once, read whole, and queried never — and because
+    # the plan's shape is still changing, which a migration per field would
+    # make expensive.
+    #
+    # Empty for a render that came from the old fixed-layout path, which is
+    # how the UI knows whether there is a design to show.
+    design_plan: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # The library entries the agent was shown, in the order it saw them, so a
+    # design can be traced to the moodboard it came from and not only to the
+    # references it admits borrowing from.
+    inspirations: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+
     prompt_log_id: Mapped[uuid.UUID | None] = mapped_column(
         PgUUID(as_uuid=True), ForeignKey("prompt_logs.id", ondelete="SET NULL"), nullable=True
     )

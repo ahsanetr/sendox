@@ -1,0 +1,806 @@
+"""Designing an email instead of choosing one.
+
+The pipeline, and why it is shaped this way:
+
+  **Brief.** What the email must achieve — goal, offer, urgency, audience,
+  tone. Deliberately says nothing about shape. An archetype here is a
+  description of a goal, never a layout, because naming a layout at this
+  point settles the design before anything has been looked at, and the rest
+  of the pipeline becomes theatre.
+
+  **Inspiration.** Several references, re-ranked for difference from each
+  other, each shown as its picture, its written anatomy, and — for the six
+  that have one — the exact structure it was built from. The picture matters:
+  a model shown only structure learns structure, and the thing being asked
+  for is taste.
+
+  **Design plan.** Ordered sections, each with a purpose in *this* email,
+  what it borrowed and from where, and the copy slots it needs. Stored, and
+  readable by a person, so "the agent designed this" is checkable.
+
+  **Copy.** A second pass fills the slots the design declared. One model
+  doing both bends copy to fit a layout, or a layout to fit a sentence, and
+  usually both.
+
+  **Anti-copy check.** The sequence of block types is compared against every
+  reference. Past three quarters similar it goes back with the reason, because
+  at that point the email is a reference with different words in it.
+
+  **EmailSpec.** Assembled from plan plus copy, validated by the same
+  discriminated union everything else renders through, and retried against the
+  validation error when the model gets a prop wrong.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, cast
+
+import structlog
+from pydantic import ValidationError
+from sqlalchemy.orm import Session
+
+from sendox_api.config import Settings
+from sendox_api.design import plan as plan_module
+from sendox_api.design.inspiration import Candidate, Inspiration, gather
+from sendox_api.design.kit import BrandKit
+from sendox_api.design.plan import DesignPlan, TooClose
+from sendox_api.design.references import REFERENCES
+from sendox_api.design.spec import EmailSpec, Section
+from sendox_api.models import PromptLog
+from sendox_api.services import generation, prompt_assembly, prompts, retrieval
+
+log = structlog.get_logger(__name__)
+
+AGENT = "design"
+
+# Attempts at the whole of design, write and assemble.
+#
+# One loop, not two. Retrying the design and then separately retrying the
+# assembly nests them, so a brief that goes wrong twice at each level costs
+# six design calls — and a design call looks at six images and writes a plan,
+# which is minutes, not seconds. Every rejection is the same kind of thing
+# anyway: here is what was wrong, try again knowing it.
+#
+# Three is the ceiling because a model that has twice reproduced the same
+# reference is not going to stop while it is still looking at it.
+MAX_ATTEMPTS = 3
+
+
+class CannotCompose(RuntimeError):
+    """The design could not be produced. The caller falls back."""
+
+
+class UnreadablePlan(ValueError):
+    """The reply was not a plan — carrying the log row it came from.
+
+    Without the row, a retry opens a second log entry and the record shows
+    two generations that each failed once rather than one that took three
+    goes, which is both untrue and harder to read.
+    """
+
+    def __init__(self, row: PromptLog, cause: Exception) -> None:
+        self.row = row
+        super().__init__(str(cause))
+
+
+@dataclass
+class Brief:
+    goal: str = ""
+    offer: str = ""
+    urgency: str = ""
+    audience: str = ""
+    tone: str = ""
+    archetype: str = ""
+    key_products: list[str] = field(default_factory=list)
+    constraints: list[str] = field(default_factory=list)
+
+    def as_prompt_block(self) -> str:
+        lines = [f"Goal: {self.goal}"]
+        for label, value in (
+            ("Offer", self.offer),
+            ("Urgency", self.urgency),
+            ("Audience", self.audience),
+            ("Tone", self.tone),
+            ("What it is for", self.archetype),
+        ):
+            if value.strip():
+                lines.append(f"{label}: {value.strip()}")
+        if self.key_products:
+            lines.append("Products that matter: " + ", ".join(self.key_products))
+        for item in self.constraints:
+            lines.append(f"Constraint: {item}")
+        return "\n".join(lines)
+
+    @property
+    def search_text(self) -> str:
+        """What the library is searched with: the situation, not the shape."""
+        return " ".join(
+            [self.goal, self.offer, self.urgency, self.audience, self.tone, self.archetype]
+        )
+
+
+@dataclass
+class Composition:
+    """Everything one run produced, for storing and for showing."""
+
+    brief: Brief
+    plan: DesignPlan
+    spec: EmailSpec
+    inspirations: list[str]
+    attempts: int
+    rejected: list[str] = field(default_factory=list)
+    similarity: float = 0.0
+    closest: str = ""
+
+
+# ------------------------------------------------------------------ parsing
+
+
+def only_json(text: str) -> dict[str, Any]:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        parts = cleaned.split("```")
+        cleaned = parts[1] if len(parts) > 1 else cleaned
+        if cleaned.startswith("json"):
+            cleaned = cleaned[4:]
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start == -1 or end == -1:
+        raise ValueError(f"no JSON object in the reply: {text[:200]}")
+    parsed: dict[str, Any] = json.loads(cleaned[start : end + 1])
+    return parsed
+
+
+def _as_list(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    return []
+
+
+def parse_brief(text: str) -> Brief:
+    raw = only_json(text)
+    return Brief(
+        goal=str(raw.get("goal") or "").strip(),
+        offer=str(raw.get("offer") or "").strip(),
+        urgency=str(raw.get("urgency") or "").strip(),
+        audience=str(raw.get("audience") or "").strip(),
+        tone=str(raw.get("tone") or "").strip(),
+        archetype=str(raw.get("archetype") or "").strip(),
+        key_products=_as_list(raw.get("key_products")),
+        constraints=_as_list(raw.get("constraints")),
+    )
+
+
+# ------------------------------------------------------------ prompt blocks
+
+
+def _field_note(name: str, field: Any) -> str:
+    """One field, as the designer needs to know it."""
+    from sendox_api.design.spec import ProductRef
+
+    annotation = field.annotation
+    required = field.is_required()
+    bits: list[str] = []
+
+    origin = getattr(annotation, "__origin__", None)
+    args = getattr(annotation, "__args__", ())
+    if annotation is ProductRef or ProductRef in args:
+        low = next((m.min_length for m in field.metadata if hasattr(m, "min_length")), None)
+        high = next((m.max_length for m in field.metadata if hasattr(m, "max_length")), None)
+        if origin is list:
+            bits.append(f"{low or 1} to {high} products" if high else "products")
+        else:
+            bits.append("exactly one product")
+    elif origin is list:
+        low = next((m.min_length for m in field.metadata if hasattr(m, "min_length")), None)
+        high = next((m.max_length for m in field.metadata if hasattr(m, "max_length")), None)
+        bits.append(f"list of {low or 0} to {high}" if high else "list")
+    elif annotation is bool:
+        bits.append("true or false — a choice, so it goes in `props`")
+    elif annotation is int:
+        bits.append("a number — goes in `props`")
+    elif getattr(annotation, "__name__", "") == "Literal" or (
+        origin is None and hasattr(annotation, "__args__")
+    ):
+        bits.append("one of " + " | ".join(repr(a) for a in args) + " — goes in `props`")
+    else:
+        high = next((m.max_length for m in field.metadata if hasattr(m, "max_length")), None)
+        if high:
+            bits.append(f"text, max {high} chars")
+
+    shape = ", ".join(bits) if bits else "text"
+    return f"    - `{name}`{' (required)' if required else ''}: {shape}"
+
+
+def blocks_block() -> str:
+    """The blocks available, what each is for, and what each needs.
+
+    Generated from the models rather than hand-written, which is the only
+    version of this that stays true. The first attempts failed on exactly
+    what a hand-written list would have omitted: that `product_grid_2` holds
+    two products and not four, that `product_feature` takes one product
+    rather than a list, and that `numbered_steps` is meaningless without its
+    steps. None of that is guessable, and a model asked to guess it produces
+    a plan that validates into nothing.
+    """
+    from sendox_api.design import spec as spec_module
+
+    lines = [
+        "# Blocks you can build from",
+        "",
+        "Text fields are filled by the copy slots you declare. Everything else —",
+        "a style, a list of steps, a discount code — goes in `props`.",
+        "",
+    ]
+    for name, model in sorted(spec_module.BY_BLOCK.items()):
+        doc = (model.__doc__ or "").strip().split("\n")[0]
+        lines.append(f"- `{name}` — {doc}")
+        for field_name, model_field in model.model_fields.items():
+            if field_name == "block":
+                continue
+            lines.append(_field_note(field_name, model_field))
+    return "\n".join(lines)
+
+
+def library_block(inspirations: list[Inspiration]) -> str:
+    """The moodboard, in words, in the order the pictures were attached.
+
+    The order matters and is stated: the model is looking at six images and
+    needs to know which is which, and "the first picture" is the only handle
+    it has.
+    """
+    lines = [
+        "# References you are looking at",
+        "",
+        "These are on the wall, not on a menu. Take ideas from several; reproduce none.",
+        "",
+    ]
+    for index, item in enumerate(inspirations, start=1):
+        lines.append(f"## Picture {index} — `{item.slug}` ({item.name})")
+        if item.description:
+            lines.append(item.description)
+        if item.spec is not None:
+            lines.append(
+                "Built from: " + " → ".join(section.block for section in item.spec.sections)
+            )
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _hard_limit(block: str, slot_name: str) -> str:
+    """The block field's actual ceiling, stated to the writer.
+
+    The word count is a guide; this is not. A code box holds thirty-two
+    characters, and copy that overruns does not get trimmed — it fails
+    validation and costs the whole email. The writer could not have known:
+    it was being shown an intent and a word count and nothing else.
+    """
+    from sendox_api.design import spec as spec_module
+
+    model = spec_module.BY_BLOCK.get(block)
+    if model is None:
+        return ""
+    field = model.model_fields.get(slot_name)
+    if field is None:
+        return ""
+    high = next((m.max_length for m in field.metadata if hasattr(m, "max_length")), None)
+    return f", hard limit {high} characters" if high else ""
+
+
+def plan_block(design: DesignPlan, correction: str = "") -> str:
+    """The plan, written for the copywriter, with a stable id per slot."""
+    lines = [f"Design idea: {design.idea}", ""]
+    for index, section in enumerate(design.sections, start=1):
+        lines.append(f"### s{index} — `{section.block}`")
+        lines.append(f"Purpose: {section.purpose}")
+        for slot in section.copy_slots:
+            limit = _hard_limit(section.block, slot.name)
+            lines.append(
+                f"- `s{index}.{slot.name}` ({slot.words} words or so{limit}): {slot.intent}"
+            )
+        lines.append("")
+    if correction:
+        lines += ["# Your previous copy was rejected", "", correction]
+    return "\n".join(lines)
+
+
+# ------------------------------------------------------------------- stages
+
+
+async def analyse(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    request: str,
+    *,
+    brand_context: str,
+    product_context: str,
+    requested_by: uuid.UUID | None = None,
+) -> tuple[Brief, PromptLog | None]:
+    """Stage A. What the email has to achieve, said plainly."""
+    assembled = prompt_assembly.assemble(
+        prompts.get("email.brief"),
+        brand_context=brand_context,
+        retrieved=retrieval.RetrievalResult(query=""),
+        brief=request,
+        product_context=product_context,
+        schema=prompts.EMAIL_BRIEF_SCHEMA,
+    )
+    row, text = await generation.run(
+        settings,
+        session,
+        tenant_id,
+        agent=AGENT,
+        assembled=assembled,
+        requested_by=requested_by,
+    )
+    return parse_brief(text), row
+
+
+async def design(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    brief: Brief,
+    inspirations: list[Inspiration],
+    *,
+    brand_context: str,
+    product_context: str,
+    requested_by: uuid.UUID | None = None,
+    correction: str = "",
+    existing: PromptLog | None = None,
+) -> tuple[DesignPlan, PromptLog]:
+    """Stage C, once. Raises if the reply is not a usable plan.
+
+    `correction` is whatever went wrong last time, named. A retry that only
+    says "try again" gets the same answer again.
+    """
+    assembled = prompt_assembly.assemble(
+        prompts.get("email.design"),
+        brand_context=brand_context,
+        retrieved=retrieval.RetrievalResult(query=""),
+        brief=brief.as_prompt_block(),
+        product_context=product_context,
+        blocks=blocks_block(),
+        library=library_block(inspirations),
+        retry=correction,
+        schema=prompts.EMAIL_DESIGN_SCHEMA,
+    )
+    row, text = await generation.run(
+        settings,
+        session,
+        tenant_id,
+        agent=AGENT,
+        assembled=assembled,
+        requested_by=requested_by,
+        existing_log=existing,
+        images=[item.image for item in inspirations if item.image is not None],
+    )
+    try:
+        return DesignPlan.model_validate(only_json(text)), row
+    except (ValueError, ValidationError) as exc:
+        raise UnreadablePlan(row, exc) from exc
+
+
+async def fill(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    brief: Brief,
+    design_plan: DesignPlan,
+    *,
+    brand_context: str,
+    product_context: str,
+    requested_by: uuid.UUID | None = None,
+    correction: str = "",
+) -> dict[str, str | list[str]]:
+    """Stage D's first half. The writer fills the slots the design declared."""
+    assembled = prompt_assembly.assemble(
+        prompts.get("email.fill"),
+        brand_context=brand_context,
+        retrieved=retrieval.RetrievalResult(query=""),
+        brief=brief.as_prompt_block(),
+        product_context=product_context,
+        plan=plan_block(design_plan, correction),
+        schema=prompts.EMAIL_FILL_SCHEMA,
+    )
+    _, text = await generation.run(
+        settings,
+        session,
+        tenant_id,
+        agent=AGENT,
+        assembled=assembled,
+        requested_by=requested_by,
+    )
+    raw = only_json(text)
+    out: dict[str, str | list[str]] = {}
+    for key, value in raw.items():
+        if isinstance(value, str | int | float):
+            out[str(key)] = str(value)
+        elif isinstance(value, list):
+            # A slot for a list field — the three lines of a numbered band —
+            # comes back as a list. Flattening it to a string here would
+            # throw away the only structure the block needs.
+            out[str(key)] = [str(item) for item in value if str(item).strip()]
+    return out
+
+
+# ------------------------------------------------- plan plus copy to a spec
+
+
+def _slot(filled: dict[str, Any], index: int, *names: str) -> Any:
+    for name in names:
+        value = filled.get(f"s{index}.{name}")
+        if isinstance(value, list) and value:
+            return value
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _is_writing(field: Any) -> bool:
+    """Whether this field holds words, as opposed to a decision.
+
+    A copy slot named after a boolean is the model making a reasonable
+    mistake — `on_dark` reads like something to describe — and the cost is
+    the whole email, because "Norsk merkevare med lager i Norge" is not a
+    boolean. Structural fields take their value from `props` only.
+    """
+    from sendox_api.design.spec import Button
+
+    annotation = field.annotation
+    if annotation in (bool, int, float):
+        return False
+    if annotation is Button or Button in getattr(annotation, "__args__", ()):
+        return True
+    if annotation is str:
+        return True
+    # A list of strings is writing; a Literal is a choice between fixed
+    # strings and is not.
+    return getattr(annotation, "__origin__", None) is list and str in getattr(
+        annotation, "__args__", ()
+    )
+
+
+def _wants_button(field: Any) -> bool:
+    from sendox_api.design.spec import Button
+
+    annotation = field.annotation
+    return annotation is Button or Button in getattr(annotation, "__args__", ())
+
+
+def _wants_string_list(field: Any) -> bool:
+    annotation = field.annotation
+    return getattr(annotation, "__origin__", None) is list and str in getattr(
+        annotation, "__args__", ()
+    )
+
+
+def _coerce(field: Any, value: Any, existing: Any, kit: BrandKit) -> Any:
+    """A written slot, in the shape the block's field actually wants.
+
+    Two cases, both of which cost a whole email when they are not handled.
+
+    A call to action is two things — words and a destination — but only the
+    words are writing, so the writer returns a string and the destination
+    comes from whatever the design put in `props`, falling back to the
+    brand's site.
+
+    A list field like `numbered_steps.steps` is *also* writing, which is why
+    telling the designer to put it in `props` does not work: it hands the
+    slot to the writer, correctly, and the writer returns three lines. They
+    arrive as a list, or as one string the writer separated itself.
+    """
+    if _wants_string_list(field):
+        if isinstance(value, list):
+            return value
+        parts = [p.strip(" -•\t") for p in re.split(r"[\n|;]+", str(value))]
+        return [p for p in parts if p]
+
+    if isinstance(value, list):
+        value = " ".join(str(v) for v in value)
+
+    if not _wants_button(field):
+        return value
+    url = ""
+    if isinstance(existing, dict):
+        url = str(existing.get("url") or "")
+    return {"label": value, "url": url or kit.site_url or "#"}
+
+
+def _product_capacity(field: Any) -> int | None:
+    """How many products a field holds, or None if it is not a product field."""
+    from sendox_api.design.spec import ProductRef
+
+    annotation = field.annotation
+    args = getattr(annotation, "__args__", ())
+    if annotation is ProductRef:
+        return 1
+    if getattr(annotation, "__origin__", None) is list and ProductRef in args:
+        high = next((m.max_length for m in field.metadata if hasattr(m, "max_length")), None)
+        return int(high) if high else 99
+    return None
+
+
+def to_spec(
+    design_plan: DesignPlan,
+    filled: dict[str, str | list[str]],
+    kit: BrandKit,
+    *,
+    product_ids: dict[str, str],
+    title: str = "",
+    preview: str = "",
+) -> EmailSpec:
+    """Assemble the spec the renderer takes.
+
+    Three kinds of value meet here. Structural `props` go in as the design
+    gave them. Copy slots fill the text fields they are named after. Products
+    are looked up by catalogue title and turned into references — never
+    prices or URLs, which are resolved from the live sync at render time.
+
+    Products are clamped to what the block holds rather than overflowing it.
+    A design that names four products for a two-up grid has made a judgement
+    about which four matter, in order, and taking the first two keeps that
+    judgement; failing the whole email throws it away over an off-by-two.
+    """
+    from sendox_api.design import spec as spec_module
+
+    sections: list[Section] = []
+    for index, planned in enumerate(design_plan.sections, start=1):
+        model = spec_module.BY_BLOCK.get(planned.block)
+        if model is None:
+            raise ValueError(
+                f"section s{index}: `{planned.block}` is not a block. "
+                f"Use one of the block types you were given."
+            )
+
+        fields = model.model_fields
+        props: dict[str, Any] = {"block": planned.block}
+
+        # Structural decisions first, so a copy slot of the same name wins.
+        for key, value in planned.props.items():
+            if key in fields and key != "block":
+                props[key] = value
+
+        for slot in planned.copy_slots:
+            value = _slot(filled, index, slot.name)
+            if not value:
+                continue
+            target = slot.name if slot.name in fields else ("button" if slot.name == "cta" else "")
+            if not target or not _is_writing(fields[target]):
+                continue
+            props[target] = _coerce(fields[target], value, props.get(target), kit)
+
+        if "image_url" in fields and planned.image and planned.image.source:
+            props["image_url"] = planned.image.source
+
+        named = [t for t in planned.products if t in product_ids]
+        for field_name, model_field in fields.items():
+            capacity = _product_capacity(model_field)
+            if capacity is None or not named:
+                continue
+            refs = [{"product_id": product_ids[t]} for t in named[:capacity]]
+            props[field_name] = refs[0] if capacity == 1 else refs
+
+        # `BY_BLOCK` is built from the union itself, so whatever comes back
+        # is a member of it — but it is typed as its base class, and casting
+        # here is honest about where the knowledge lives.
+        sections.append(cast(Section, model.model_validate(props)))
+
+    return EmailSpec(title=title or design_plan.idea[:200], preview=preview, sections=sections)
+
+
+def thumbnail_dirs(settings: Settings) -> list[Path]:
+    """Everywhere a reference's picture might be, best guess first.
+
+    Uploads go to `library_dir`; the seeded references ship with the web app
+    and are served by it. Both are real and a reference from either has to
+    reach the model, so both are searched. The package-relative fallback
+    covers being run from somewhere other than `apps/api`.
+    """
+    here = Path(__file__).resolve()
+    candidates = [
+        Path(settings.library_dir),
+        Path(settings.library_seed_dir),
+        here.parents[4] / "web" / "public" / "library",
+    ]
+    seen: list[Path] = []
+    for directory in candidates:
+        resolved = directory.resolve()
+        if resolved.is_dir() and resolved not in seen:
+            seen.append(resolved)
+    return seen
+
+
+def candidates_from(rows: list[Any]) -> list[Candidate]:
+    """Library rows, reduced to what selection needs.
+
+    Archetypes and references are both kept. An archetype describes a goal
+    and carries no picture; it still sharpens what the email is for, which is
+    exactly the thing the brief is about.
+    """
+    from sendox_api.design.inspiration import tokenise
+
+    out: list[Candidate] = []
+    for row in rows:
+        description = " ".join(
+            part for part in (row.goal, row.when_to_use, row.notes, row.pitfall) if part
+        ).strip()
+        out.append(
+            Candidate(
+                slug=row.slug,
+                name=row.name,
+                description=description,
+                kind=row.kind,
+                image_url=row.image_url,
+                tokens=tokenise(" ".join([row.name, description, " ".join(row.structure or [])])),
+            )
+        )
+    return out
+
+
+async def compose(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    request: str,
+    kit: BrandKit,
+    *,
+    library_rows: list[Any],
+    brand_context: str = "",
+    product_context: str = "",
+    product_ids: dict[str, str],
+    requested_by: uuid.UUID | None = None,
+    title: str = "",
+    preview: str = "",
+) -> Composition:
+    """The whole pipeline, A through E.
+
+    `title` and `preview` are the subject and preheader the copywriter has
+    already chosen, when there are any. The spec needs both, and deriving
+    them from the brief instead would mean the draft a merchant approved and
+    the email that renders from it disagree about their own subject line.
+    """
+    brief, _ = await analyse(
+        settings,
+        session,
+        tenant_id,
+        request,
+        brand_context=brand_context,
+        product_context=product_context,
+        requested_by=requested_by,
+    )
+
+    # Only entries that have a picture. An archetype is a description of a
+    # goal — "clear outgoing stock" — and belongs to the brief, which has
+    # already been written by this point. Letting archetypes compete for
+    # moodboard places is how a sale brief ended up shown five paragraphs
+    # and one photograph: their wording matches a sale brief closely, and
+    # none of them can teach the model what a sale email looks like.
+    designs = [row for row in library_rows if getattr(row, "image_url", None)]
+    inspirations = gather(
+        candidates_from(designs or library_rows),
+        brief.search_text,
+        thumbnail_dirs(settings),
+    )
+
+    # One loop over the three things that can be wrong with a design: it is
+    # not a readable plan, it is a reference reproduced, or it does not
+    # assemble into a valid spec. All three are the same kind of problem —
+    # here is what was wrong, try again knowing it — and separate loops for
+    # each one multiply into minutes of model time for no extra correction.
+    rejected: list[str] = []
+    correction = ""
+    design_plan: DesignPlan | None = None
+    spec: EmailSpec | None = None
+    existing: PromptLog | None = None
+    attempts = 0
+
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        attempts = attempt
+        try:
+            design_plan, existing = await design(
+                settings,
+                session,
+                tenant_id,
+                brief,
+                inspirations,
+                brand_context=brand_context,
+                product_context=product_context,
+                requested_by=requested_by,
+                correction=correction,
+                existing=existing,
+            )
+        except UnreadablePlan as exc:
+            existing = exc.row
+            rejected.append(f"unreadable plan: {exc}")
+            correction = (
+                "# Your previous attempt was rejected\n\n"
+                f"It could not be read as the schema: {exc}\n\n"
+                "Return the schema exactly, with no prose around it."
+            )
+            continue
+
+        try:
+            plan_module.check(design_plan, REFERENCES)
+        except TooClose as exc:
+            rejected.append(str(exc))
+            correction = f"# Your previous attempt was rejected\n\n{exc}"
+            log.info(
+                "composer.too_close",
+                tenant=str(tenant_id),
+                reference=exc.slug,
+                similarity=exc.score,
+                attempt=attempt,
+            )
+            continue
+
+        filled = await fill(
+            settings,
+            session,
+            tenant_id,
+            brief,
+            design_plan,
+            brand_context=brand_context,
+            product_context=product_context,
+            requested_by=requested_by,
+            correction=correction,
+        )
+
+        try:
+            spec = to_spec(
+                design_plan,
+                filled,
+                kit,
+                product_ids=product_ids,
+                title=(title or brief.goal)[:200],
+                preview=(preview or brief.offer or brief.goal)[:200],
+            )
+            break
+        except (ValueError, ValidationError) as exc:
+            rejected.append(f"did not assemble: {exc}")
+            correction = (
+                "# Your previous design could not be built\n\n"
+                f"{exc}\n\n"
+                "Read the block list again — it states every field each block "
+                "takes, which are required, and how many products each holds. "
+                "Structural values go in `props`; writing goes in `copy`."
+            )
+            log.info(
+                "composer.spec_rejected",
+                tenant=str(tenant_id),
+                attempt=attempt,
+                error=str(exc)[:200],
+            )
+
+    if design_plan is None or spec is None:
+        raise CannotCompose(
+            f"no usable design in {MAX_ATTEMPTS} attempts: {rejected[-1] if rejected else ''}"
+        )
+
+    closest, score = plan_module.closest_reference(design_plan, REFERENCES)
+    log.info(
+        "composer.composed",
+        tenant=str(tenant_id),
+        sections=len(spec.sections),
+        references=design_plan.references,
+        attempts=attempts,
+        closest=closest,
+        similarity=score,
+    )
+    return Composition(
+        brief=brief,
+        plan=design_plan,
+        spec=spec,
+        inspirations=[item.slug for item in inspirations],
+        attempts=attempts,
+        rejected=rejected,
+        similarity=score,
+        closest=closest,
+    )

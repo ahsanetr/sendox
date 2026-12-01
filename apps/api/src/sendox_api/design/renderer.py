@@ -200,3 +200,42 @@ async def render(
     if rendered.errors:
         log.warning("render.mjml_errors", errors=rendered.errors[:3])
     return rendered
+
+
+def plain_text(spec: EmailSpec, kit: BrandKit) -> str:
+    """The text/plain alternative, read off the spec rather than the HTML.
+
+    Stripping tags out of the rendered email would carry every layout
+    artefact with it — swatch dots, button padding, the word "Unsubscribe"
+    three times. The spec already holds the words in reading order, which is
+    exactly what a text part is.
+    """
+    lines: list[str] = [spec.title, ""]
+    if spec.preview.strip():
+        lines += [spec.preview.strip(), ""]
+
+    for section in spec.sections:
+        for name in ("eyebrow", "headline", "heading", "body", "text", "note"):
+            value = getattr(section, name, "")
+            if isinstance(value, str) and value.strip():
+                lines.append(value.strip())
+        for name in ("steps", "items"):
+            value = getattr(section, name, None)
+            if isinstance(value, list):
+                lines += [f"- {item}" for item in value if isinstance(item, str)]
+        code: object = getattr(section, "code", "")
+        if isinstance(code, str) and code.strip():
+            lines.append(f"Code: {code.strip()}")
+        button: object = getattr(section, "button", None)
+        label = getattr(button, "label", "") if button is not None else ""
+        if isinstance(label, str) and label.strip():
+            lines.append(f"{label}: {getattr(button, 'url', '')}")
+        if lines and lines[-1] != "":
+            lines.append("")
+
+    lines += [
+        f"You are receiving this because you subscribed to {kit.name}.",
+        "Unsubscribe: {unsubscribe_url}",
+        "View in browser: {view_in_browser_url}",
+    ]
+    return "\n".join(lines).strip() + "\n"

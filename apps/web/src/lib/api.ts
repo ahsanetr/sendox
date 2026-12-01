@@ -727,6 +727,21 @@ export type RenderedProduct = {
   image_url: string | null;
 };
 
+export type PlannedSection = {
+  block: string;
+  purpose: string;
+  /** A library slug and the element taken from it, or "original". */
+  borrowed_from?: { reference?: string; element?: string };
+  why?: string;
+  products?: string[];
+};
+
+export type DesignPlan = {
+  idea?: string;
+  sections?: PlannedSection[];
+  single_reference_reason?: string;
+};
+
 export type EmailRenderDetail = {
   id: string;
   version: number;
@@ -756,6 +771,16 @@ export type EmailRenderDetail = {
   };
   products: RenderedProduct[];
   warnings: string[];
+  /** The design the agent produced, when it designed one.
+   *
+   *  Empty for a render from the old fixed-layout path, which is how the UI
+   *  knows whether there is a design to show rather than guessing from the
+   *  layout id.
+   */
+  design_plan: DesignPlan | Record<string, never>;
+  /** Every library entry the agent was shown, in the order it saw them —
+   *  the moodboard, not only what it admits borrowing from. */
+  inspirations: string[];
   prompt_log_id: string | null;
   rendered_at: string | null;
 };

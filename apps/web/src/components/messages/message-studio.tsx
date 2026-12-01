@@ -25,6 +25,7 @@ import {
   type EngagementDetail,
   type SendRunDetail,
   type ValidationDetail,
+  type DesignPlan,
   type ValidationFinding,
   approveMessage,
   controlSendRun,
@@ -859,11 +860,14 @@ function LayoutPanel({
   layouts: EmailLayoutInfo[];
   onBuild: (layout?: string) => void;
 }) {
-  const chose = {
-    agent: "The Design Agent chose this",
-    rule: "Chosen by rule — the model was not used",
-    merchant: "You chose this",
-  }[render.chosen_by];
+  const composed = (render.design_plan?.sections ?? []).length > 0;
+  const chose = composed
+    ? "The Design Agent designed this from blocks"
+    : {
+        agent: "The Design Agent chose this",
+        rule: "Chosen by rule — the model was not used",
+        merchant: "You chose this",
+      }[render.chosen_by];
   const { styling } = render;
 
   return (
@@ -871,11 +875,19 @@ function LayoutPanel({
       <div className="flex items-center gap-2">
         <LayoutTemplate className="size-4 text-muted-foreground" aria-hidden />
         <h3 className="text-[0.8125rem] font-semibold">
-          {render.layout.id}
-          <span className="font-normal text-muted-foreground">
-            {" "}
-            v{render.layout.version}
-          </span>
+          {composed ? "Designed" : render.layout.id}
+          {!composed && (
+            <span className="font-normal text-muted-foreground">
+              {" "}
+              v{render.layout.version}
+            </span>
+          )}
+          {composed && (
+            <span className="font-normal text-muted-foreground">
+              {" "}
+              {render.design_plan.sections?.length} sections
+            </span>
+          )}
         </h3>
         {render.confidence && (
           <Pill tone="neutral">{render.confidence} confidence</Pill>
@@ -887,6 +899,8 @@ function LayoutPanel({
           {render.reason}
         </p>
       )}
+
+      {composed && <Borrowings plan={render.design_plan} />}
 
       {render.products.length > 0 && (
         <>
@@ -1499,5 +1513,73 @@ function Figure({
       <dd className="tabular mt-0.5 text-lg leading-none font-bold">{value}</dd>
       <dd className="mt-1 text-[0.6875rem] text-muted-foreground">{detail}</dd>
     </div>
+  );
+}
+
+/** Which reference inspired which section.
+ *
+ *  The claim the design system rests on is that the agent designed this
+ *  email rather than picking a template, and the only way a merchant can
+ *  check that claim is to see where each part came from. A section marked
+ *  "original" is not a gap — a plan that attributes everything is a plan
+ *  flattering its own prompt.
+ */
+function Borrowings({ plan }: { plan: DesignPlan }) {
+  const sections = plan.sections ?? [];
+  const borrowed = new Set(
+    sections
+      .map((section) => section.borrowed_from?.reference)
+      .filter((slug): slug is string => Boolean(slug) && slug !== "original"),
+  );
+
+  return (
+    <>
+      {plan.idea && (
+        <p className="mt-3 text-[0.8125rem] leading-relaxed text-pretty text-subtle-foreground">
+          {plan.idea}
+        </p>
+      )}
+      <p className="mt-3 text-xs font-medium text-muted-foreground">
+        Inspired by {borrowed.size} reference{borrowed.size === 1 ? "" : "s"}
+      </p>
+      <ol className="mt-1.5 flex flex-col gap-1.5">
+        {sections.map((section, index) => {
+          const from = section.borrowed_from?.reference;
+          const original = !from || from === "original";
+          return (
+            <li
+              key={`${section.block}-${index}`}
+              className="text-xs leading-relaxed"
+            >
+              <span className="font-medium text-foreground">
+                {section.block}
+              </span>
+              <span className="text-muted-foreground">
+                {" "}
+                — {section.purpose}
+              </span>
+              <br />
+              <span className="text-muted-foreground">
+                {original ? (
+                  "designed for this email"
+                ) : (
+                  <>
+                    after <span className="font-medium text-teal">{from}</span>
+                    {section.borrowed_from?.element
+                      ? `: ${section.borrowed_from.element}`
+                      : ""}
+                  </>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      {plan.single_reference_reason && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {plan.single_reference_reason}
+        </p>
+      )}
+    </>
   );
 }

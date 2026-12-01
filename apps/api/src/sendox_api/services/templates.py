@@ -348,7 +348,8 @@ ARCHETYPES: list[dict[str, object]] = [
 
 
 # Real designs, exported from Figma, that set the quality bar. The Design
-# Agent is shown these before it chooses a layout: the archetypes above say
+# Agent is shown these as inspiration, not as layouts to pick from: the
+# archetypes above say
 # what an email is *for*, these say what good looks like.
 #
 # Descriptions are of the structure, not the copy. What is reusable in a

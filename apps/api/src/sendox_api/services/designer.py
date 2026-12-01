@@ -55,6 +55,7 @@ from sendox_api.models import (
     ShopifyStore,
 )
 from sendox_api.services import (
+    brand_context,
     email_layouts,
     email_styling,
     generation,
@@ -534,6 +535,155 @@ def check(
 # ------------------------------------------------------------------- rendering
 
 
+# ----------------------------------------------------- the composed path
+
+# The layout id recorded for an email that was designed rather than chosen.
+# It is not a layout and there is no such file; the shape lives in
+# `design_plan`, which is the thing worth reading.
+COMPOSED = "composed"
+
+
+def _composed_warnings(result: Any, text: str) -> list[str]:
+    """What is wrong with a composed email, in the terms inboxes care about.
+
+    A shorter list than `check()`, because most of that function is about a
+    fixed layout honouring its own contract — how many product slots it
+    filled, whether the CTA it was given reached the button it owns. A
+    composed email has no such contract: the design is the contract, and it
+    was validated before anything rendered.
+    """
+    warnings: list[str] = list(result.errors)
+    if result.too_big:
+        warnings.append(
+            f"{result.bytes // 1000}KB of HTML; Gmail clips past "
+            f"{GMAIL_CLIP_BYTES // 1000}KB and would hide the unsubscribe link"
+        )
+    if email_layouts.UNSUBSCRIBE_PLACEHOLDER not in result.html:
+        warnings.append("no unsubscribe link in the HTML; this email is not sendable")
+    if email_layouts.UNSUBSCRIBE_PLACEHOLDER not in text:
+        warnings.append("no unsubscribe line in the plain-text version")
+    return warnings
+
+
+def _catalogue_for_composer(session: Session) -> tuple[dict[str, str], dict[str, Any]]:
+    """Titles to ids for the design, and ids to products for the render.
+
+    The split is the rule the whole design system rests on: the agent names a
+    product by its title and never sees a price, and the price, the URL and
+    the photograph are resolved here from what the sync last wrote.
+    """
+    from sendox_api.design import renderer as block_renderer
+
+    titles: dict[str, str] = {}
+    resolved: dict[str, Any] = {}
+    for product in session.scalars(select(Product).order_by(Product.title)):
+        key = product.shopify_product_id
+        if not key:
+            continue
+        titles[product.title] = key
+        resolved[key] = block_renderer.Product(
+            title=product.title,
+            url=product.handle or "",
+            image_url=product.image_url,
+            price=_price_of(product),
+        )
+    return titles, resolved
+
+
+async def render_composed(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    message: Message,
+    *,
+    requested_by: uuid.UUID | None = None,
+) -> EmailRender:
+    """Design this email from blocks, then render it. Raises if it cannot.
+
+    The caller falls back to the fixed layouts, because a merchant whose
+    design agent could not reach a model still needs to see an email.
+    """
+    from sendox_api.design import composer, derive
+    from sendox_api.design import renderer as block_renderer
+
+    kit = derive.load(session, tenant_id)
+    titles, resolved = _catalogue_for_composer(session)
+
+    with global_session(settings) as library:
+        library_rows = list(templates.catalogue(library))
+
+    composition = await composer.compose(
+        settings,
+        session,
+        tenant_id,
+        message.goal or "",
+        kit,
+        library_rows=library_rows,
+        brand_context=brand_context.as_prompt_block(brand_context.compose(session, tenant_id)),
+        product_context=catalogue_block(session),
+        product_ids=titles,
+        requested_by=requested_by,
+        title=(message.subject_variants[0] if message.subject_variants else ""),
+        preview=message.preheader,
+    )
+
+    result = await block_renderer.render(settings, composition.spec, kit, resolved)
+    if not result.html:
+        raise composer.CannotCompose(
+            f"the design compiled to nothing: {'; '.join(result.errors[:2])}"
+        )
+    text = block_renderer.plain_text(composition.spec, kit)
+
+    next_version = (
+        session.scalar(
+            select(func.max(EmailRender.version)).where(EmailRender.message_id == message.id)
+        )
+        or 0
+    ) + 1
+
+    row = EmailRender(
+        tenant_id=tenant_id,
+        message_id=message.id,
+        version=next_version,
+        layout_id=COMPOSED,
+        layout_version=1,
+        chosen_by=LayoutChoiceSource.AGENT,
+        reason=composition.plan.idea,
+        confidence="",
+        mjml=result.mjml,
+        html=result.html,
+        text=text,
+        html_bytes=result.bytes,
+        styling=kit.model_dump(),
+        products=[
+            {"title": title, "product_id": titles[title]}
+            for section in composition.plan.sections
+            for title in section.products
+            if title in titles
+        ],
+        warnings=_composed_warnings(result, text),
+        design_plan=composition.plan.model_dump(by_alias=True),
+        inspirations=composition.inspirations,
+        rendered_by=requested_by,
+        rendered_at=datetime.now(UTC),
+    )
+    session.add(row)
+    session.flush()
+
+    log.info(
+        "designer.composed",
+        tenant=str(tenant_id),
+        message=str(message.id),
+        sections=len(composition.spec.sections),
+        references=composition.plan.references,
+        closest=composition.closest,
+        similarity=composition.similarity,
+        attempts=composition.attempts,
+        html_bytes=row.html_bytes,
+    )
+    return row
+
+
 async def render(
     settings: Settings,
     session: Session,
@@ -552,6 +702,28 @@ async def render(
     unavailable, there is no partial answer worth storing. An `EmailRender` row
     with an empty `html` column would be a render that claims to exist.
     """
+    # The composer first, unless the merchant asked for a specific layout —
+    # which is them overruling the design, and must not be quietly ignored.
+    #
+    # It falls back rather than failing. A merchant whose model is down, or
+    # whose library has no designs to be inspired by, still needs an email,
+    # and the three fixed layouts are exactly what this produced before the
+    # block system existed.
+    if layout_id is None and claude.is_configured(settings):
+        from sendox_api.design.composer import CannotCompose
+
+        try:
+            return await render_composed(
+                settings, session, tenant_id, message, requested_by=requested_by
+            )
+        except (CannotCompose, generation.GenerationUnavailable) as exc:
+            log.warning(
+                "designer.composer_unavailable",
+                tenant=str(tenant_id),
+                message=str(message.id),
+                error=str(exc)[:300],
+            )
+
     styling = email_styling.compose(session, tenant_id)
     copy = copy_for(message, brand_name=styling.brand_name)
     product_count = session.scalar(select(func.count()).select_from(Product)) or 0

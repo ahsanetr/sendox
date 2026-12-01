@@ -123,8 +123,9 @@ export default function AdminPage() {
 
       <Section title="Campaign library" tone="authored">
         <p className="mb-3 text-[0.8125rem] text-muted-foreground text-pretty">
-          Shared by every workspace, and read by the Design Agent before it
-          chooses a layout. Edits here survive a deploy — seeding only inserts
+          Shared by every workspace, and read by the Design Agent as design
+          inspiration — a moodboard it synthesises from, never a set of layouts
+          it picks one of. Edits here survive a deploy — seeding only inserts
           entries that are missing.
         </p>
         <AddDesigns onAdded={refresh} />

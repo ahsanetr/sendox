@@ -1,0 +1,383 @@
+"""The composer: designing an email rather than choosing one.
+
+Everything here is the deterministic half — selection, the anti-copy check,
+and turning a plan plus copy into a spec. The model calls are exercised by
+`scripts`-style runs against a real workspace, because what they produce is a
+judgement and a test that asserts a judgement is a test that fails whenever
+the model gets better.
+"""
+
+from __future__ import annotations
+
+import pytest
+from pydantic import ValidationError
+
+from sendox_api.design import composer
+from sendox_api.design import plan as plan_module
+from sendox_api.design.inspiration import Candidate, jaccard, select, tokenise
+from sendox_api.design.kit import BrandKit
+from sendox_api.design.plan import DesignPlan, TooClose
+from sendox_api.design.references import REFERENCES
+from sendox_api.design.spec import BY_BLOCK
+
+
+def candidate(slug: str, text: str) -> Candidate:
+    return Candidate(
+        slug=slug, name=slug, description=text, kind="reference", tokens=tokenise(text)
+    )
+
+
+# --------------------------------------------------------------- selection
+
+
+def test_the_moodboard_is_not_six_versions_of_one_idea() -> None:
+    """The failure this exists to prevent.
+
+    A sale brief is closest to every sale entry, so a plain top-six hands the
+    model six discount grids and the only thing it can design from that is a
+    seventh discount grid.
+    """
+    pool = [
+        candidate("grid-a", "discount sale percent off products grid price"),
+        candidate("grid-b", "discount sale percent off products grid price"),
+        candidate("grid-c", "discount sale percent off products grid price"),
+        candidate("letter", "a written note from the founder, no products, personal story"),
+        candidate("lookbook", "full bleed photography lifestyle texture no price"),
+    ]
+    picked = [c.slug for c in select(pool, "sale discount percent off", k=3)]
+
+    assert picked[0].startswith("grid")
+    assert any(slug in ("letter", "lookbook") for slug in picked), picked
+
+
+def test_the_most_relevant_entry_is_always_first() -> None:
+    """Diversity re-ranks what follows; it does not overrule the best match."""
+    pool = [
+        candidate("exact", "early access password vip subscribers"),
+        candidate("other", "recipe ingredients kitchen"),
+    ]
+    assert select(pool, "early access password vip")[0].slug == "exact"
+
+
+def test_an_empty_library_selects_nothing_rather_than_raising() -> None:
+    assert select([], "anything") == []
+
+
+def test_relevance_ignores_words_every_entry_shares() -> None:
+    """`email`, `brand` and `customer` are in everything and separate nothing."""
+    assert "email" not in tokenise("a marketing email for the brand")
+    assert "marketing" in tokenise("a marketing email for the brand")
+
+
+def test_two_entries_with_nothing_in_common_score_zero() -> None:
+    assert jaccard(tokenise("sale discount"), tokenise("recipe kitchen")) == 0.0
+
+
+# --------------------------------------------------------------- anti-copy
+
+
+def plan_of(*blocks: str) -> DesignPlan:
+    return DesignPlan(
+        idea="a plan",
+        sections=[{"block": block, "purpose": "because"} for block in blocks],  # type: ignore[arg-type]
+    )
+
+
+def test_a_plan_that_reproduces_a_reference_is_refused() -> None:
+    """The whole point of the library is ideas, not skeletons."""
+    farsdag = REFERENCES["louvera-farsdag"]
+    copied = plan_of(*[section.block for section in farsdag.sections])
+
+    with pytest.raises(TooClose) as caught:
+        plan_module.check(copied, REFERENCES)
+
+    assert caught.value.slug == "louvera-farsdag"
+    assert caught.value.score == 1.0
+    # The message has to be actionable. "Rejected" on its own gets the same
+    # design back on the next attempt.
+    assert "recombine" in str(caught.value).lower()
+
+
+def test_a_plan_that_merely_shares_some_blocks_is_allowed() -> None:
+    """Every email has a logo and a footer. Sharing furniture is not copying."""
+    mixed = plan_of(
+        "logo_header",
+        "letter_text",
+        "numbered_steps",
+        "code_box",
+        "lifestyle_image",
+        "fine_print",
+        "footer",
+    )
+    plan_module.check(mixed, REFERENCES)
+
+
+def test_similarity_is_measured_on_order_not_only_membership() -> None:
+    """Two emails with the same blocks in a different order are different
+    emails — the reader experiences a sequence, not a set."""
+    forward = ["hero_overlay", "letter_text", "product_grid_2", "footer"]
+    backward = ["footer", "product_grid_2", "letter_text", "hero_overlay"]
+    assert plan_module.similarity(forward, forward) == 1.0
+    assert plan_module.similarity(forward, backward) < 0.6
+
+
+def test_the_references_a_plan_drew_on_exclude_its_own_inventions() -> None:
+    design = DesignPlan(
+        idea="a plan",
+        sections=[  # type: ignore[arg-type]
+            {"block": "logo_header", "purpose": "p", "borrowed_from": {"reference": "a"}},
+            {"block": "hero_overlay", "purpose": "p", "borrowed_from": {"reference": "original"}},
+            {"block": "footer", "purpose": "p", "borrowed_from": {"reference": "a"}},
+            {"block": "letter_text", "purpose": "p", "borrowed_from": {"reference": "b"}},
+        ],
+    )
+    assert design.references == ["a", "b"]
+
+
+# ----------------------------------------------------- plan plus copy to spec
+
+
+def kit() -> BrandKit:
+    return BrandKit(name="Test", site_url="https://shop.test")
+
+
+def test_a_written_button_label_becomes_a_button() -> None:
+    """The writer returns words; a Button needs words and a destination.
+
+    Every email with a call to action failed validation on this before the
+    label was coerced — a string where the block wanted a model.
+    """
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {
+                "block": "closing_cta",
+                "purpose": "close",
+                "copy": [{"name": "heading", "intent": "x"}, {"name": "button", "intent": "y"}],
+            },
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    spec = composer.to_spec(
+        design,
+        {"s1.heading": "Shop the sale", "s1.button": "Shop now"},
+        kit(),
+        product_ids={},
+    )
+    section = spec.sections[0]
+    assert section.button is not None  # type: ignore[union-attr]
+    assert section.button.label == "Shop now"  # type: ignore[union-attr]
+    assert section.button.url == "https://shop.test"  # type: ignore[union-attr]
+
+
+def test_a_list_field_is_written_by_the_copywriter() -> None:
+    """`numbered_steps.steps` are words, so telling the designer to put them
+    in `props` does not work — it hands them to the writer, correctly."""
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {
+                "block": "numbered_steps",
+                "purpose": "explain",
+                "copy": [{"name": "steps", "intent": "three steps"}],
+            },
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    spec = composer.to_spec(
+        design,
+        {"s1.steps": ["Choose two", "Mix colours", "Save at checkout"]},
+        kit(),
+        product_ids={},
+    )
+    assert spec.sections[0].steps == [  # type: ignore[union-attr]
+        "Choose two",
+        "Mix colours",
+        "Save at checkout",
+    ]
+
+
+def test_a_list_field_written_as_one_string_is_split() -> None:
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {
+                "block": "numbered_steps",
+                "purpose": "explain",
+                "copy": [{"name": "steps", "intent": "three steps"}],
+            },
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    spec = composer.to_spec(
+        design, {"s1.steps": "Choose two\nMix colours\nSave at checkout"}, kit(), product_ids={}
+    )
+    assert len(spec.sections[0].steps) == 3  # type: ignore[union-attr]
+
+
+def test_more_products_than_a_block_holds_are_trimmed_not_rejected() -> None:
+    """A design naming four products for a two-up grid has made a judgement
+    about which four matter, in order. Keeping the first two keeps that
+    judgement; failing the email throws it away over an off-by-two."""
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {
+                "block": "product_grid_2",
+                "purpose": "show",
+                "products": ["One", "Two", "Three", "Four"],
+            },
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    spec = composer.to_spec(
+        design,
+        {},
+        kit(),
+        product_ids={"One": "1", "Two": "2", "Three": "3", "Four": "4"},
+    )
+    assert [ref.product_id for ref in spec.sections[0].products] == ["1", "2"]  # type: ignore[union-attr]
+
+
+def test_a_block_taking_a_single_product_is_given_one_not_a_list() -> None:
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {"block": "product_feature", "purpose": "show", "products": ["One", "Two"]},
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    spec = composer.to_spec(design, {}, kit(), product_ids={"One": "1", "Two": "2"})
+    assert spec.sections[0].product.product_id == "1"  # type: ignore[union-attr]
+
+
+def test_a_product_the_catalogue_does_not_have_is_dropped() -> None:
+    """The design may only name what the sync knows about. A hallucinated
+    product must not reach a render as an empty card."""
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {"block": "product_grid_2", "purpose": "show", "products": ["Real", "Invented"]},
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    spec = composer.to_spec(design, {}, kit(), product_ids={"Real": "1"})
+    assert [ref.product_id for ref in spec.sections[0].products] == ["1"]  # type: ignore[union-attr]
+
+
+def test_structural_props_reach_the_block() -> None:
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {
+                "block": "numbered_steps",
+                "purpose": "explain",
+                "props": {"steps": ["a", "b"], "style": "band"},
+            },
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    spec = composer.to_spec(design, {}, kit(), product_ids={})
+    assert spec.sections[0].style == "band"  # type: ignore[union-attr]
+
+
+def test_an_invented_block_is_refused_by_name() -> None:
+    """The error is fed straight back to the model, so it has to say what is
+    wrong rather than only that something is."""
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {"block": "parallax_carousel", "purpose": "wow"},
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    with pytest.raises(ValueError, match="parallax_carousel"):
+        composer.to_spec(design, {}, kit(), product_ids={})
+
+
+def test_a_block_missing_a_required_field_fails_loudly() -> None:
+    """Better a rejected plan the model can correct than a sent email with
+    an empty band in it."""
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {"block": "numbered_steps", "purpose": "explain"},
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    with pytest.raises(ValidationError):
+        composer.to_spec(design, {}, kit(), product_ids={})
+
+
+# ------------------------------------------------- what the model is shown
+
+
+def test_the_block_list_states_every_field_and_its_limits() -> None:
+    """The first three design attempts failed on exactly what a hand-written
+    list would have left out: that a two-up grid holds two products, that
+    `product_feature` takes one rather than a list, and that `numbered_steps`
+    is meaningless without its steps."""
+    text = composer.blocks_block()
+    assert "`steps` (required)" in text
+    assert "1 to 2 products" in text
+    assert "exactly one product" in text
+    assert "'left' | 'right'" in text
+
+
+def test_every_block_in_the_union_is_offered_to_the_designer() -> None:
+    """A block the designer is never shown is a block that may as well not
+    exist; one it is shown but cannot use fails validation after the call."""
+    text = composer.blocks_block()
+    for name in BY_BLOCK:
+        assert f"`{name}`" in text, name
+
+
+def test_prose_cannot_be_written_into_a_structural_field() -> None:
+    """A copy slot named after a boolean is a reasonable mistake for a model
+    to make — `on_dark` reads like something to describe — and it cost a whole
+    email, because "Norsk merkevare med lager i Norge" is not a boolean."""
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {
+                "block": "icon_usp_row",
+                "purpose": "reassure",
+                "copy": [{"name": "on_dark", "intent": "describe the band"}],
+            },
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    spec = composer.to_spec(
+        design, {"s1.on_dark": "Norsk merkevare med lager i Norge"}, kit(), product_ids={}
+    )
+    assert spec.sections[0].on_dark is False  # type: ignore[union-attr]
+
+
+def test_a_structural_choice_still_arrives_through_props() -> None:
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {"block": "icon_usp_row", "purpose": "reassure", "props": {"on_dark": True}},
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    spec = composer.to_spec(design, {}, kit(), product_ids={})
+    assert spec.sections[0].on_dark is True  # type: ignore[union-attr]
+
+
+def test_the_block_list_does_not_describe_a_boolean_as_text() -> None:
+    """It did, which is how the model came to write a sentence into one."""
+    text = composer.blocks_block()
+    assert "`on_dark`: true or false" in text
+    assert "goes in `props`" in text

@@ -15,8 +15,11 @@ import { EmptyState, Pill, Section } from "@/components/app/primitives";
  *  does not tell them what goes wrong, and that is the part they cannot get
  *  from looking.
  *
- *  Nothing here is applied automatically. `layout_id` says which of the three
- *  layouts would build it, so liking an archetype leads somewhere.
+ *  Nothing here is applied automatically, and nothing here is a template.
+ *  The Design Agent reads this library as design inspiration — it is shown
+ *  several of these entries and designs its own email from them, the way a
+ *  designer works from references pinned to a wall. It never picks one and
+ *  fills it in.
  */
 export default function TemplatesPage() {
   const { data } = usePolledResource(() => getTemplates(), undefined, []);

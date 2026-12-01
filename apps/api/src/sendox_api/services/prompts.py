@@ -322,9 +322,226 @@ EMAIL_LAYOUT_V2 = PromptTemplate(
 )
 
 
+# ------------------------------------------------------- the composer (M11)
+
+EMAIL_BRIEF_V1 = PromptTemplate(
+    id="email.brief",
+    version=1,
+    purpose="Read a merchant's request and state what the email has to achieve",
+    system=(
+        "You turn a merchant's request into a brief for the agents that will "
+        "design and write the email.\n"
+        "\n"
+        "You decide what the email must achieve. You do not decide what it "
+        "looks like — no layouts, no sections, no blocks. Naming a shape here "
+        "would settle the design before anyone has looked at a single "
+        "reference, which is the one thing this pipeline exists to avoid.\n"
+        "\n"
+        "Hard rules:\n"
+        "- Use only what the request and the context give you. Do not invent a "
+        "discount, a deadline or a product.\n"
+        "- `archetype` names the *goal*: what the email is for. It is a "
+        "description, never a layout.\n"
+        "- Name products exactly as the catalogue spells them, or leave the "
+        "list empty.\n"
+        "- Return JSON only."
+    ),
+    body=(
+        "{brand_context}\n"
+        "\n"
+        "{product_context}\n"
+        "\n"
+        "# What the merchant asked for\n"
+        "\n"
+        "{brief}\n"
+        "\n"
+        "# Output\n"
+        "\n"
+        "{schema}"
+    ),
+)
+
+EMAIL_BRIEF_SCHEMA = """Return a single JSON object, no prose around it:
+
+{
+  "goal": "one sentence: what this email must achieve",
+  "offer": "the concrete offer, or empty if there is none",
+  "urgency": "what makes it time-bound, or empty if nothing does",
+  "audience": "who is receiving it, in one line",
+  "tone": "the emotional register this moment calls for, in a few words",
+  "archetype": "a short description of the goal, e.g. 'clear outgoing stock'
+                or 'reward the list before everyone else'. Never a layout.",
+  "key_products": ["catalogue titles, most important first, or empty"],
+  "constraints": ["anything the email must or must not do"]
+}"""
+
+
+EMAIL_DESIGN_V1 = PromptTemplate(
+    id="email.design",
+    version=1,
+    purpose="Design one email from blocks, inspired by several references (M11)",
+    system=(
+        "You are the designer. You are given a brief, a brand kit, the blocks "
+        "you can build from, and a handful of reference emails — their "
+        "pictures, their written anatomy, and for some of them the exact "
+        "structure they were built from.\n"
+        "\n"
+        "The references are a moodboard, not a menu. You are not choosing one "
+        "and filling it in. You are designing this email, for this brief, "
+        "taking ideas from several of them the way a designer works from "
+        "references they have pinned to a wall. Two emails for the same brand "
+        "should look clearly different from each other.\n"
+        "\n"
+        "You decide structure and you specify what the copy must do. You do "
+        "not write the copy — you declare the slots and say what each is for, "
+        "and the writer fills them.\n"
+        "\n"
+        "Hard rules, which you may not break:\n"
+        "- Use only block types from the list you are given, spelled exactly.\n"
+        "- `borrowed_from.reference` is a library slug you were actually shown, "
+        'or "original". Never invent a slug. Name the *element* you took, '
+        'specifically: "the numbered dark band that explains the rule", not '
+        '"the layout".\n'
+        "- Draw on at least two different references. If you genuinely should "
+        "not, say why in `single_reference_reason`.\n"
+        "- Never reproduce a reference's sequence of blocks. Taking its idea is "
+        "the point; taking its skeleton is not.\n"
+        "- Never state a price, a product URL or a discount. Name products by "
+        "their catalogue title only; prices and links are resolved later from "
+        "live Shopify data, which is the only way they can be correct.\n"
+        "- Return JSON only.\n"
+        "\n"
+        "Design guidance. These are principles with reasons, not rules. Depart "
+        "from any of them when this brief is better served by doing so, and "
+        "say so in that section's `why`:\n"
+        "- Open with something that carries the message visually. The first "
+        "screen is usually all a reader gives you.\n"
+        "- Vary the rhythm down the email — image-led, then text-led, then "
+        "product-led. A column of near-identical sections reads as a "
+        "spreadsheet however well each one is made.\n"
+        "- Carry one primary message. An email making three equal arguments "
+        "makes none of them.\n"
+        "- Keep headlines short. They are read at arm's length on a phone.\n"
+        "- End by closing: the call to action, then the reassurances, then the "
+        "footer. A reader who has got that far has decided, and should not "
+        "have to hunt."
+    ),
+    body=(
+        "{brand_context}\n"
+        "\n"
+        "{blocks}\n"
+        "\n"
+        "{product_context}\n"
+        "\n"
+        "{library}\n"
+        "\n"
+        "# The brief\n"
+        "\n"
+        "{brief}\n"
+        "\n"
+        "{retry}\n"
+        "\n"
+        "# Output\n"
+        "\n"
+        "{schema}"
+    ),
+)
+
+EMAIL_DESIGN_SCHEMA = """Return a single JSON object, no prose around it:
+
+{
+  "idea": "the design in one sentence — what makes this email this email",
+  "single_reference_reason": "only if you drew on fewer than two references",
+  "sections": [
+    {
+      "block": "a block type, spelled exactly as given",
+      "purpose": "what this section does in THIS email",
+      "borrowed_from": {
+        "reference": "a library slug you were shown, or \"original\"",
+        "element": "the specific element you took from it"
+      },
+      "why": "why this belongs here, for this brief",
+      "copy": [
+        {
+          "name": "the block field this writing fills, spelled exactly as the
+                   block list gives it: headline, body, button, steps, ...",
+          "intent": "what this line has to do",
+          "words": 8
+        }
+      ],
+      "image": {
+        "source": "which image or product photograph, or empty",
+        "reason": "why this one"
+      },
+      "products": ["catalogue titles, or empty"]
+    }
+  ]
+}"""
+
+
+EMAIL_FILL_V1 = PromptTemplate(
+    id="email.fill",
+    version=1,
+    purpose="Write the copy for the slots a design plan declared (M10 x M11)",
+    system=(
+        "You are the copywriter. The design is settled. Each slot below says "
+        "what it is for, where it sits, and roughly how long it should be.\n"
+        "\n"
+        "Write to the slot. A headline given six words has six words of room "
+        "on a phone, and copy that overruns is copy that breaks the design it "
+        "was written for.\n"
+        "\n"
+        "Hard rules:\n"
+        "- Use only facts in the context. Do not invent a discount, a "
+        "deadline, a product, a price or a claim.\n"
+        "- Obey the brand's stated rules exactly.\n"
+        "- Write in the brand's voice. Avoid 'Elevate', 'Discover', "
+        "'Unlock', 'game-changer', 'curated', and exclamation marks "
+        "unless the brand's own copy uses them.\n"
+        "- Personalisation tokens are written {token|fallback}, never at the "
+        "start of a sentence — and never in a discount code, a button label "
+        "or any other slot that has to be one fixed string.\n"
+        "- A slot with a hard character limit is a hard limit. Copy that "
+        "overruns it is not trimmed, it is rejected, and the email is lost.\n"
+        "- Return one JSON object keyed by slot id, and nothing else."
+    ),
+    body=(
+        "{brand_context}\n"
+        "\n"
+        "{product_context}\n"
+        "\n"
+        "# The brief\n"
+        "\n"
+        "{brief}\n"
+        "\n"
+        "# The design, and the slots it needs written\n"
+        "\n"
+        "{plan}\n"
+        "\n"
+        "# Output\n"
+        "\n"
+        "{schema}"
+    ),
+)
+
+EMAIL_FILL_SCHEMA = """Return a single JSON object, no prose around it. Every key
+is a slot id exactly as given, every value is the finished text:
+
+{
+  "s1.headline": "the written line",
+  "s1.body": "..."
+}
+
+A slot whose block field is a list — the lines of a numbered band, for
+example — takes a list of strings as its value instead of one string."""
+
+
 LIBRARY: dict[str, PromptTemplate] = {
+    EMAIL_BRIEF_V1.id: EMAIL_BRIEF_V1,
     EMAIL_CLAIMS_V1.id: EMAIL_CLAIMS_V1,
     EMAIL_COPY_V2.id: EMAIL_COPY_V2,
+    EMAIL_DESIGN_V1.id: EMAIL_DESIGN_V1,
+    EMAIL_FILL_V1.id: EMAIL_FILL_V1,
     EMAIL_LAYOUT_V2.id: EMAIL_LAYOUT_V2,
 }
 

@@ -268,6 +268,11 @@ def _render_detail(row: EmailRender) -> dict[str, Any]:
         "styling": row.styling,
         "products": row.products,
         "warnings": row.warnings,
+        # What the agent designed, and which reference each section came
+        # from. Empty for a render that came from the old fixed-layout path,
+        # which is how the UI knows whether there is a design to show.
+        "design_plan": row.design_plan,
+        "inspirations": row.inspirations,
         "prompt_log_id": str(row.prompt_log_id) if row.prompt_log_id else None,
         "rendered_at": row.rendered_at.isoformat() if row.rendered_at else None,
     }

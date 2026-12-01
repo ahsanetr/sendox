@@ -7,6 +7,7 @@ stack trace from inside a request handler.
 """
 
 from base64 import b64encode
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from anthropic import AnthropicError, AsyncAnthropic
@@ -15,6 +16,12 @@ from anthropic.types import ImageBlockParam, TextBlockParam
 from sendox_api.config import Settings
 
 REQUEST_TIMEOUT_SECONDS = 60.0
+
+# A call that has to look at half a dozen email designs and then write a
+# structured plan is a different kind of request, and sixty seconds is not
+# enough for it — the composer's largest briefs timed out every time, which
+# reads as the model being unavailable rather than as the clock being wrong.
+VISION_TIMEOUT_SECONDS = 300.0
 
 # Thinking tokens count against max_tokens, so a tight ceiling truncates the
 # answer rather than merely shortening it.
@@ -41,12 +48,12 @@ def is_configured(settings: Settings) -> bool:
     return bool(settings.anthropic_api_key)
 
 
-def _client(settings: Settings) -> AsyncAnthropic:
+def _client(settings: Settings, timeout: float = REQUEST_TIMEOUT_SECONDS) -> AsyncAnthropic:
     if not settings.anthropic_api_key:
         raise ClaudeNotConfigured(
             "ANTHROPIC_API_KEY is not set. Add it to .env to enable AI generation."
         )
-    return AsyncAnthropic(api_key=settings.anthropic_api_key, timeout=REQUEST_TIMEOUT_SECONDS)
+    return AsyncAnthropic(api_key=settings.anthropic_api_key, timeout=timeout)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +71,7 @@ async def complete(
     system: str | None = None,
     max_tokens: int = DEFAULT_MAX_TOKENS,
     image: Image | None = None,
+    images: Sequence[Image] | None = None,
 ) -> Completion:
     """One-shot completion. Agents build the prompt; this just sends it.
 
@@ -71,20 +79,26 @@ async def complete(
     small ceiling can be consumed entirely by reasoning and return empty text —
     the failure looks like the model ignoring you.
     """
-    client = _client(settings)
+    looking = [*([image] if image is not None else []), *(images or [])]
+    client = _client(settings, VISION_TIMEOUT_SECONDS if looking else REQUEST_TIMEOUT_SECONDS)
 
-    # An image, when there is one, goes before the text. The model reads in
+    # Images, when there are any, go before the text. The model reads in
     # order, and a question asked before the thing it is about produces an
     # answer about the question.
+    #
+    # `images` rather than `image` because the composer shows the model
+    # several reference designs at once: learning visual taste means seeing
+    # more than one, and seeing them side by side is the difference between
+    # being inspired and being copied.
     content: list[TextBlockParam | ImageBlockParam] = []
-    if image is not None:
+    for item in looking:
         content.append(
             ImageBlockParam(
                 type="image",
                 source={
                     "type": "base64",
-                    "media_type": image.media_type,  # type: ignore[typeddict-item]
-                    "data": b64encode(image.data).decode(),
+                    "media_type": item.media_type,  # type: ignore[typeddict-item]
+                    "data": b64encode(item.data).decode(),
                 },
             )
         )

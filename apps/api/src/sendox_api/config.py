@@ -101,6 +101,11 @@ class Settings(BaseSettings):
     # need yet. The column that references them holds a URL, so moving to S3
     # later changes this setting and nothing else.
     library_dir: str = "var/library"
+    # Where the seeded reference designs live. They ship with the web app and
+    # are served by it, so they are not in `library_dir`, which only holds
+    # what an operator uploaded. The composer has to read both or it shows
+    # the design agent a moodboard with most of the pictures missing.
+    library_seed_dir: str = "../web/public/library"
 
     # Platform administration. Comma-separated email addresses that may see
     # the operator dashboard — every workspace on the installation, and the
