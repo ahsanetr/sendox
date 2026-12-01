@@ -11,6 +11,7 @@ somebody's inbox.
 """
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import structlog
 
@@ -87,9 +88,27 @@ def head(spec: EmailSpec, kit: BrandKit) -> str:
       @media (max-width: 480px) {{
         .hero-h1 div {{ font-size: {kit.type.hero_size_mobile} !important; }}
         .mob-pad {{ padding-left: 20px !important; padding-right: 20px !important; }}
+        .mob-btn a {{ padding-left: 22px !important; padding-right: 22px !important; }}
       }}
     </mj-style>
   </mj-head>"""
+
+
+def _refs(section: object) -> list[Any]:
+    """Every product a section names, in the order the block will read them.
+
+    Most blocks hold a flat `products`. A grouped block holds them one list
+    per group, and its renderer slices the flat result back out by group
+    length — so flattening in group order here is what makes that contract
+    hold.
+    """
+    flat = getattr(section, "products", None)
+    if flat is not None:
+        return list(flat)
+    groups = getattr(section, "groups", None)
+    if groups is not None:
+        return [ref for group in groups for ref in group.products]
+    return []
 
 
 def to_mjml(spec: EmailSpec, kit: BrandKit, products: dict[str, Product]) -> str:
@@ -101,7 +120,7 @@ def to_mjml(spec: EmailSpec, kit: BrandKit, products: dict[str, Product]) -> str
     """
     body: list[str] = []
     for section in spec.sections:
-        refs = getattr(section, "products", [])
+        refs = _refs(section)
         resolved: list[Resolved] = []
         for ref in refs:
             product = products.get(ref.product_id)

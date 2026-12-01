@@ -18,13 +18,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
 from sendox_api.config import Settings
 from sendox_api.design import blocks, derive, reference_kits, references, renderer
 from sendox_api.design.kit import BrandKit, Palette
-from sendox_api.design.spec import EmailSpec, HeroOverlay, LogoHeader, Section
+from sendox_api.design.spec import EmailSpec, LogoHeader, Section
 
 HEX = re.compile(r"#[0-9a-fA-F]{6}\b")
 
@@ -55,41 +56,61 @@ def sentinel_kit() -> BrandKit:
 
 
 def every_block() -> list[Section]:
-    """One of each, filled enough to render."""
-    from sendox_api.design.spec import (
-        AnnouncementBar,
-        Button,
-        DarkBannerCta,
-        Footer,
-        LetterText,
-        ProductGrid2,
-        ProductRef,
-        UspRow,
-    )
+    """One of every block, filled enough to render.
 
-    button = Button(label="Shop", url="https://shop.test")
-    return [
-        AnnouncementBar(text="Free delivery"),
-        LogoHeader(),
-        HeroOverlay(
+    Built from the renderer registry rather than hand-listed, so a block
+    added without a fixture here fails loudly instead of quietly escaping
+    the colour rule — which is the only way a hard-coded hue gets in.
+    """
+    from sendox_api.design import spec as m
+
+    button = m.Button(label="Shop", url="https://shop.test")
+    ref = m.ProductRef(product_id="p1")
+    sections: list[Section] = [
+        m.AnnouncementBar(text="Free delivery"),
+        m.LogoHeader(),
+        m.HeroOverlay(
             image_url="https://shop.test/a.jpg",
             eyebrow="Eyebrow",
             headline="A headline",
             body="Some body copy.",
             button=button,
         ),
-        LetterText(
+        m.OfferRecap(eyebrow="20% off", detail="Across the range"),
+        m.SectionIntro(eyebrow="Eyebrow", heading="A heading", body="Words."),
+        m.LetterText(
             eyebrow="Eyebrow",
             heading="A heading",
             paragraphs=["One.", "Two."],
             bullets=["A", "B"],
             button=button,
         ),
-        ProductGrid2(products=[ProductRef(product_id="p1"), ProductRef(product_id="p2")]),
-        DarkBannerCta(headline="Closing", body="Body.", code="SAVE10", button=button),
-        UspRow(),
-        Footer(),
+        m.ProductGrid2(products=[ref, m.ProductRef(product_id="p2")], joiner="+"),
+        m.ProductGrid3(products=[ref, m.ProductRef(product_id="p2")]),
+        m.ProductFeature(product=ref, heading="A product", body="Words.", image_side="right"),
+        m.ProductCardStack(products=[ref], badge="-40%"),
+        m.GroupedProductGrid(
+            groups=[m.ProductGroup(heading="Black", products=[ref, m.ProductRef(product_id="p2")])]
+        ),
+        m.SwatchStrip(heading="Ten colours", body="Same softness.", product=ref),
+        m.LifestyleImage(image_url="https://shop.test/l.jpg", alt="A room"),
+        m.NumberedSteps(heading="How", steps=["One", "Two", "Three"], style="list"),
+        m.NumberedSteps(heading="How", steps=["One", "Two", "Three"], style="band"),
+        m.CodeBox(label="Your code", code="SAVE10"),
+        m.CodeBox(label="Your code", code="SAVE10", on_dark=True),
+        m.ClosingCta(heading="Last chance", body="Ends Sunday.", code="SAVE10", button=button),
+        m.DarkBannerCta(headline="Closing", body="Body.", code="SAVE10", button=button),
+        m.FinePrint(text="Excludes sale items."),
+        m.UspRow(),
+        m.IconUspRow(),
+        m.IconUspRow(on_dark=True),
+        m.Footer(),
     ]
+
+    covered = {s.block for s in sections}
+    missing = set(blocks.RENDERERS) - covered
+    assert not missing, f"no colour-rule fixture for: {sorted(missing)}"
+    return sections
 
 
 def resolved() -> list[Any]:
@@ -183,6 +204,53 @@ def test_a_missing_product_drops_its_card_rather_than_the_email() -> None:
     assert "BØLGESTEN" not in markup
 
 
+def _ids_named_anywhere(section: Section) -> set[str]:
+    """Every product id in a section, found without asking the renderer.
+
+    Walking the dumped model rather than calling `renderer._refs` is the
+    whole point: a test that asks the code under test what it should find
+    cannot fail when that code finds nothing.
+    """
+    found: set[str] = set()
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if "product_id" in node:
+                found.add(node["product_id"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(section.model_dump())
+    return found
+
+
+def test_every_product_a_spec_names_reaches_its_block() -> None:
+    """Including a grouped block, whose refs are nested one level deeper.
+
+    `to_mjml` used to read `section.products` alone, so the grouped grid
+    resolved nothing and rendered as an empty string — a whole section
+    silently missing from the email, with every test still green.
+    """
+    for slug, spec in references.REFERENCES.items():
+        named = {pid for section in spec.sections for pid in _ids_named_anywhere(section)}
+        if not named:
+            continue
+        products = {
+            pid: renderer.Product(
+                title=f"Product {pid}",
+                url=f"https://shop.test/{pid}",
+                image_url="https://shop.test/p.jpg",
+            )
+            for pid in named
+        }
+        markup = renderer.to_mjml(spec, reference_kits.LOUVERA, products)
+        for pid in named:
+            assert f"Product {pid}" in markup, f"{slug} dropped {pid}"
+
+
 # ------------------------------------------------------------ the kit
 
 
@@ -249,3 +317,49 @@ async def test_the_reference_spec_compiles_strictly_and_fits() -> None:
     assert out.errors == []
     assert not out.too_big
     assert "<html" in out.html.lower()
+
+
+# -------------------------------------------- compiled output (needs the sidecar)
+
+
+def _mjml_up(settings: Settings) -> bool:
+    try:
+        return httpx.get(f"{settings.mjml_url}/health", timeout=2).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("slug", sorted(references.REFERENCES))
+def test_every_reference_compiles_under_strict_validation(slug: str, settings: Settings) -> None:
+    """The floor for the whole library, and the reason it is worth the sidecar.
+
+    `grouped_product_grid` set `background-color` on an `mj-image`, which MJML
+    rejects outright. Nothing caught it, because a separate bug meant the
+    block resolved no products and returned an empty string — so it was never
+    compiled. Strict validation over every reference is what closes that gap:
+    a block only this test exercises cannot stay broken.
+    """
+    import asyncio
+
+    if not _mjml_up(settings):
+        pytest.skip("MJML sidecar not running")
+
+    spec = references.REFERENCES[slug]
+    kit = reference_kits.BOSANT if slug.startswith("bosant") else reference_kits.LOUVERA
+    products = {
+        pid: renderer.Product(
+            title=f"Product {pid}",
+            url=f"https://shop.test/{pid}",
+            image_url="https://shop.test/p.jpg",
+            price="10 kr",
+            compare_at="20 kr",
+        )
+        for section in spec.sections
+        for pid in _ids_named_anywhere(section)
+    }
+    out = asyncio.run(renderer.render(settings, spec, kit, products))
+
+    assert out.errors == [], slug
+    assert out.html
+    assert out.bytes < renderer.MAX_HTML_BYTES, f"{slug} is {out.bytes} bytes"

@@ -22,13 +22,26 @@ from sendox_api.design.kit import BrandKit
 from sendox_api.design.spec import (
     AnnouncementBar,
     Button,
+    ClosingCta,
+    CodeBox,
     DarkBannerCta,
+    FinePrint,
     Footer,
+    GroupedProductGrid,
     HeroOverlay,
+    IconUspRow,
     LetterText,
+    LifestyleImage,
     LogoHeader,
+    NumberedSteps,
+    OfferRecap,
+    ProductCardStack,
+    ProductFeature,
     ProductGrid2,
+    ProductGrid3,
     Section,
+    SectionIntro,
+    SwatchStrip,
     UspRow,
 )
 
@@ -60,8 +73,13 @@ def _button(kit: BrandKit, button: Button, *, pill: bool = False, width: str = "
     padding = style.closing_inner_padding if pill else style.inner_padding
     transform = "uppercase" if style.uppercase else "none"
     sizing = f' width="{width}"' if width else ""
+    # The pill's generous side padding is what makes it a pill on desktop and
+    # what wraps its label onto three lines at 375px, so the narrow screen
+    # trades the padding back for a single line.
+    mobile = ' css-class="mob-btn"' if pill else ""
     return (
-        f'<mj-button href="{esc(button.url)}" background-color="{kit.colors.button_bg}"'
+        f'<mj-button href="{esc(button.url)}"{mobile}'
+        f' background-color="{kit.colors.button_bg}"'
         f' color="{kit.colors.button_text}" border-radius="{radius}"'
         f' inner-padding="{padding}" font-size="{style.font_size}"'
         f' font-weight="{style.font_weight}" letter-spacing="{style.letter_spacing}"'
@@ -376,6 +394,389 @@ def footer(_: Footer, kit: BrandKit, __: list[Resolved]) -> str:
 </mj-section>"""
 
 
+def _card(kit: BrandKit, product: Resolved, label: str, *, compact: bool = False) -> str:
+    """Name, swatches, price, button — the unit every grid is made of.
+
+    The name is held at two lines' height whether it needs one or two. Email
+    columns size to their own content, so without it a one-word product sits
+    beside a two-line one and their buttons land at different heights — the
+    single thing that most makes a grid look unfinished.
+    """
+    name_size = "15px" if compact else "18px"
+    two_lines = "39px" if compact else "47px"
+    return (
+        f'<mj-text font-size="{name_size}" line-height="1.3" letter-spacing="-0.3px"'
+        f' color="{kit.colors.text}" align="center" padding="0 0 8px"'
+        f' height="{two_lines}">'
+        f"{esc(product.title)}</mj-text>"
+        f"{_swatches(kit, product)}"
+        f'<mj-text align="center" font-size="14px" color="{kit.colors.text}"'
+        f' padding="0 0 16px">{_price(kit, product)}</mj-text>'
+        f"{_button(kit, Button(label=label, url=product.url), width='100%')}"
+    )
+
+
+def offer_recap(section: OfferRecap, kit: BrandKit, _: list[Resolved]) -> str:
+    """The offer restated quietly under the hero.
+
+    A reader who scrolled past the hero has no idea what the email is for.
+    """
+    return f"""<mj-section background-color="{kit.colors.bg}" padding="34px 40px 0"
+             css-class="mob-pad">
+  <mj-column>
+    {_eyebrow(kit, section.eyebrow, kit.colors.text, "0 0 8px")}
+    <mj-text align="center" color="{kit.colors.faint}" font-size="16px"
+             padding="0 0 6px">{esc(section.detail)}</mj-text>
+  </mj-column>
+</mj-section>"""
+
+
+def section_intro(section: SectionIntro, kit: BrandKit, _: list[Resolved]) -> str:
+    body = (
+        f'<mj-text font-size="{kit.type.body_size}"'
+        f' line-height="{kit.type.body_line_height}" color="{kit.colors.body}"'
+        f' align="center" padding="0 10px">{esc(section.body)}</mj-text>'
+        if section.body.strip()
+        else ""
+    )
+    return f"""<mj-section background-color="{kit.colors.bg}" padding="56px 30px 8px"
+             css-class="mob-pad">
+  <mj-column>
+    {_eyebrow(kit, section.eyebrow, kit.colors.muted, "0 0 8px")}
+    {_heading(kit, section.heading, kit.colors.text) if section.heading.strip() else ""}
+    {body}
+  </mj-column>
+</mj-section>"""
+
+
+def product_grid_3(section: ProductGrid3, kit: BrandKit, products: list[Resolved]) -> str:
+    if not products:
+        return ""
+    width = f"{100 / len(products):.2f}%"
+    images = "".join(
+        f'<mj-column width="{width}" padding="0 6px"'
+        f' background-color="{kit.colors.tile}">'
+        f'<mj-image src="{esc(p.image_url or "")}" alt="{esc(p.title)}"'
+        f' href="{esc(p.url)}" /></mj-column>'
+        for p in products
+    )
+    details = "".join(
+        f'<mj-column width="{width}" padding="0 6px">'
+        f"{_card(kit, p, section.button_label, compact=True)}</mj-column>"
+        for p in products
+    )
+    return f"""<mj-section background-color="{kit.colors.bg}" padding="20px 26px 0"
+             css-class="mob-pad">
+  <mj-group>{images}</mj-group>
+</mj-section>
+<mj-section background-color="{kit.colors.bg}" padding="14px 26px 0" css-class="mob-pad">
+  <mj-group>{details}</mj-group>
+</mj-section>"""
+
+
+def product_feature(section: ProductFeature, kit: BrandKit, products: list[Resolved]) -> str:
+    """Image one side, words the other.
+
+    Alternating the side down a long email is most of what stops a sequence
+    of product sections reading as a spreadsheet, so it is a prop.
+    """
+    if not products:
+        return ""
+    product = products[0]
+    image = (
+        f'<mj-column width="52%" vertical-align="middle"'
+        f' background-color="{kit.colors.tile}">'
+        f'<mj-image src="{esc(product.image_url or "")}" alt="{esc(product.title)}"'
+        f' href="{esc(product.url)}" /></mj-column>'
+    )
+    pad = "0 0 0 24px" if section.image_side == "left" else "0 24px 0 0"
+    italic = ' font-style="italic"' if kit.type.heading_italic else ""
+    transform = "uppercase" if kit.button.uppercase else "none"
+    words = (
+        f'<mj-column width="48%" vertical-align="middle" padding="{pad}">'
+        f'<mj-text font-size="22px"{italic} letter-spacing="-0.6px"'
+        f' color="{kit.colors.text}" align="left" padding="16px 0 10px">'
+        f"{esc(section.heading or product.title)}</mj-text>"
+        f'<mj-text font-size="{kit.type.meta_size}" color="{kit.colors.muted}"'
+        f' align="left" padding="0 0 10px">{esc(section.body)}</mj-text>'
+        f'<mj-text align="left" font-size="14px" color="{kit.colors.text}"'
+        f' padding="0 0 18px">{_price(kit, product)}</mj-text>'
+        f'<mj-button href="{esc(product.url)}" align="left" width="170px"'
+        f' background-color="{kit.colors.button_bg}" color="{kit.colors.button_text}"'
+        f' border-radius="{kit.button.radius}" inner-padding="{kit.button.inner_padding}"'
+        f' font-size="{kit.button.font_size}" font-weight="{kit.button.font_weight}"'
+        f' letter-spacing="{kit.button.letter_spacing}"'
+        f' text-transform="{transform}">{esc(section.button_label)}</mj-button></mj-column>'
+    )
+    order = (image, words) if section.image_side == "left" else (words, image)
+    return (
+        f'<mj-section background-color="{kit.colors.bg}" padding="10px 38px 0"'
+        f' css-class="mob-pad">{"".join(order)}</mj-section>'
+    )
+
+
+def lifestyle_image(section: LifestyleImage, kit: BrandKit, _: list[Resolved]) -> str:
+    href = f' href="{esc(section.url)}"' if section.url else ""
+    return f"""<mj-section background-color="{kit.colors.bg}" padding="56px 22px 0"
+             css-class="mob-pad">
+  <mj-column>
+    <mj-image src="{esc(section.image_url)}" alt="{esc(section.alt)}"{href} />
+  </mj-column>
+</mj-section>"""
+
+
+def _code_markup(kit: BrandKit, code: str, on_dark: bool) -> str:
+    """The code, set large enough to read aloud down a phone."""
+    bg = kit.colors.bg if on_dark else kit.colors.tile
+    return (
+        f'<mj-text align="center" padding="0 0 20px">'
+        f'<span style="display:inline-block;background:{bg};color:{kit.colors.text};'
+        f'padding:12px 26px;font-size:18px;letter-spacing:6px;font-weight:600">'
+        f"{esc(code)}</span></mj-text>"
+    )
+
+
+def code_box(section: CodeBox, kit: BrandKit, _: list[Resolved]) -> str:
+    surface = kit.colors.primary if section.on_dark else kit.colors.bg
+    label_colour = kit.colors.on_primary_muted if section.on_dark else kit.colors.muted
+    label = (
+        f'<mj-text align="center" font-size="{kit.type.meta_size}"'
+        f' color="{label_colour}" padding="0 0 10px">{esc(section.label)}</mj-text>'
+        if section.label.strip()
+        else ""
+    )
+    return f"""<mj-section background-color="{surface}" padding="24px 40px 4px"
+             css-class="mob-pad">
+  <mj-column>{label}{_code_markup(kit, section.code, section.on_dark)}</mj-column>
+</mj-section>"""
+
+
+def numbered_steps(section: NumberedSteps, kit: BrandKit, _: list[Resolved]) -> str:
+    """Stacked on the page, or circles across a dark band.
+
+    Both shapes appear in the references and they are not interchangeable:
+    the band is a mechanic being explained, the list is an instruction.
+    """
+    if section.style == "band":
+        width = f"{100 / len(section.steps):.2f}%"
+        columns = "".join(
+            f'<mj-column width="{width}">'
+            f'<mj-text align="center" color="{kit.colors.on_primary}" padding="0 0 8px">'
+            f'<span style="display:inline-block;width:30px;height:30px;line-height:30px;'
+            f"border-radius:50%;border:1px solid {kit.colors.on_primary_muted};"
+            f'font-size:12px">{index + 1:02d}</span></mj-text>'
+            f'<mj-text align="center" font-size="12px"'
+            f' color="{kit.colors.on_primary_muted}" line-height="1.5">'
+            f"{esc(step)}</mj-text></mj-column>"
+            for index, step in enumerate(section.steps)
+        )
+        heading = (
+            _heading(kit, section.heading, kit.colors.on_primary, "0 0 22px")
+            if section.heading.strip()
+            else ""
+        )
+        return f"""<mj-section background-color="{kit.colors.primary}" padding="40px 30px 0">
+  <mj-column>{heading}</mj-column>
+</mj-section>
+<mj-section background-color="{kit.colors.primary}" padding="0 30px 44px">
+  <mj-group>{columns}</mj-group>
+</mj-section>"""
+
+    rows = "".join(
+        f'<mj-text align="left" color="{kit.colors.body}"'
+        f' font-size="{kit.type.body_size}" padding="0 0 12px">'
+        f'<span style="display:inline-block;width:22px;height:22px;line-height:22px;'
+        f"border-radius:50%;background:{kit.colors.text};color:{kit.colors.bg};"
+        f'text-align:center;font-size:11px;margin-right:10px">{index + 1}</span>'
+        f"{esc(step)}</mj-text>"
+        for index, step in enumerate(section.steps)
+    )
+    heading = _heading(kit, section.heading, kit.colors.text) if section.heading.strip() else ""
+    return f"""<mj-section background-color="{kit.colors.bg}" padding="34px 44px 10px"
+             css-class="mob-pad">
+  <mj-column>{heading}{rows}</mj-column>
+</mj-section>"""
+
+
+def swatch_strip(section: SwatchStrip, kit: BrandKit, products: list[Resolved]) -> str:
+    if not products:
+        return ""
+    body = (
+        f'<mj-text align="center" font-size="{kit.type.meta_size}"'
+        f' color="{kit.colors.muted}" padding="0 0 14px">{esc(section.body)}</mj-text>'
+        if section.body.strip()
+        else ""
+    )
+    heading = (
+        _heading(kit, section.heading, kit.colors.text, "0 0 10px")
+        if section.heading.strip()
+        else ""
+    )
+    return f"""<mj-section background-color="{kit.colors.tile}" padding="34px 40px"
+             css-class="mob-pad">
+  <mj-column>{heading}{body}{_swatches(kit, products[0])}</mj-column>
+</mj-section>"""
+
+
+def product_card_stack(section: ProductCardStack, kit: BrandKit, products: list[Resolved]) -> str:
+    """One product per row, full width.
+
+    A sale needs every price legible, and three columns of struck-through
+    numbers is not legible.
+    """
+    out: list[str] = []
+    for product in products:
+        badge = ""
+        if section.badge.strip():
+            badge = (
+                f'<mj-text align="left" padding="12px 0 0">'
+                f'<span style="display:inline-block;background:{kit.colors.sale};'
+                f"color:{kit.colors.button_text};padding:3px 8px;font-size:11px;"
+                f'font-weight:600">{esc(section.badge)}</span></mj-text>'
+            )
+        out.append(
+            f'<mj-section background-color="{kit.colors.bg}" padding="18px 30px 0"'
+            f' css-class="mob-pad"><mj-column background-color="{kit.colors.tile}">'
+            f"{badge}"
+            f'<mj-image src="{esc(product.image_url or "")}" alt="{esc(product.title)}"'
+            f' href="{esc(product.url)}" /></mj-column></mj-section>'
+            f'<mj-section background-color="{kit.colors.bg}" padding="12px 30px 0"'
+            f' css-class="mob-pad"><mj-column>'
+            f'<mj-text align="center" font-size="15px" letter-spacing="0.4px"'
+            f' text-transform="uppercase" color="{kit.colors.text}" padding="0 0 8px">'
+            f"{esc(product.title)}</mj-text>"
+            f"{_swatches(kit, product)}"
+            f'<mj-text align="center" font-size="14px" padding="0 0 10px">'
+            f"{_price(kit, product)}</mj-text>"
+            f'<mj-text align="center" font-size="12px" letter-spacing="1.5px"'
+            f' text-transform="uppercase" padding="0 0 6px">'
+            f'<a href="{esc(product.url)}" style="color:{kit.colors.text}">'
+            f"{esc(section.link_label)} &#8594;</a></mj-text>"
+            f"</mj-column></mj-section>"
+        )
+    return "\n".join(out)
+
+
+def grouped_product_grid(
+    section: GroupedProductGrid, kit: BrandKit, products: list[Resolved]
+) -> str:
+    """A heading over a 2x2 of small cards, repeated per group.
+
+    Turns a wall of near-identical products into a few short decisions,
+    which is the only thing that makes a sixty-SKU clearance readable.
+
+    Products arrive flat in group order and are sliced back out here, so a
+    block that takes groups needs no second resolution path.
+    """
+    out: list[str] = []
+    cursor = 0
+    for group in section.groups:
+        taken = products[cursor : cursor + len(group.products)]
+        cursor += len(group.products)
+        if not taken:
+            continue
+        out.append(
+            f'<mj-section background-color="{kit.colors.bg}" padding="40px 30px 14px"'
+            f' css-class="mob-pad"><mj-column>'
+            f"{_heading(kit, group.heading, kit.colors.text, '0 0 4px')}"
+            f"</mj-column></mj-section>"
+        )
+        for start in range(0, len(taken), 2):
+            pair = taken[start : start + 2]
+            cells = "".join(
+                f'<mj-column width="50%" padding="0 8px">'
+                # `container-background-color`, not `background-color`:
+                # mj-image rejects the latter outright under strict
+                # validation, and drops it silently under soft.
+                f'<mj-image container-background-color="{kit.colors.tile}"'
+                f' src="{esc(p.image_url or "")}" alt="{esc(p.title)}"'
+                f' href="{esc(p.url)}" padding="0 0 8px" />'
+                f'<mj-text align="center" font-size="12px" color="{kit.colors.text}"'
+                f' padding="0 0 4px">{esc(p.title)}</mj-text>'
+                f'<mj-text align="center" font-size="12px" padding="0 0 10px">'
+                f"{_price(kit, p)}</mj-text></mj-column>"
+                for p in pair
+            )
+            out.append(
+                f'<mj-section background-color="{kit.colors.bg}" padding="0 26px 10px"'
+                f' css-class="mob-pad"><mj-group>{cells}</mj-group></mj-section>'
+            )
+    return "\n".join(out)
+
+
+def closing_cta(section: ClosingCta, kit: BrandKit, _: list[Resolved]) -> str:
+    """The last ask, on the page background rather than a dark band."""
+    parts = [_heading(kit, section.heading, kit.colors.text, "0 0 14px")]
+    if section.body.strip():
+        parts.append(
+            f'<mj-text font-size="{kit.type.body_size}"'
+            f' line-height="{kit.type.body_line_height}" color="{kit.colors.body}"'
+            f' align="center" padding="0 0 22px">{esc(section.body)}</mj-text>'
+        )
+    if section.code.strip():
+        parts.append(_code_markup(kit, section.code, on_dark=False))
+    if section.button:
+        parts.append(_button(kit, section.button, pill=section.pill))
+    return f"""<mj-section background-color="{kit.colors.bg}" padding="34px 40px 56px"
+             css-class="mob-pad">
+  <mj-column>{"".join(parts)}</mj-column>
+</mj-section>"""
+
+
+def _mark(glyph: str, color: str) -> str:
+    """The brand's character if it has one, otherwise a hairline rule."""
+    if glyph.strip():
+        return (
+            f'<mj-text align="center" font-size="16px" color="{color}"'
+            f' padding="0 0 6px">{esc(glyph)}</mj-text>'
+        )
+    return (
+        f'<mj-divider border-width="1px" border-color="{color}" width="22px"'
+        f' padding="4px 0 12px" />'
+    )
+
+
+def icon_usp_row(section: IconUspRow, kit: BrandKit, _: list[Resolved]) -> str:
+    """The reassurance row with a mark above each claim.
+
+    The mark is type or a rule, never an image. An icon set would be one more
+    asset to source per brand, and a row of broken images is worse than none.
+    """
+    if not kit.usps:
+        return ""
+    surface = kit.colors.primary if section.on_dark else kit.colors.tile
+    lead = kit.colors.on_primary if section.on_dark else kit.colors.text
+    detail = kit.colors.on_primary_muted if section.on_dark else kit.colors.muted
+    width = f"{100 / len(kit.usps):.2f}%"
+    columns = "".join(
+        f'<mj-column width="{width}">'
+        f"{_mark(u.glyph, detail)}"
+        f'<mj-text align="center" font-size="12px" color="{lead}" padding="0 0 2px">'
+        f'<strong style="font-weight:600">{esc(u.lead)}</strong></mj-text>'
+        f'<mj-text align="center" font-size="11px" color="{detail}">'
+        f"{esc(u.detail)}</mj-text></mj-column>"
+        for u in kit.usps
+    )
+    return f"""<mj-section background-color="{surface}" padding="30px 20px">
+  <mj-group>{columns}</mj-group>
+</mj-section>"""
+
+
+def fine_print(section: FinePrint, kit: BrandKit, _: list[Resolved]) -> str:
+    """Conditions, directly under the thing they condition.
+
+    An offer whose terms are at the very bottom produces support email
+    instead of orders.
+    """
+    return f"""<mj-section background-color="{kit.colors.bg}" padding="0 44px 24px"
+             css-class="mob-pad">
+  <mj-column>
+    <mj-text align="center" font-size="11px" line-height="1.5"
+             color="{kit.colors.faint}">{esc(section.text)}</mj-text>
+  </mj-column>
+</mj-section>"""
+
+
 # Name to renderer. The spec's discriminator and this key are the same
 # string, so a block that validates and then has nowhere to render is caught
 # by the test that compares the two sets rather than at a customer's render.
@@ -386,7 +787,20 @@ RENDERERS: dict[str, Callable[[Any, BrandKit, list[Resolved]], str]] = {
     "letter_text": letter_text,
     "product_grid_2": product_grid_2,
     "dark_banner_cta": dark_banner_cta,
+    "offer_recap": offer_recap,
+    "section_intro": section_intro,
+    "product_grid_3": product_grid_3,
+    "product_feature": product_feature,
+    "product_card_stack": product_card_stack,
+    "grouped_product_grid": grouped_product_grid,
+    "swatch_strip": swatch_strip,
+    "lifestyle_image": lifestyle_image,
+    "numbered_steps": numbered_steps,
+    "code_box": code_box,
+    "closing_cta": closing_cta,
+    "fine_print": fine_print,
     "usp_row": usp_row,
+    "icon_usp_row": icon_usp_row,
     "footer": footer,
 }
 

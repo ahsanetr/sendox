@@ -116,6 +116,10 @@ class Usp(BaseModel):
 
     lead: str
     detail: str = ""
+    # A single character the brand already uses — a star, a leaf, a checkmark.
+    # Left empty the row draws a short rule instead, which reads as deliberate
+    # where a fallback bullet reads as a stray list marker.
+    glyph: str = Field(default="", max_length=2)
 
 
 class FooterLink(BaseModel):
@@ -127,6 +131,11 @@ class BrandKit(BaseModel):
     """Everything a render needs to look like this brand and no other."""
 
     name: str
+    # The artwork must read against `colors.bg`, because that is the only
+    # surface a logo image is placed on. The footer sits on `colors.primary`
+    # and always sets the name as type instead, so one URL is enough — but a
+    # brand whose only mark is white-on-transparent must leave this None and
+    # take the wordmark, or it renders invisible.
     logo_url: str | None = None
     logo_width: str = "120px"
     site_url: str = ""

@@ -12,10 +12,11 @@ from typing import Any
 
 import structlog
 from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from sendox_api.db import tenant_session
 from sendox_api.dependencies import SettingsDep, Workspace
+from sendox_api.design import derive
 from sendox_api.models import BrandTone, MemberRole
 from sendox_api.services import brand_analysis, brand_context, brand_profile
 from sendox_api.services.errors import InsufficientRole
@@ -280,3 +281,44 @@ async def read_context(workspace: Workspace, settings: SettingsDep) -> dict[str,
     with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
         context = brand_context.compose(session, workspace.tenant_id)
         return {"context": context, "as_prompt": brand_context.as_prompt_block(context)}
+
+
+class KitOverridesIn(BaseModel):
+    """A sparse patch. Only the fields a person actually changed."""
+
+    overrides: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.get("/kit", summary="The brand kit: what we derived and what you changed")
+async def read_kit(workspace: Workspace, settings: SettingsDep) -> dict[str, Any]:
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        kit = derive.load(session, workspace.tenant_id)
+        derived, overrides = derive.layers(session, workspace.tenant_id)
+    return {"kit": kit.model_dump(), "derived": derived, "overrides": overrides}
+
+
+@router.post("/kit/refresh", summary="Re-derive from current brand knowledge")
+async def refresh_kit(workspace: Workspace, settings: SettingsDep) -> dict[str, Any]:
+    """Overrides survive. That is the point of storing them separately."""
+    _require_editor(workspace, "refreshing the brand kit")
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        kit = derive.load(session, workspace.tenant_id, refresh=True)
+        return {"kit": kit.model_dump()}
+
+
+@router.patch("/kit", summary="Override part of the brand kit")
+async def patch_kit(
+    payload: KitOverridesIn, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    _require_editor(workspace, "editing the brand kit")
+    try:
+        with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+            kit = derive.set_overrides(session, workspace.tenant_id, payload.overrides)
+            body = kit.model_dump()
+    except ValidationError as exc:
+        # Rejected now rather than at the next render, when whoever typed it
+        # is no longer looking at the form.
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc).split("\n")[0]
+        ) from exc
+    return {"kit": body}

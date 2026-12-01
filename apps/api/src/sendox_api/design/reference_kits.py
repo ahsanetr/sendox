@@ -26,8 +26,10 @@ from sendox_api.design.kit import (
 
 LOUVERA = BrandKit(
     name="Louvera",
-    logo_url="https://louvera.no/cdn/shop/files/LOUVERA.png?v=1761276407&width=280",
-    logo_width="120px",
+    # Louvera's hosted mark is the white-on-transparent variant, which is
+    # invisible on the header's light background — so this fixture takes the
+    # wordmark, which is what the reference emails show anyway.
+    logo_url=None,
     site_url="https://louvera.no",
     colors=Palette(
         primary="#1f3a2e",

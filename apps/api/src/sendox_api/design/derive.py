@@ -22,6 +22,7 @@ whether a button's label can be white.
 """
 
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -29,7 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sendox_api.design.kit import BrandKit, Palette, Typography
-from sendox_api.models import BrandAnalysis, BrandProfile, Tenant
+from sendox_api.models import BrandAnalysis, BrandKitRow, BrandProfile, Tenant
 from sendox_api.services.email_styling import (
     contrast_ratio,
     normalise_hex,
@@ -173,3 +174,65 @@ def apply_overrides(kit: BrandKit, overrides: dict[str, Any]) -> BrandKit:
         else:
             base[key] = value
     return BrandKit.model_validate(base)
+
+
+def load(session: Session, tenant_id: uuid.UUID, *, refresh: bool = False) -> BrandKit:
+    """This workspace's kit: derived values with its overrides on top.
+
+    `refresh` re-derives from current brand knowledge. Without it the stored
+    derivation is reused, because deriving on every render would mean a
+    campaign's look could change between the preview and the send if a crawl
+    landed in between.
+
+    Overrides are never touched by a refresh. That is the entire reason the
+    two are separate columns.
+    """
+    row = session.scalars(select(BrandKitRow)).one_or_none()
+
+    if row is None or refresh or not row.derived:
+        derived = derive(session, tenant_id)
+        if row is None:
+            row = BrandKitRow(tenant_id=tenant_id, derived=derived.model_dump(), overrides={})
+            session.add(row)
+        else:
+            row.derived = derived.model_dump()
+        row.derived_at = datetime.now(UTC)
+        session.flush()
+
+    base = BrandKit.model_validate(row.derived)
+    return apply_overrides(base, row.overrides)
+
+
+def set_overrides(session: Session, tenant_id: uuid.UUID, overrides: dict[str, Any]) -> BrandKit:
+    """Record what a person changed, and return the merged kit.
+
+    Validated by merging before storing: an override that cannot produce a
+    valid kit is rejected now rather than at the next render, when the person
+    who typed it is no longer looking.
+    """
+    row = session.scalars(select(BrandKitRow)).one_or_none()
+    if row is None:
+        load(session, tenant_id)
+        row = session.scalars(select(BrandKitRow)).one()
+
+    merged = {**row.overrides}
+    for key, value in overrides.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key].update(value)
+        else:
+            merged[key] = value
+
+    kit = apply_overrides(BrandKit.model_validate(row.derived), merged)
+    row.overrides = merged
+    session.flush()
+    log.info("brand_kit.overridden", tenant=str(tenant_id), fields=sorted(overrides))
+    return kit
+
+
+def layers(session: Session, tenant_id: uuid.UUID) -> tuple[dict[str, Any], dict[str, Any]]:
+    """What we worked out, and what you changed — the question a merchant asks
+    the first time an email is the wrong colour."""
+    row = session.scalars(select(BrandKitRow)).one_or_none()
+    if row is None:
+        return derive(session, tenant_id).model_dump(), {}
+    return dict(row.derived), dict(row.overrides)

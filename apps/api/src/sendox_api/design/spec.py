@@ -135,14 +135,181 @@ class Footer(BaseModel):
     block: Literal["footer"] = "footer"
 
 
+class OfferRecap(BaseModel):
+    """The offer, restated quietly under the hero.
+
+    A hero that carries the offer and nothing else leaves a reader who
+    scrolled past it with no idea what the email is for. This is the second
+    chance, in two lines.
+    """
+
+    block: Literal["offer_recap"] = "offer_recap"
+    eyebrow: str = Field(default="", max_length=60)
+    detail: str = Field(default="", max_length=120)
+
+
+class SectionIntro(BaseModel):
+    """A heading and a paragraph introducing what follows.
+
+    The heading is optional because a body-only intro is a real shape — the
+    note explaining which colours are being discontinued sits under a call to
+    action with no heading of its own, and forcing one there would mean
+    inventing a line of copy to satisfy a schema.
+    """
+
+    block: Literal["section_intro"] = "section_intro"
+    eyebrow: str = Field(default="", max_length=60)
+    heading: str = Field(default="", max_length=120)
+    body: str = Field(default="", max_length=400)
+
+
+class ProductGrid3(BaseModel):
+    """Three across, stacking on a phone."""
+
+    block: Literal["product_grid_3"] = "product_grid_3"
+    products: list[ProductRef] = Field(..., min_length=2, max_length=3)
+    button_label: str = Field(default="Shop now", max_length=40)
+
+
+class ProductFeature(BaseModel):
+    """One product, image on one side and words on the other.
+
+    The side alternates down a long email, which is most of what stops a
+    sequence of product sections reading as a spreadsheet.
+    """
+
+    block: Literal["product_feature"] = "product_feature"
+    product: ProductRef
+    heading: str = Field(default="", max_length=120)
+    body: str = Field(default="", max_length=300)
+    image_side: Literal["left", "right"] = "left"
+    button_label: str = Field(default="Shop now", max_length=40)
+
+
+class LifestyleImage(BaseModel):
+    """A full-width photograph, doing nothing but being looked at."""
+
+    block: Literal["lifestyle_image"] = "lifestyle_image"
+    image_url: str = Field(..., max_length=600)
+    alt: str = Field(default="", max_length=160)
+    url: str = Field(default="", max_length=600)
+
+
+class ClosingCta(BaseModel):
+    """The last ask, on the page background rather than a dark band."""
+
+    block: Literal["closing_cta"] = "closing_cta"
+    heading: str = Field(..., max_length=120)
+    body: str = Field(default="", max_length=240)
+    button: Button | None = None
+    code: str = Field(default="", max_length=32)
+    pill: bool = True
+
+
+class CodeBox(BaseModel):
+    """A discount or access code, set large enough to read aloud.
+
+    Its own block because a code buried in a sentence is a code people get
+    wrong, and a support email costs more than the sale.
+    """
+
+    block: Literal["code_box"] = "code_box"
+    label: str = Field(default="", max_length=60)
+    code: str = Field(..., max_length=32)
+    on_dark: bool = False
+
+
+class NumberedSteps(BaseModel):
+    """How to use the thing, in three numbered lines.
+
+    `band` puts them in circles across a dark section; `list` sets them
+    stacked. Both appear in the references and they are not the same shape.
+    """
+
+    block: Literal["numbered_steps"] = "numbered_steps"
+    heading: str = Field(default="", max_length=120)
+    steps: list[str] = Field(..., min_length=2, max_length=4)
+    style: Literal["list", "band"] = "list"
+
+
+class SwatchStrip(BaseModel):
+    """Every colour a product comes in, as a row of dots."""
+
+    block: Literal["swatch_strip"] = "swatch_strip"
+    heading: str = Field(default="", max_length=120)
+    body: str = Field(default="", max_length=200)
+    product: ProductRef
+
+
+class ProductCardStack(BaseModel):
+    """One product per row, full width, with a discount badge.
+
+    What a long sale email is made of. Stacked rather than gridded because a
+    sale needs each price legible, and three columns of struck-through
+    numbers is not legible.
+    """
+
+    block: Literal["product_card_stack"] = "product_card_stack"
+    products: list[ProductRef] = Field(..., min_length=1, max_length=6)
+    badge: str = Field(default="", max_length=12)
+    link_label: str = Field(default="Shop", max_length=40)
+
+
+class ProductGroup(BaseModel):
+    heading: str = Field(..., max_length=60)
+    products: list[ProductRef] = Field(..., min_length=1, max_length=4)
+
+
+class GroupedProductGrid(BaseModel):
+    """A heading over a 2x2 of small cards, repeated per group.
+
+    Turns a wall of near-identical products into a few short decisions,
+    which is the only thing that makes a sixty-SKU clearance readable.
+    """
+
+    block: Literal["grouped_product_grid"] = "grouped_product_grid"
+    groups: list[ProductGroup] = Field(..., min_length=1, max_length=6)
+
+
+class IconUspRow(BaseModel):
+    """The reassurance row with small marks above each claim."""
+
+    block: Literal["icon_usp_row"] = "icon_usp_row"
+    on_dark: bool = False
+
+
+class FinePrint(BaseModel):
+    """Conditions, directly under the thing they condition.
+
+    An offer with terms at the very bottom produces support email instead of
+    orders, so this block exists to be placed next to the CTA.
+    """
+
+    block: Literal["fine_print"] = "fine_print"
+    text: str = Field(..., max_length=400)
+
+
 Section = Annotated[
     AnnouncementBar
     | LogoHeader
     | HeroOverlay
+    | OfferRecap
+    | SectionIntro
     | LetterText
     | ProductGrid2
+    | ProductGrid3
+    | ProductFeature
+    | ProductCardStack
+    | GroupedProductGrid
+    | SwatchStrip
+    | LifestyleImage
+    | NumberedSteps
+    | CodeBox
+    | ClosingCta
     | DarkBannerCta
+    | FinePrint
     | UspRow
+    | IconUspRow
     | Footer,
     Field(discriminator="block"),
 ]
