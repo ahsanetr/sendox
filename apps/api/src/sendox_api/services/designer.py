@@ -319,10 +319,18 @@ def parse_choice(text: str) -> dict[str, Any]:
     if isinstance(products, str):
         products = [products]
     confidence = str(raw.get("confidence") or "").strip().lower()
+    # The library entry this email resembles, when the model found one.
+    # It was asked for and then dropped here, so the match the agent made was
+    # never visible to anybody — the whole point of showing it the library.
+    # `null` is a real answer: a forced match is worse than none.
+    reference = raw.get("reference")
+    reference = str(reference).strip() if isinstance(reference, str) else ""
+
     return {
         "layout": str(raw.get("layout") or "").strip(),
         "products": [str(item).strip() for item in (products or []) if str(item).strip()],
         "reason": str(raw.get("reason") or "").strip(),
+        "reference": reference,
         "confidence": confidence if confidence in ("high", "medium", "low") else "",
     }
 
@@ -402,7 +410,14 @@ async def choose_layout(
         LayoutChoice(
             layout=layout,
             product_titles=parsed["products"][: layout.product_slots],
-            reason=parsed["reason"],
+            # Carried in the reason rather than a new column: the block
+            # system replaces this path shortly, and a migration for a field
+            # about to move is churn. It makes the match visible today.
+            reason=(
+                f"{parsed['reason']} (after {parsed['reference']})"
+                if parsed.get("reference")
+                else parsed["reason"]
+            ),
             confidence=parsed["confidence"],
             chosen_by=LayoutChoiceSource.AGENT,
         ),

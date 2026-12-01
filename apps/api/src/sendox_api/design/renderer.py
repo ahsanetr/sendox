@@ -1,0 +1,159 @@
+"""Spec plus kit into MJML, and MJML into HTML.
+
+The head is where the brand kit stops being data and starts being a
+stylesheet: fonts, the type scale, the button defaults and the two media
+queries that make a 600px email survive a 375px phone. Blocks inherit from it
+rather than repeating it, which is why a block can be four lines of markup.
+
+Compilation goes through the existing MJML sidecar at `validationLevel=strict`,
+so a block that emits something MJML does not accept fails here rather than in
+somebody's inbox.
+"""
+
+from dataclasses import dataclass, field
+
+import structlog
+
+from sendox_api.clients import mjml
+from sendox_api.config import Settings
+from sendox_api.design.blocks import Resolved, esc, render_section
+from sendox_api.design.kit import BrandKit
+from sendox_api.design.spec import EmailSpec
+
+log = structlog.get_logger(__name__)
+
+# Gmail clips a message past roughly 102KB and shows "view entire message",
+# which hides the unsubscribe link at the bottom. The plan's 90KB ceiling
+# leaves room for the tracking rewrite that happens after this.
+MAX_HTML_BYTES = 90_000
+
+
+@dataclass
+class Product:
+    """A resolved product, as `blocks.Resolved` expects it."""
+
+    title: str
+    url: str
+    image_url: str | None = None
+    price: str = ""
+    compare_at: str = ""
+    swatches: list[tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Rendered:
+    mjml: str
+    html: str
+    errors: list[str]
+
+    @property
+    def bytes(self) -> int:
+        return len(self.html.encode())
+
+    @property
+    def too_big(self) -> bool:
+        return self.bytes > MAX_HTML_BYTES
+
+
+def head(spec: EmailSpec, kit: BrandKit) -> str:
+    """Everything the blocks inherit.
+
+    The mobile rules are not decoration. A 40px hero headline is unreadable
+    on a 375px screen, and the 40px side padding that looks generous on
+    desktop leaves about twelve characters a line on a phone.
+    """
+    font = (
+        f'<mj-font name="{esc(kit.type.family)}" href="{esc(kit.type.google_href)}" />'
+        if kit.type.google_href
+        else ""
+    )
+    return f"""<mj-head>
+    <mj-title>{esc(spec.title)}</mj-title>
+    <mj-preview>{esc(spec.preview)}</mj-preview>
+    {font}
+    <mj-attributes>
+      <mj-all font-family="{esc(kit.type.stack)}" />
+      <mj-text color="{kit.colors.text}" font-size="{kit.type.body_size}"
+               line-height="1.5" padding="0 0" />
+      <mj-section padding="0" />
+      <mj-column padding="0" />
+      <mj-image padding="0" />
+    </mj-attributes>
+    <mj-style inline="inline">
+      .swatches a {{ text-decoration: none; }}
+    </mj-style>
+    <mj-style>
+      a {{ color: inherit; }}
+      @media (max-width: 480px) {{
+        .hero-h1 div {{ font-size: {kit.type.hero_size_mobile} !important; }}
+        .mob-pad {{ padding-left: 20px !important; padding-right: 20px !important; }}
+      }}
+    </mj-style>
+  </mj-head>"""
+
+
+def to_mjml(spec: EmailSpec, kit: BrandKit, products: dict[str, Product]) -> str:
+    """Assemble the document. One section at a time, in order.
+
+    `products` is keyed by the id the spec refers to. A section naming a
+    product that is not there renders without it rather than failing: an
+    email missing one card is recoverable, an exception at send time is not.
+    """
+    body: list[str] = []
+    for section in spec.sections:
+        refs = getattr(section, "products", [])
+        resolved: list[Resolved] = []
+        for ref in refs:
+            product = products.get(ref.product_id)
+            if product is None:
+                log.warning("render.product_missing", product=ref.product_id)
+                continue
+            resolved.append(product)
+        markup = render_section(section, kit, resolved)
+        if markup.strip():
+            body.append(markup)
+
+    return f"""<mjml>
+  {head(spec, kit)}
+  <mj-body width="600px" background-color="{kit.colors.canvas}">
+{"\n".join(body)}
+  </mj-body>
+</mjml>"""
+
+
+async def render(
+    settings: Settings,
+    spec: EmailSpec,
+    kit: BrandKit,
+    products: dict[str, Product] | None = None,
+) -> Rendered:
+    """Spec to HTML, strictly.
+
+    `validationLevel=strict` is the point of compiling through MJML at all.
+    A block that emits an attribute MJML does not know would otherwise be
+    silently dropped and the email would simply look wrong.
+    """
+    source = to_mjml(spec, kit, products or {})
+
+    try:
+        result = await mjml.render(settings, source, validation_level="strict")
+    except mjml.MjmlRenderError as exc:
+        # Strict validation *raises* rather than reporting, so a refusal has
+        # to come back as a result the composer can read and retry against.
+        # Letting it propagate would turn "the model wrote a bad attribute"
+        # into a 500 with no way to feed the reason back.
+        log.warning("render.rejected", error=str(exc)[:300])
+        return Rendered(mjml=source, html="", errors=[str(exc)])
+    # The sidecar returns {line, message, tagName}; flatten to something a
+    # person or a retry prompt can read.
+    problems = [
+        f"line {e.get('line', '?')}: {e.get('message', '')} ({e.get('tagName', '')})"
+        for e in (result.errors or [])
+    ]
+    rendered = Rendered(mjml=source, html=result.html, errors=problems)
+
+    if rendered.too_big:
+        log.warning("render.oversize", bytes=rendered.bytes, limit=MAX_HTML_BYTES)
+    if rendered.errors:
+        log.warning("render.mjml_errors", errors=rendered.errors[:3])
+    return rendered

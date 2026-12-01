@@ -28,9 +28,22 @@ class MjmlRenderError(RuntimeError):
     """The sidecar rejected the request outright (bad payload, strict validation)."""
 
 
-async def render(settings: Settings, mjml: str, *, minify: bool = False) -> RenderResult:
+async def render(
+    settings: Settings,
+    mjml: str,
+    *,
+    minify: bool = False,
+    validation_level: str = "soft",
+) -> RenderResult:
+    """Compile MJML to HTML.
+
+    `validation_level` defaults to soft for the layouts that predate the
+    block system, which tolerate a stray attribute. The block renderer asks
+    for `strict`, because a block emitting something MJML does not accept
+    should fail at build time rather than render wrong in an inbox.
+    """
     url = f"{settings.mjml_url.rstrip('/')}/render"
-    payload = {"mjml": mjml, "minify": minify}
+    payload = {"mjml": mjml, "minify": minify, "validation_level": validation_level}
 
     async with httpx.AsyncClient(timeout=RENDER_TIMEOUT_SECONDS) as client:
         response = await client.post(url, json=payload)

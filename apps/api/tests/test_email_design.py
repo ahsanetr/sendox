@@ -661,3 +661,22 @@ def test_compiled_html_has_what_gmail_and_apple_mail_depend_on(
     assert html.count("<img") == html.count("alt="), "every image needs alt text"
     assert len(html.encode("utf-8")) < designer.GMAIL_CLIP_BYTES, "Gmail would clip this"
     assert email_layouts.UNSUBSCRIBE_PLACEHOLDER in html
+
+
+def test_the_reference_the_model_matched_is_not_discarded() -> None:
+    """It was asked for in the prompt and dropped by the parser, so the whole
+    point of showing the agent the library — knowing what it drew on — was
+    invisible to everybody."""
+    parsed = designer.parse_choice(
+        '{"layout":"announcement","products":[],"reference":"louvera-vip-password",'
+        '"reason":"a members-first opening","confidence":"high"}'
+    )
+    assert parsed["reference"] == "louvera-vip-password"
+
+
+def test_a_null_reference_is_an_answer_rather_than_a_failure() -> None:
+    """A forced match is worse than none: the next person would trust it."""
+    parsed = designer.parse_choice(
+        '{"layout":"announcement","products":[],"reference":null,"reason":"r"}'
+    )
+    assert parsed["reference"] == ""
