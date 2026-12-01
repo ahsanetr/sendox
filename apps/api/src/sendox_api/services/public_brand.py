@@ -108,6 +108,47 @@ def brand_name_from(url: str) -> str:
     return re.sub(r"[-_]+", " ", stem).title() or "New brand"
 
 
+async def canonical_origin(url: str) -> str:
+    """Follow the shop's own redirects and return where it actually lives.
+
+    `allbirds.com` answers 301 to `www.allbirds.com`. Both are the same shop
+    to a person and two different origins to a crawler, which then rejects
+    every page it discovers as off-origin and reports the site as empty — a
+    silent, total failure that looks like a brand with nothing written on it.
+
+    The catalogue fetch never hit this because it follows redirects. The
+    crawler must not, because following redirects off-origin is how a crawler
+    ends up somewhere it was not invited; it needs to be told the right origin
+    up front instead.
+    """
+    headers = {"User-Agent": USER_AGENT}
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=True) as client:
+            response = await client.get(f"{url}/", headers=headers)
+    except httpx.HTTPError:
+        # Unreachable right now is not the same as wrong. Let the crawl try
+        # the address we were given and report its own failure.
+        return url
+
+    final = urlparse(str(response.url))
+    host = (final.hostname or "").lower()
+    original = (urlparse(url).hostname or "").lower()
+
+    # Accept the redirect only when it differs by a leading `www.`, in either
+    # direction. That is the same shop under its canonical name.
+    #
+    # Anything else is refused and the given host is kept. Shops redirect
+    # their root for all sorts of reasons: gymshark.com answers with
+    # us.checkout.gymshark.com, a geo-aware checkout host with none of the
+    # brand's writing on it. Following a root redirect wherever it leads is
+    # how a crawler ends up reading a payment page, and "it told us to" is
+    # not a good enough reason to be there.
+    acceptable = {original, f"www.{original}", original.removeprefix("www.")}
+    if not host or host not in acceptable:
+        return url
+    return f"{final.scheme or 'https'}://{host}"
+
+
 async def fetch_catalogue(url: str, *, limit: int = PRODUCT_LIMIT) -> Catalogue:
     """Read `/products.json`, which Shopify serves to anyone.
 

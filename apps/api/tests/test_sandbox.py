@@ -281,3 +281,67 @@ def test_syncing_twice_changes_nothing_the_second_time(settings: Settings) -> No
         pytest.skip("Postgres not running — start it with `make up`")
 
     assert (added, updated) == (0, 0)
+
+
+# ------------------------------------------------- where the shop really is
+
+
+@pytest.mark.parametrize(
+    ("given", "landed", "expected"),
+    [
+        # The case this was written for: the same shop under its canonical name.
+        ("https://allbirds.com", "https://www.allbirds.com/", "https://www.allbirds.com"),
+        ("https://www.allbirds.com", "https://allbirds.com/", "https://allbirds.com"),
+        ("https://shop.test", "https://shop.test/", "https://shop.test"),
+        # A root redirect to a checkout host is not an invitation to crawl it.
+        # gymshark.com really does answer with us.checkout.gymshark.com.
+        ("https://gymshark.com", "https://us.checkout.gymshark.com/", "https://gymshark.com"),
+        ("https://shop.test", "https://evil.test/", "https://shop.test"),
+        ("https://shop.test", "https://cdn.shop.test/", "https://shop.test"),
+    ],
+)
+def test_only_a_www_level_redirect_is_followed(
+    monkeypatch: pytest.MonkeyPatch, given: str, landed: str, expected: str
+) -> None:
+    """Following a root redirect wherever it leads is how a crawler ends up
+    reading a payment page, and "it told us to" is not a good enough reason
+    to be there."""
+    import asyncio
+
+    class FakeResponse:
+        url = landed
+
+    class FakeClient:
+        async def __aenter__(self) -> FakeClient:
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        async def get(self, *_: object, **__: object) -> FakeResponse:
+            return FakeResponse()
+
+    monkeypatch.setattr(public_brand.httpx, "AsyncClient", lambda **_: FakeClient())
+    assert asyncio.run(public_brand.canonical_origin(given)) == expected
+
+
+def test_an_unreachable_shop_keeps_the_address_it_was_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unreachable right now is not the same as wrong."""
+    import asyncio
+
+    import httpx as real_httpx
+
+    class Failing:
+        async def __aenter__(self) -> Failing:
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        async def get(self, *_: object, **__: object) -> object:
+            raise real_httpx.ConnectError("down")
+
+    monkeypatch.setattr(public_brand.httpx, "AsyncClient", lambda **_: Failing())
+    assert asyncio.run(public_brand.canonical_origin("https://shop.test")) == "https://shop.test"

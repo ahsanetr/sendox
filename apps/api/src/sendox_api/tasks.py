@@ -474,7 +474,18 @@ def run_sandbox_pipeline(self: Any, tenant_id: str) -> dict[str, Any]:
         # 2. The brand's own writing. Rate-limited inside the crawler, because
         #    this is somebody's shop and a crawl must never be why a customer
         #    waits.
-        report = await StorefrontCrawler(url).crawl()
+        #
+        #    Resolve where the shop really lives first. allbirds.com redirects
+        #    to www.allbirds.com, and to the crawler those are two origins: it
+        #    discovers www URLs, rejects every one as off-origin, and reports
+        #    the site as empty.
+        origin = await public_brand.canonical_origin(url)
+        if origin != url:
+            with tenant_session(settings, tenant) as session:
+                row = session.get(Tenant, tenant)
+                if row is not None:
+                    row.source_url = origin
+        report = await StorefrontCrawler(origin).crawl()
         if not report.pages:
             return {"status": "empty", "reason": "nothing readable on that site", "done": done}
 
