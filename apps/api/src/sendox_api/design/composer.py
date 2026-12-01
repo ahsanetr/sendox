@@ -182,6 +182,8 @@ def parse_brief(text: str) -> Brief:
 
 def _field_note(name: str, field: Any) -> str:
     """One field, as the designer needs to know it."""
+    from pydantic import BaseModel
+
     from sendox_api.design.spec import ProductRef
 
     annotation = field.annotation
@@ -200,7 +202,24 @@ def _field_note(name: str, field: Any) -> str:
     elif origin is list:
         low = next((m.min_length for m in field.metadata if hasattr(m, "min_length")), None)
         high = next((m.max_length for m in field.metadata if hasattr(m, "max_length")), None)
-        bits.append(f"list of {low or 0} to {high}" if high else "list")
+        count = f"{low or 0} to {high}" if high else "any number"
+        nested = next(
+            (
+                a
+                for a in args
+                if isinstance(a, type) and issubclass(a, BaseModel) and a is not ProductRef
+            ),
+            None,
+        )
+        if nested is not None:
+            # A list of objects needs its object described, or the model
+            # omits the field entirely — which is what happened to
+            # `grouped_product_grid.groups`, a shape "list of 1 to 4" tells
+            # nobody how to build.
+            shape = ", ".join(f"{name}" for name in nested.model_fields if name != "block")
+            bits.append(f"{count} objects in `props`, each with: {shape}")
+        else:
+            bits.append(f"list of {count}")
     elif annotation is bool:
         bits.append("true or false — a choice, so it goes in `props`")
     elif annotation is int:
@@ -736,17 +755,18 @@ async def compose(
         requested_by=requested_by,
     )
 
-    # Only entries that have a picture. An archetype is a description of a
-    # goal — "clear outgoing stock" — and belongs to the brief, which has
-    # already been written by this point. Letting archetypes compete for
-    # moodboard places is how a sale brief ended up shown five paragraphs
-    # and one photograph: their wording matches a sale brief closely, and
-    # none of them can teach the model what a sale email looks like.
     # The designer sees the catalogue *and* what photography exists; the
     # writer sees only the catalogue, because a list of picture names is
     # nothing a sentence is written from.
     design_context = f"{product_context}\n\n{images_block(images or {})}"
 
+    # Only library entries that have a picture. An archetype is a
+    # description of a goal — "clear outgoing stock" — and belongs to the
+    # brief, which has already been written by this point. Letting
+    # archetypes compete for moodboard places is how a sale brief came to be
+    # shown five paragraphs and one photograph: their wording matches a sale
+    # brief closely, and none of them can teach a model what a sale email
+    # looks like.
     designs = [row for row in library_rows if getattr(row, "image_url", None)]
     inspirations = gather(
         candidates_from(designs or library_rows),

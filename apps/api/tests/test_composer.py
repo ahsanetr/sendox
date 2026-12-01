@@ -439,3 +439,32 @@ def test_the_designer_is_told_which_pictures_exist() -> None:
 
 def test_a_brand_with_no_photography_is_told_so() -> None:
     assert "Design without photography" in composer.images_block({})
+
+
+def test_a_list_of_objects_has_its_object_described() -> None:
+    """`groups` described as "list of 1 to 6" tells nobody how to build one,
+    so the model omitted the field entirely and the block failed."""
+    text = composer.blocks_block()
+    assert "each with: heading, products" in text
+
+
+def test_nested_groups_supplied_as_props_assemble() -> None:
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {
+                "block": "grouped_product_grid",
+                "purpose": "sort a clearance into decisions",
+                "props": {
+                    "groups": [
+                        {"heading": "Black", "products": [{"product_id": "1"}]},
+                        {"heading": "Red", "products": [{"product_id": "2"}]},
+                    ]
+                },
+            },
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+    spec = composer.to_spec(design, {}, kit(), product_ids={})
+    assert [group.heading for group in spec.sections[0].groups] == ["Black", "Red"]  # type: ignore[union-attr]
