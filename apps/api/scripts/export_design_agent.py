@@ -27,7 +27,7 @@ from sendox_api.design.plan import closest_reference
 from sendox_api.design.references import REFERENCES
 from sendox_api.models import EmailRender, Message, Tenant
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 DETAIL = REPO / "docs" / "progress-detail.json"
 SHOTS = REPO / "apps" / "web" / "public" / "design-agent"
 
@@ -36,19 +36,37 @@ DEMO = ("bosant", "louvera")
 WINDOW_DAYS = 7
 KEEP = 3
 
+# A run is matched to its brief by what the merchant asked for, because the
+# request is the only handle a stored render gives. The keywords are the
+# merchant's words, not ours: the early-access brief never says "vip".
 BRIEF_FOR = {
-    "sale": "40% off everything for one week, before the new season.",
-    "launch": "A new linen bedding range in two colours. Nobody has seen it yet.",
-    "vip": "Early access to the sale for subscribers, 24 hours before everyone else.",
+    "launch": (
+        ("launch", "new range", "nobody has seen"),
+        "A new linen bedding range in two colours. Nobody has seen it yet.",
+    ),
+    "vip": (
+        ("early access", "password", "subscribers", "before everyone"),
+        "Early access to the sale for subscribers, 24 hours before everyone else.",
+    ),
+    "sale": (
+        ("40%", "sale", "clear it out"),
+        "40% off everything for one week, before the new season.",
+    ),
 }
 
 
-def guess_brief(goal: str) -> str:
+def _key_for(goal: str) -> str | None:
+    """Which of the demo briefs this render came from, if any."""
     lowered = goal.lower()
-    for key, text in BRIEF_FOR.items():
-        if key in lowered or (key == "sale" and "40" in lowered):
-            return text
-    return goal[:120]
+    for key, (words, _) in BRIEF_FOR.items():
+        if any(word in lowered for word in words):
+            return key
+    return None
+
+
+def guess_brief(goal: str) -> str:
+    key = _key_for(goal)
+    return BRIEF_FOR[key][1] if key else goal[:120]
 
 
 def main() -> int:
@@ -74,12 +92,19 @@ def main() -> int:
                     .order_by(EmailRender.created_at.desc())
                 )
             )
+            # A render only counts as a composer attempt if the composer
+            # existed when it was made. Counting every render in the window
+            # made eleven pre-composer fixed-layout emails look like eleven
+            # failures, which is a worse lie than showing nothing.
+            composed_at = [r.created_at for r in rows if r.design_plan]
+            earliest = min(composed_at) if composed_at else None
+
             for row in rows:
                 if not row.design_plan:
-                    # A render from the fixed-layout fallback. It is a real
-                    # render and it counts as a failure of the composer,
-                    # because the composer is what it fell back from.
-                    failed += 1
+                    if earliest is not None and row.created_at >= earliest:
+                        # Made after the composer existed and has no plan,
+                        # so it fell back to the fixed layouts.
+                        failed += 1
                     continue
                 completed += 1
                 broken_images += sum(1 for w in row.warnings if "image" in w.lower())
@@ -91,7 +116,7 @@ def main() -> int:
 
                 runs.append(
                     {
-                        "brand": name,
+                        "brand": _public(name),
                         "brief": guess_brief(message.goal if message else ""),
                         "idea": str(plan.get("idea") or "")[:260],
                         "subject": ((message.subject_variants or [""])[0] if message else "")[:120],
@@ -146,6 +171,16 @@ def main() -> int:
     return 0
 
 
+def _public(name: str) -> str:
+    """The brand's name as a reader should see it.
+
+    The demo workspace is called "Bosant (real)" to tell it apart from the
+    fixture of the same name. That distinction is ours and means nothing to
+    anybody reading a public page.
+    """
+    return name.replace("(real)", "").strip()
+
+
 def _borrowed(section: dict[str, object]) -> str:
     raw = section.get("borrowed_from")
     if not isinstance(raw, dict):
@@ -168,12 +203,9 @@ def _closest(sections: list[dict[str, object]]) -> tuple[str, float]:
 
 def _shot_for(brand: str, goal: str) -> str:
     """The screenshot, if one has been committed for this run."""
-    lowered = goal.lower()
-    for key in BRIEF_FOR:
-        if key in lowered or (key == "sale" and "40" in lowered):
-            candidate = SHOTS / f"{key}.webp"
-            if candidate.is_file():
-                return f"/design-agent/{key}.webp"
+    key = _key_for(goal)
+    if key and (SHOTS / f"{key}.webp").is_file():
+        return f"/design-agent/{key}.webp"
     return ""
 
 

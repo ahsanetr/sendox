@@ -422,7 +422,7 @@
         "name": "Design plan",
         "what": "Ordered sections, each with a purpose, a borrowing and its copy slots.",
         "where": "design/composer.py:design",
-        "state": "built-but-unproven"
+        "state": "live"
       },
       {
         "n": 6,
@@ -443,7 +443,7 @@
         "name": "Copy fills the slots",
         "what": "A second pass writes to the slots the design declared.",
         "where": "design/composer.py:fill",
-        "state": "built-but-unproven"
+        "state": "live"
       },
       {
         "n": 9,
@@ -455,7 +455,7 @@
       {
         "n": 10,
         "name": "Hero readability",
-        "what": "Darkens a bright hero where the type sits, so white reads.",
+        "what": "Darkens a bright hero where the type sits. Measured on the two runs below: 10.1:1 on one, 3.5:1 on the other — the second passes for the headline and not for the line under it.",
         "where": "services/assets.py:darkened_url",
         "state": "built-but-unproven"
       },
@@ -478,7 +478,7 @@
         "name": "Store the plan",
         "what": "The design is kept on the render, not only in a log.",
         "where": "services/designer.py:render_composed",
-        "state": "built-but-unproven"
+        "state": "live"
       },
       {
         "n": 14,
@@ -502,7 +502,139 @@
         "state": "not built"
       }
     ],
-    "runs": [],
-    "metrics": {}
+    "runs": [
+      {
+        "brand": "Bosant",
+        "brief": "Early access to the sale for subscribers, 24 hours before everyone else.",
+        "idea": "A warm, password-gated 'you first' letter built around one dark, quiet reveal — no discount numbers, no product grid, just the brand thanking its list and handing over the key before anyone else gets it.",
+        "subject": "24 timer før alle andre: julesalget åpner for deg",
+        "sections": [
+          {
+            "block": "logo_header",
+            "purpose": "Opens the email with brand identity before anything else.",
+            "borrowed_from": "louvera-early-access"
+          },
+          {
+            "block": "hero_overlay",
+            "purpose": "Carries the whole message visually: this reader gets in first.",
+            "borrowed_from": "louvera-vip-password"
+          },
+          {
+            "block": "code_box",
+            "purpose": "Makes the password the literal centre of the email, read-aloud legible.",
+            "borrowed_from": "louvera-vip-password"
+          },
+          {
+            "block": "letter_text",
+            "purpose": "Speaks directly to the subscriber in the brand's voice, explaining why they're getting this.",
+            "borrowed_from": "louvera-early-access"
+          },
+          {
+            "block": "numbered_steps",
+            "purpose": "Explains, briefly, how to actually use the password.",
+            "borrowed_from": "louvera-vip-password"
+          },
+          {
+            "block": "dark_banner_cta",
+            "purpose": "The final, clear ask, set apart so it's the last thing the reader decides on.",
+            "borrowed_from": "louvera-vip-password"
+          },
+          {
+            "block": "icon_usp_row",
+            "purpose": "Reassures after the ask: Norwegian stock, easy returns, trusted by many customers.",
+            "borrowed_from": "bosant-multi-collection-sale"
+          },
+          {
+            "block": "footer",
+            "purpose": "Standard sign-off: unsubscribe, brand name, legal line.",
+            "borrowed_from": "louvera-early-access"
+          }
+        ],
+        "references": [
+          "bosant-multi-collection-sale",
+          "louvera-early-access",
+          "louvera-vip-password"
+        ],
+        "closest": "louvera-vip-password",
+        "similarity": 0.75,
+        "attempts": 1,
+        "kb": 27.3,
+        "warnings": 0,
+        "qa": "",
+        "shot": "/design-agent/vip.webp",
+        "at": "2026-12-01"
+      },
+      {
+        "brand": "Bosant",
+        "brief": "A new linen bedding range in two colours. Nobody has seen it yet.",
+        "idea": "A hushed, image-first reveal that lets two new linen tones speak for themselves, framed by a warm personal note rather than a sales pitch.",
+        "subject": "Something new is coming to Bosant",
+        "sections": [
+          {
+            "block": "logo_header",
+            "purpose": "Open with brand identity before the reveal begins.",
+            "borrowed_from": "bosant-browse-reminder"
+          },
+          {
+            "block": "hero_overlay",
+            "purpose": "Carry the whole first impression of the new range on one calm photograph.",
+            "borrowed_from": "bosant-browse-reminder"
+          },
+          {
+            "block": "letter_text",
+            "purpose": "A short, warm note that builds anticipation through feeling rather than features.",
+            "borrowed_from": "bosant-browse-reminder"
+          },
+          {
+            "block": "lifestyle_image",
+            "purpose": "Show the first of the two new tones purely through atmosphere.",
+            "borrowed_from": "bosant-multi-collection-sale"
+          },
+          {
+            "block": "lifestyle_image",
+            "purpose": "Show the second new tone, giving the pair equal visual weight.",
+            "borrowed_from": "bosant-multi-collection-sale"
+          },
+          {
+            "block": "icon_usp_row",
+            "purpose": "Ground the reveal with quiet, true reassurances before the close.",
+            "borrowed_from": "louvera-farsdag"
+          },
+          {
+            "block": "closing_cta",
+            "purpose": "Invite the reader to look closer, with no discount or urgency.",
+            "borrowed_from": "louvera-black-month"
+          },
+          {
+            "block": "footer",
+            "purpose": "Standard closing information.",
+            "borrowed_from": "bosant-browse-reminder"
+          }
+        ],
+        "references": [
+          "bosant-browse-reminder",
+          "bosant-multi-collection-sale",
+          "louvera-black-month",
+          "louvera-farsdag"
+        ],
+        "closest": "louvera-early-access",
+        "similarity": 0.5,
+        "attempts": 1,
+        "kb": 25.6,
+        "warnings": 0,
+        "qa": "",
+        "shot": "/design-agent/launch.webp",
+        "at": "2026-12-01"
+      }
+    ],
+    "metrics": {
+      "window_days": 7,
+      "runs_completed": 2,
+      "runs_failed": 0,
+      "avg_attempts": 1.0,
+      "avg_similarity": 0.625,
+      "broken_images": 0,
+      "qa_pass_rate": null
+    }
   }
 }
