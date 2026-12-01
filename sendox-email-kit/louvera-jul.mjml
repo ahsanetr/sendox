@@ -1,0 +1,171 @@
+<mjml lang="no">
+  <mj-head>
+    <mj-title>Julegaven til ham som har alt – 40% på alt</mj-title>
+    <mj-preview>Håndklær og badematter som oppgraderer badet. Nå 40% på alt hos Louvera.</mj-preview>
+    <mj-font name="Inter" href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400;0,500;0,600;1,400;1,500&display=swap" />
+    <mj-attributes>
+      <mj-all font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" />
+      <mj-text color="#111111" font-size="15px" line-height="1.5" padding="0 0" />
+      <mj-section padding="0" />
+      <mj-column padding="0" />
+      <mj-image padding="0" />
+      <mj-button background-color="#000000" color="#ffffff" font-size="13px" font-weight="600" letter-spacing="2px" text-transform="uppercase" border-radius="0" inner-padding="16px 20px" padding="0" />
+      <mj-class name="eyebrow" font-size="12px" letter-spacing="2.5px" text-transform="uppercase" font-weight="500" />
+      <mj-class name="h2" font-size="30px" line-height="1.15" font-style="italic" letter-spacing="-1px" align="center" />
+      <mj-class name="body" font-size="15px" line-height="1.6" color="#222222" align="center" />
+      <mj-class name="pname" font-size="18px" line-height="1.3" letter-spacing="-0.3px" align="center" />
+      <mj-class name="meta" font-size="13px" color="#555555" align="center" />
+      <mj-class name="tile" background-color="#f5f3ee" />
+    </mj-attributes>
+    <mj-style inline="inline">
+      .swatches a { text-decoration: none; }
+      .old { text-decoration: line-through; color: #8a8a8a; }
+      .sale { color: #b4402a; font-weight: 500; }
+    </mj-style>
+    <mj-style>
+      a { color: inherit; }
+      @media (max-width: 480px) {
+        .hero-h1 div { font-size: 32px !important; }
+        .mob-pad { padding-left: 20px !important; padding-right: 20px !important; }
+      }
+    </mj-style>
+  </mj-head>
+
+  <mj-body width="600px" background-color="#f1f1ef">
+
+    <!-- Top bar -->
+    <mj-section background-color="#1f3a2e" padding="8px 0">
+      <mj-column>
+        <mj-text mj-class="eyebrow" font-size="10px" color="#ffffff" align="center">Fri frakt over 1 200 kr · 60 dagers åpent kjøp</mj-text>
+      </mj-column>
+    </mj-section>
+
+    <!-- Logo -->
+    <mj-section background-color="#ffffff" padding="18px 0">
+      <mj-column>
+        <mj-image src="https://louvera.no/cdn/shop/files/LOUVERA.png?v=1761276407&width=280" alt="LOUVERA" width="120px" href="https://louvera.no" />
+      </mj-column>
+    </mj-section>
+
+    <!-- HERO: live text over photo -->
+    <mj-hero mode="fixed-height" height="701px" background-width="600px" background-height="701px"
+             background-url="images/hero.jpg" background-color="#2c4235"
+             padding="400px 40px 0 40px" vertical-align="top">
+      <mj-text mj-class="eyebrow" color="#ffffff" align="center" padding="0 0 14px">Julegaven 2026</mj-text>
+      <mj-text css-class="hero-h1" color="#ffffff" font-size="40px" line-height="1.08" letter-spacing="-1.5px" align="center" padding="0 0 16px">
+        Den perfekte gaven<br />til en mann som har alt
+      </mj-text>
+      <mj-text color="#ffffff" font-size="15px" line-height="1.5" align="center" padding="0 0 22px">
+        Håndklær og badematter som oppgraderer badet.<br />Nå får du 40% på alt – trekkes automatisk.
+      </mj-text>
+      <mj-button href="https://louvera.no/collections/all" background-color="#ffffff" color="#111111" letter-spacing="0.3px" text-transform="none" font-size="14px" inner-padding="14px 34px">Finn gaven</mj-button>
+    </mj-hero>
+
+    <!-- Offer recap + intro -->
+    <mj-section background-color="#ffffff" padding="40px 40px 8px" css-class="mob-pad">
+      <mj-column>
+        <mj-text mj-class="eyebrow" align="center" padding="0 0 8px">40% rabatt på alt</mj-text>
+        <mj-text align="center" color="#666666" font-size="16px" padding="0 0 34px">Gjelder hele sortimentet</mj-text>
+        <mj-text mj-class="h2" padding="0 0 16px">Hvilken badematte passer han best?</mj-text>
+        <mj-text mj-class="body" padding="0 10px">Velg fra to modeller. Rund eller rektangulær, begge i myk korallfløyel med 2,3 cm tykt minneskum som former seg etter foten, gir føttene en lett massasje og er sklisikker.</mj-text>
+      </mj-column>
+    </mj-section>
+
+    <!-- Product grid: 2 mats -->
+    <mj-section background-color="#ffffff" padding="24px 30px 0" css-class="mob-pad">
+      <mj-group>
+        <mj-column width="50%" padding="0 8px">
+          <mj-image mj-class="tile" src="https://louvera.no/cdn/shop/files/15.png?v=1785429618&width=600" alt="BØLGESTEN™ badematte i beige" href="https://louvera.no/products/badematte?variant=43786960928847" />
+        </mj-column>
+        <mj-column width="50%" padding="0 8px">
+          <mj-image mj-class="tile" src="https://louvera.no/cdn/shop/files/38_4670cacb-516d-494e-9bed-12903fca2da0.png?v=1788177277&width=600" alt="BØLGESTEN™ rund badematte i beige" href="https://louvera.no/products/badematte-rund?variant=46277081890895" />
+        </mj-column>
+      </mj-group>
+    </mj-section>
+    <mj-section background-color="#ffffff" padding="18px 30px 0" css-class="mob-pad">
+      <mj-group>
+        <mj-column width="50%" padding="0 8px">
+          <mj-text mj-class="pname" padding="0 0 10px">BØLGESTEN™ badematte</mj-text>
+          <mj-text align="center" css-class="swatches" padding="0 0 10px">
+            <a href="https://louvera.no/products/badematte?variant=43786968989775" title="Skogsgrønn" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#243830;margin:0 2px;"></a><a href="https://louvera.no/products/badematte?variant=43786960928847" title="Beige" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#cdb9a0;margin:0 2px;"></a><a href="https://louvera.no/products/badematte?variant=43786969186383" title="Marineblå" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#1f2a4a;margin:0 2px;"></a><a href="https://louvera.no/products/badematte?variant=43786968793167" title="Brun" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#6b4a36;margin:0 2px;"></a><a href="https://louvera.no/products/badematte?variant=43786968891471" title="Korall" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#e07a65;margin:0 2px;"></a><a href="https://louvera.no/products/badematte?variant=43786969284687" title="Turkis" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#8fc5c2;margin:0 2px;"></a><a href="https://louvera.no/products/badematte?variant=43786969382991" title="Hvit" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#f4f2ee;border:1px solid #d6d3cc;margin:0 2px;"></a><a href="https://louvera.no/products/badematte?variant=43786971447375" title="Mørk grå" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#4b4d50;margin:0 2px;"></a><a href="https://louvera.no/products/badematte?variant=43786968694863" title="Svart" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#161616;margin:0 2px;"></a><a href="https://louvera.no/products/badematte?variant=43786969088079" title="Lys grå" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#c9c8c4;margin:0 2px;"></a>
+          </mj-text>
+          <mj-text mj-class="meta" padding="0 0 6px">40x60, 50x80, 60x110 cm</mj-text>
+          <mj-text align="center" font-size="14px" padding="0 0 20px">Fra <span class="sale">587,40 kr</span> <span class="old">979 kr</span></mj-text>
+          <mj-button href="https://louvera.no/products/badematte" width="100%">Handle nå</mj-button>
+        </mj-column>
+        <mj-column width="50%" padding="0 8px">
+          <mj-text mj-class="pname" padding="0 0 10px">BØLGESTEN™ rund badematte</mj-text>
+          <mj-text align="center" css-class="swatches" padding="0 0 10px">
+            <a href="https://louvera.no/products/badematte-rund?variant=46277081399375" title="Skogsgrønn" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#243830;margin:0 2px;"></a><a href="https://louvera.no/products/badematte-rund?variant=46277081890895" title="Beige" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#cdb9a0;margin:0 2px;"></a><a href="https://louvera.no/products/badematte-rund?variant=46277082284111" title="Marineblå" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#1f2a4a;margin:0 2px;"></a><a href="https://louvera.no/products/badematte-rund?variant=46277081497679" title="Brun" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#6b4a36;margin:0 2px;"></a><a href="https://louvera.no/products/badematte-rund?variant=46277081792591" title="Korall" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#e07a65;margin:0 2px;"></a><a href="https://louvera.no/products/badematte-rund?variant=46277081595983" title="Turkis" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#8fc5c2;margin:0 2px;"></a><a href="https://louvera.no/products/badematte-rund?variant=46277082185807" title="Hvit" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#f4f2ee;border:1px solid #d6d3cc;margin:0 2px;"></a><a href="https://louvera.no/products/badematte-rund?variant=46277081694287" title="Mørk grå" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#4b4d50;margin:0 2px;"></a><a href="https://louvera.no/products/badematte-rund?variant=46277081989199" title="Svart" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#161616;margin:0 2px;"></a><a href="https://louvera.no/products/badematte-rund?variant=46277082087503" title="Lys grå" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#c9c8c4;margin:0 2px;"></a>
+          </mj-text>
+          <mj-text mj-class="meta" padding="0 0 6px">60x60, 80x80 cm</mj-text>
+          <mj-text align="center" font-size="14px" padding="0 0 20px">Fra <span class="sale">629,40 kr</span> <span class="old">1 049 kr</span></mj-text>
+          <mj-button href="https://louvera.no/products/badematte-rund" width="100%">Handle nå</mj-button>
+        </mj-column>
+      </mj-group>
+    </mj-section>
+
+    <!-- Towel intro -->
+    <mj-section background-color="#ffffff" padding="64px 30px 30px" css-class="mob-pad">
+      <mj-column>
+        <mj-text mj-class="h2" padding="0 0 16px">Fullfør med et håndkle</mj-text>
+        <mj-text mj-class="body">Håndklær i 100% bomull med en tykkelse på 650 g/m², som han kan pakke seg inn i etter dusjen. Fås i de samme 10 fargene som badematta.</mj-text>
+      </mj-column>
+    </mj-section>
+
+    <!-- Towel: image left, text right -->
+    <mj-section background-color="#ffffff" padding="10px 38px 0" css-class="mob-pad">
+      <mj-column width="52%" vertical-align="middle">
+        <mj-image mj-class="tile" src="https://louvera.no/cdn/shop/files/17_7754b32c-53ec-4106-92d5-c5a0d5210c0d.png?v=1787579743&width=600" alt="Ultramyke håndklær i skogsgrønn" href="https://louvera.no/products/ultramykt-handkle?variant=68128535969871" />
+      </mj-column>
+      <mj-column width="48%" vertical-align="middle" padding="0 0 0 24px">
+        <mj-text font-size="22px" font-style="italic" letter-spacing="-0.6px" padding="16px 0 10px">Ultramyke håndklær</mj-text>
+        <mj-text font-size="13px" color="#555555" padding="0 0 10px">Gjestehåndkle 40x70 cm, badehåndkle 70x140 cm</mj-text>
+        <mj-text font-size="14px" padding="0 0 18px">Fra <span class="sale">479 kr</span> <span class="old">798 kr</span></mj-text>
+        <mj-button href="https://louvera.no/products/ultramykt-handkle" align="left" width="170px">Handle nå</mj-button>
+      </mj-column>
+    </mj-section>
+
+    <!-- Lifestyle -->
+    <mj-section background-color="#ffffff" padding="64px 22px 0" css-class="mob-pad">
+      <mj-column>
+        <mj-image src="images/lifestyle.jpg" alt="Badeværelse med grønt håndkle og BØLGESTEN™ badematte" href="https://louvera.no/collections/all" />
+      </mj-column>
+    </mj-section>
+
+    <!-- Closing CTA -->
+    <mj-section background-color="#ffffff" padding="34px 40px 56px" css-class="mob-pad">
+      <mj-column>
+        <mj-text mj-class="h2" padding="0 0 14px">Sikre julegaven i dag.</mj-text>
+        <mj-text mj-class="body" padding="0 0 26px">40% på alt, så lenge lageret rekker.<br />Pakk den inn nå, så er julegaven i boks.</mj-text>
+        <mj-button href="https://louvera.no/collections/all" border-radius="30px" inner-padding="18px 48px">Sikre gaven</mj-button>
+      </mj-column>
+    </mj-section>
+
+    <!-- USP row -->
+    <mj-section background-color="#f5f3ee" padding="26px 20px">
+      <mj-group>
+        <mj-column width="33.33%"><mj-text font-size="12px" align="center" color="#333333"><strong style="font-weight:600">Fri frakt</strong><br />over 1 200 kr</mj-text></mj-column>
+        <mj-column width="33.33%"><mj-text font-size="12px" align="center" color="#333333"><strong style="font-weight:600">60 dager</strong><br />åpent kjøp</mj-text></mj-column>
+        <mj-column width="33.33%"><mj-text font-size="12px" align="center" color="#333333"><strong style="font-weight:600">Klarna</strong><br />del opp betalingen</mj-text></mj-column>
+      </mj-group>
+    </mj-section>
+
+    <!-- Footer -->
+    <mj-section background-color="#1f3a2e" padding="34px 40px">
+      <mj-column>
+        <mj-text align="center" color="#ffffff" font-size="15px" letter-spacing="3px" padding="0 0 14px">LOUVERA</mj-text>
+        <mj-text align="center" color="#cfd8d2" font-size="12px" padding="0 0 14px">
+          <a href="https://louvera.no/collections/bolgesten-badematter" style="color:#cfd8d2;text-decoration:none">Badematter</a> &nbsp;·&nbsp;
+          <a href="https://louvera.no/products/ultramykt-handkle" style="color:#cfd8d2;text-decoration:none">Håndklær</a> &nbsp;·&nbsp;
+          <a href="https://louvera.no/pages/contact" style="color:#cfd8d2;text-decoration:none">Kontakt</a>
+        </mj-text>
+        <mj-text align="center" color="#9fb0a6" font-size="11px" line-height="1.6">
+          Du får denne e-posten fordi du har meldt deg på nyhetsbrevet fra Louvera.<br />
+          <a href="{{unsubscribe_url}}" style="color:#9fb0a6">Meld deg av</a> · <a href="{{view_in_browser_url}}" style="color:#9fb0a6">Se i nettleser</a><br />© 2026 Louvera AS
+        </mj-text>
+      </mj-column>
+    </mj-section>
+
+  </mj-body>
+</mjml>

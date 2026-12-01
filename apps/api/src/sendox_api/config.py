@@ -93,6 +93,22 @@ class Settings(BaseSettings):
     # set. Without one, nothing downstream of a send is observable.
     ses_configuration_set: str | None = None
 
+    # Platform administration. Comma-separated email addresses that may see
+    # the operator dashboard — every workspace on the installation, and the
+    # shared template library.
+    #
+    # An environment variable rather than a column on `users`, for three
+    # reasons. There is no bootstrap problem: the first admin exists the
+    # moment the variable is set, with no chicken-and-egg about who grants it.
+    # There is nothing to escalate to: an attacker with write access to the
+    # database cannot make themselves an operator, because the list is not in
+    # the database. And revoking is a deploy rather than a migration, which at
+    # this size is the faster of the two.
+    #
+    # It would be the wrong choice for a product with many operators who come
+    # and go. This has one.
+    platform_admins: str = ""
+
     # Tracking (M17). Opens and clicks are measured by our own endpoints
     # rather than SES event publishing: SES reports an open for the account,
     # not for the subscriber, and the product needs to say which contact
@@ -192,6 +208,11 @@ class Settings(BaseSettings):
         """
         base = (self.public_base_url or self.api_base_url).rstrip("/")
         return f"{base}/shopify/callback"
+
+    @property
+    def platform_admin_emails(self) -> set[str]:
+        """Lower-cased, so a capital letter in a login does not lock someone out."""
+        return {email.strip().lower() for email in self.platform_admins.split(",") if email.strip()}
 
     @property
     def tracking_origin(self) -> str:

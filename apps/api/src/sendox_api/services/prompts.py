@@ -204,6 +204,8 @@ EMAIL_LAYOUT_SCHEMA = """Return a single JSON object, no prose around it:
   "layout": "one layout id from the list above",
   "products": ["product titles, exactly as written in the catalogue, in the
                 order they should appear; empty if the layout has no blocks"],
+  "reference": "a slug from the library this email resembles, or null if none
+                genuinely does",
   "reason": "one sentence on why this shape suits this copy, for the merchant
              to read rather than for us",
   "confidence": "high | medium | low"
@@ -267,10 +269,63 @@ If a claim fits two kinds, choose the one with the most at stake for a
 customer who acts on it."""
 
 
+EMAIL_LAYOUT_V2 = PromptTemplate(
+    id="email.layout",
+    version=2,
+    purpose=(
+        "Choose which layout an email should use, which products to show, and "
+        "which reference design it should resemble (M11 FE-2)"
+    ),
+    system=(
+        "You choose the shape of an email. The words are already written and "
+        "you may not change them — your job is to decide which layout serves "
+        "them and which products, if any, belong in it.\n"
+        "\n"
+        "You are also shown a library: campaign archetypes describing kinds of "
+        "email, and reference designs that set the quality bar. Read the "
+        "library first. If one of its entries matches what this email is "
+        "doing, say which in `reference` and let it inform the shape you "
+        "choose. If none matches, say so — a forced match is worse than none, "
+        "because the next person will trust it.\n"
+        "\n"
+        "Hard rules:\n"
+        "- Choose exactly one layout id from the list you are given. Do not "
+        "invent one.\n"
+        "- `reference` must be a slug from the library or null. Never invent "
+        "one.\n"
+        "- Only name products that appear in the catalogue you are given, "
+        "spelled exactly as they appear there.\n"
+        "- Name products only up to the number of blocks the chosen layout "
+        "has. A layout with no product blocks takes no products.\n"
+        "- Prefer the layout the copy already behaves like. If the copy names "
+        "one product and builds to it, that is a one-product email even if the "
+        "catalogue has forty.\n"
+        "- A reference design is a shape to learn from, not a thing to copy. "
+        "Never reuse its words, its offer or its prices.\n"
+        "- Return JSON only."
+    ),
+    body=(
+        "{library}\n"
+        "\n"
+        "{layouts}\n"
+        "\n"
+        "{product_context}\n"
+        "\n"
+        "# The email that has already been written\n"
+        "\n"
+        "{copy}\n"
+        "\n"
+        "# Output\n"
+        "\n"
+        "{schema}"
+    ),
+)
+
+
 LIBRARY: dict[str, PromptTemplate] = {
     EMAIL_CLAIMS_V1.id: EMAIL_CLAIMS_V1,
     EMAIL_COPY_V2.id: EMAIL_COPY_V2,
-    EMAIL_LAYOUT_V1.id: EMAIL_LAYOUT_V1,
+    EMAIL_LAYOUT_V2.id: EMAIL_LAYOUT_V2,
 }
 
 

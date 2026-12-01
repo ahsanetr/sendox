@@ -45,6 +45,7 @@ from sqlalchemy.orm import Session
 
 from sendox_api.clients import claude, mjml
 from sendox_api.config import Settings
+from sendox_api.db import global_session
 from sendox_api.models import (
     EmailRender,
     LayoutChoiceSource,
@@ -61,6 +62,7 @@ from sendox_api.services import (
     prompt_assembly,
     prompts,
     retrieval,
+    templates,
 )
 from sendox_api.services.email_layouts import Copy, EmailLayout, ProductBlock
 
@@ -325,6 +327,16 @@ def parse_choice(text: str) -> dict[str, Any]:
     }
 
 
+def _library_block(settings: Settings) -> str:
+    """The campaign library, or nothing if it cannot be read."""
+    try:
+        with global_session(settings) as session:
+            return templates.as_prompt_block(session)
+    except Exception as exc:  # noqa: BLE001 - a shape chosen blind beats no email
+        log.warning("designer.library_unavailable", error=str(exc))
+        return ""
+
+
 async def choose_layout(
     settings: Settings,
     session: Session,
@@ -351,6 +363,12 @@ async def choose_layout(
         brand_context="",
         retrieved=retrieval.RetrievalResult(query=""),
         brief="",
+        # The library is global, so it reads on whatever session we have —
+        # `email_templates` carries no tenant policy. Failing to read it must
+        # not stop a render: a layout chosen without the library is the
+        # behaviour this had before the library existed, which is worse but
+        # not broken.
+        library=_library_block(settings),
         layouts=email_layouts.as_prompt_block(),
         product_context=catalogue_block(session),
         copy=copy_as_prompt_block(copy, message),

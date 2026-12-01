@@ -161,6 +161,26 @@ def workspace_context(
 Workspace = Annotated[WorkspaceContext, Depends(workspace_context)]
 
 
+def platform_admin(user: CurrentUser, settings: SettingsDep) -> User:
+    """The current user, if they operate this installation.
+
+    404 rather than 403, and the router is left out of the schema: an
+    ordinary merchant should not be able to tell that an operator dashboard
+    exists here, let alone probe it. A refusal that distinguishes "you may
+    not" from "there is nothing here" is a map.
+
+    The list is read from configuration, never from the database — see
+    `Settings.platform_admins` for why.
+    """
+    allowed = settings.platform_admin_emails
+    if not allowed or user.email.lower() not in allowed:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
+    return user
+
+
+PlatformAdmin = Annotated[User, Depends(platform_admin)]
+
+
 def require_role(role: MemberRole) -> object:
     """Dependency factory: `Depends(require_role(MemberRole.ADMIN))`."""
 
@@ -179,6 +199,7 @@ def require_role(role: MemberRole) -> object:
 
 __all__ = [
     "CurrentUser",
+    "PlatformAdmin",
     "SettingsDep",
     "Workspace",
     "WorkspaceContext",

@@ -59,5 +59,23 @@ class EmailTemplate(UUIDPrimaryKey, Timestamps, Base):
     # Ordering in the library. Lower first; ties fall back to name.
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
 
+    # "archetype" — a kind of email, written by us, describing when it works.
+    # "reference" — a real design, exported as an image, setting the bar for
+    # what the Design Agent should be capable of producing.
+    #
+    # They are one table because they answer the same question from two
+    # directions, and the Design Agent reads both: the archetype says what
+    # this email is *for*, the reference shows what good looks like.
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, default="archetype")
+
+    # A full-size export of the design. Served from the web app's public
+    # directory today, which means the images ship with the frontend and come
+    # off a CDN; the column is a URL rather than a path so that moving them to
+    # object storage later changes nothing but the value.
+    image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    # What a designer would point at: the patterns in it worth reusing.
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
     def __repr__(self) -> str:
         return f"<EmailTemplate {self.slug}>"

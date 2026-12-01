@@ -328,36 +328,229 @@ ARCHETYPES: list[dict[str, object]] = [
 ]
 
 
+# Real designs, exported from Figma, that set the quality bar. The Design
+# Agent is shown these before it chooses a layout: the archetypes above say
+# what an email is *for*, these say what good looks like.
+#
+# Descriptions are of the structure, not the copy. What is reusable in a
+# Louvera email is "photo hero with overlaid text and a code button", not the
+# Norwegian for "the perfect gift".
+REFERENCES: list[dict[str, object]] = [
+    {
+        "slug": "louvera-farsdag",
+        "name": "Louvera — Father's Day",
+        "kind": "reference",
+        "position": 200,
+        "layout_id": "product-showcase",
+        "image_url": "/library/louvera-farsdag.png",
+        "goal": "A gift occasion, carried by one strong photograph and a discount code.",
+        "when_to_use": (
+            "A dated occasion where the product is the gift. The hero does the "
+            "selling and the grid answers 'which one'."
+        ),
+        "pitfall": (
+            "The code appears twice, at the top and the bottom. Leave it out of "
+            "the close and the reader has to scroll back up to find it."
+        ),
+        "notes": (
+            "Photo hero with overlaid text and a code button · two-product grid "
+            "with colour swatches · image-left product feature · lifestyle image · "
+            "closing CTA with a code box and a pill button."
+        ),
+        "subject_examples": ["The perfect gift for the man who has everything"],
+        "structure": [
+            "Photo hero, text overlaid, code button",
+            "Two-product grid with swatches and prices",
+            "Image-left feature for a companion product",
+            "Full-width lifestyle photograph",
+            "Closing CTA repeating the code",
+        ],
+    },
+    {
+        "slug": "louvera-black-month",
+        "name": "Louvera — Black Month",
+        "kind": "reference",
+        "position": 210,
+        "layout_id": "product-showcase",
+        "image_url": "/library/louvera-black-month.png",
+        "goal": "A long sale email that stays readable by stacking one product per row.",
+        "when_to_use": (
+            "A sale across a range, where each product needs its own price line "
+            "and the reader is scanning rather than reading."
+        ),
+        "pitfall": (
+            "Discount badges on everything flattens the hierarchy. The badge "
+            "only means something while some products lack one."
+        ),
+        "notes": (
+            "Light hero with headline and a dark CTA bar · single-product cards "
+            "stacked vertically with a -40% badge · swatches · struck-through "
+            "sale price · 'Shop →' text links · closing offer card."
+        ),
+        "subject_examples": ["The biggest sale of the year is underway"],
+        "structure": [
+            "Light hero, headline, dark CTA bar",
+            "Stacked product cards: badge, swatches, old and new price",
+            "Text links rather than buttons between cards",
+            "Closing offer card restating the terms",
+        ],
+    },
+    {
+        "slug": "louvera-vip-password",
+        "name": "Louvera — VIP password",
+        "kind": "reference",
+        "position": 220,
+        "layout_id": "announcement",
+        "image_url": "/library/louvera-vip-password.png",
+        "goal": "Early access, where the content is a code and the steps to use it.",
+        "when_to_use": (
+            "A members-first opening. No products: the offer is the access, and "
+            "showing the range here spends the exclusivity."
+        ),
+        "pitfall": (
+            "Numbered steps that restate the obvious. Three steps earn their "
+            "place only when the mechanism is genuinely unfamiliar."
+        ),
+        "notes": (
+            "Full-bleed photo hero · password box with a large letter-spaced "
+            "code on white · outlined CTA · black section with numbered steps "
+            "①②③ · white CTA on black."
+        ),
+        "subject_examples": ["The shop is open for you"],
+        "structure": [
+            "Full-bleed photo hero with overlaid headline",
+            "White box holding the code, letter-spaced",
+            "Outlined button on the photograph",
+            "Black band with numbered steps",
+            "White button on black",
+        ],
+    },
+    {
+        "slug": "louvera-early-access",
+        "name": "Louvera — Early access",
+        "kind": "reference",
+        "position": 230,
+        "layout_id": "announcement",
+        "image_url": "/library/louvera-early-access.png",
+        "goal": "A letter rather than a layout: plain text doing the work.",
+        "when_to_use": (
+            "When the relationship is the message. A bulleted letter from the "
+            "brand reads as written by a person, which a product grid never does."
+        ),
+        "pitfall": (
+            "Styling the letter. The moment it gets a background colour and a "
+            "card border it stops reading as a letter and becomes a panel."
+        ),
+        "notes": (
+            "Hero with an italic headline over a product photo · plain "
+            "letter-style text block with greeting, bullet list and sign-off · "
+            "pill CTA · dark-green footer."
+        ),
+        "subject_examples": ["You get early access"],
+        "structure": [
+            "Photo hero with an italic headline",
+            "Greeting, short paragraph, bulleted list, sign-off",
+            "Single pill button",
+            "Dark footer",
+        ],
+    },
+    {
+        "slug": "louvera-mix-match",
+        "name": "Louvera — Mix & Match",
+        "kind": "reference",
+        "position": 240,
+        "layout_id": "product-showcase",
+        "image_url": "/library/louvera-mix-match.png",
+        "goal": "A mechanic that needs explaining, then the products it applies to.",
+        "when_to_use": (
+            "Bundle or multi-buy offers, where the reader has to understand the "
+            "rule before any product matters."
+        ),
+        "pitfall": (
+            "Explaining the mechanic after the grid. By then the reader has "
+            "priced one item and decided."
+        ),
+        "notes": (
+            "Promo top bar · hero with an italic offer headline · bundle block "
+            "showing product + product with a '+' · dark-green band with three "
+            "numbered circles · three-product grid with badges · colour-swatch "
+            "strip · dark closing banner with a pill button."
+        ),
+        "subject_examples": ["Buy 2+, save 40%"],
+        "structure": [
+            "Thin promo bar above the logo",
+            "Italic offer headline",
+            "Bundle block: two products joined by a '+'",
+            "Dark band explaining the rule in three numbered circles",
+            "Three-product grid with badges",
+            "Swatch strip, then a dark closing banner",
+        ],
+    },
+    {
+        "slug": "bosant-arkivsalg",
+        "name": "Bosant — Archive sale",
+        "kind": "reference",
+        "position": 250,
+        "layout_id": "product-showcase",
+        "image_url": "/library/bosant-arkivsalg.png",
+        "goal": "A large range made navigable by grouping it into colours.",
+        "when_to_use": (
+            "Clearance across many SKUs that differ mainly by colour. Grouping "
+            "turns a wall of products into four short decisions."
+        ),
+        "pitfall": (
+            "Fine print as an afterthought. An archive sale has conditions, and "
+            "burying them produces support email rather than orders."
+        ),
+        "notes": (
+            "Serif brand voice throughout · hero with serif headline, subtitle, "
+            "dark CTA bar and fine-print disclaimer · colour-grouped sections, "
+            "each a serif colour heading over a 2x2 grid of small cards · icon "
+            "USP row · dark footer with social icons and contact details. The "
+            "serif comes from the brand kit, not from a forked layout."
+        ),
+        "subject_examples": ["Archive sale: up to 60% off"],
+        "structure": [
+            "Serif hero with headline, subtitle, dark CTA bar",
+            "Disclaimer in fine print, directly under the CTA",
+            "One section per colour: heading over a 2x2 card grid",
+            "Icon row of three or four USPs",
+            "Dark footer with social and contact details",
+        ],
+    },
+]
+
+
 def sync(session: Session) -> tuple[int, int]:
-    """Insert what is missing, update what changed. Returns (added, updated).
+    """Insert the archetypes that are missing. Returns (added, 0).
+
+    **Insert-only, never update.** The library is editable from the operator
+    dashboard, so the database is the source of truth once seeded; a sync that
+    rewrote existing rows would silently undo somebody's edits on the next
+    deploy. The constants below are the starting set, not the live copy.
+
+    To take a rewritten archetype from code, delete the row and sync again —
+    an explicit act, which is the right shape for something that discards an
+    edit.
 
     **Must be given an owner session, not an application one.** The app role
     holds SELECT on this table and nothing else, so a `global_session` here
     fails with a permission error — which is the protection working, not a
     bug. Seeding is an administrative act; `make seed-templates` runs it.
-
-    Runs on demand rather than once in a migration: these are editorial rows
-    that get rewritten as the writing improves, and a migration is the wrong
-    home for anything meant to be edited twice.
     """
-    existing = {row.slug: row for row in session.scalars(select(EmailTemplate))}
-    added = updated = 0
+    existing = {row.slug for row in session.scalars(select(EmailTemplate))}
+    added = 0
 
-    for spec in ARCHETYPES:
-        slug = str(spec["slug"])
-        row = existing.get(slug)
-        if row is None:
-            session.add(EmailTemplate(**spec))
-            added += 1
+    for spec in [*ARCHETYPES, *REFERENCES]:
+        if str(spec["slug"]) in existing:
             continue
-        if any(getattr(row, key) != value for key, value in spec.items()):
-            for key, value in spec.items():
-                setattr(row, key, value)
-            updated += 1
+        session.add(EmailTemplate(**spec))
+        added += 1
 
     session.flush()
-    log.info("templates.synced", added=added, updated=updated, total=len(ARCHETYPES))
-    return added, updated
+    total = len(ARCHETYPES) + len(REFERENCES)
+    log.info("templates.synced", added=added, skipped=total - added)
+    return added, 0
 
 
 def catalogue(session: Session) -> list[EmailTemplate]:
@@ -365,3 +558,91 @@ def catalogue(session: Session) -> list[EmailTemplate]:
     return list(
         session.scalars(select(EmailTemplate).order_by(EmailTemplate.position, EmailTemplate.name))
     )
+
+
+EDITABLE = (
+    "name",
+    "goal",
+    "when_to_use",
+    "pitfall",
+    "layout_id",
+    "subject_examples",
+    "structure",
+    "position",
+)
+
+
+def upsert(session: Session, slug: str, fields: dict[str, object]) -> EmailTemplate:
+    """Create or edit one archetype. Owner session required, as for `sync`.
+
+    `slug` is not editable. It is what a URL would carry and what `sync`
+    matches on, so renaming one would both break a link and resurrect the
+    original on the next seed.
+    """
+    row = session.scalars(select(EmailTemplate).where(EmailTemplate.slug == slug)).one_or_none()
+    if row is None:
+        row = EmailTemplate(slug=slug, name=str(fields.get("name") or slug))
+        session.add(row)
+
+    for key in EDITABLE:
+        if key in fields and fields[key] is not None:
+            setattr(row, key, fields[key])
+
+    session.flush()
+    log.info("templates.upserted", slug=slug)
+    return row
+
+
+def remove(session: Session, slug: str) -> bool:
+    """Delete one archetype. `sync` will put it back if it came from code."""
+    row = session.scalars(select(EmailTemplate).where(EmailTemplate.slug == slug)).one_or_none()
+    if row is None:
+        return False
+    session.delete(row)
+    session.flush()
+    log.info("templates.removed", slug=slug)
+    return True
+
+
+def as_prompt_block(session: Session, limit: int = 14) -> str:
+    """The library, written for the agent choosing a shape.
+
+    Archetypes first, then the reference designs, because the question "what
+    kind of email is this" comes before "what should it look like" — and an
+    agent that reads the references first starts matching photographs to copy
+    that may not want a photograph.
+
+    Images are named but not sent. The model is choosing between three MJML
+    layouts, not reproducing a Figma export, and a megabyte of PNG per call
+    would buy nothing the written structure does not already carry. What the
+    reference contributes is its anatomy: "dark band explaining the rule in
+    three numbered circles" is the reusable part, not the pixels.
+    """
+    rows = catalogue(session)[:limit]
+    if not rows:
+        return ""
+
+    archetypes = [r for r in rows if r.kind != "reference"]
+    references = [r for r in rows if r.kind == "reference"]
+    lines = ["# The campaign library", ""]
+
+    if archetypes:
+        lines += ["## Kinds of email", ""]
+        for row in archetypes:
+            lines += [
+                f"**{row.slug}** — {row.name}. {row.goal}",
+                f"  Works when: {row.when_to_use}",
+                "",
+            ]
+
+    if references:
+        lines += ["## Reference designs (the quality bar)", ""]
+        for row in references:
+            lines += [
+                f"**{row.slug}** — {row.name}. Suits the `{row.layout_id}` layout.",
+                f"  Anatomy: {row.notes}" if row.notes else "",
+                f"  Watch for: {row.pitfall}" if row.pitfall else "",
+                "",
+            ]
+
+    return "\n".join(line for line in lines if line is not None).strip()

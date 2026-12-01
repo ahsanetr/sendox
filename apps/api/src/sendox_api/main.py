@@ -18,6 +18,7 @@ from sendox_api.config import Settings, get_settings
 from sendox_api.dependencies import local_only
 from sendox_api.logging_setup import configure_logging
 from sendox_api.routers import (
+    admin,
     auth,
     brand,
     dev,
@@ -103,6 +104,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(messages.router)
     app.include_router(sending.router)
     app.include_router(sandbox.router)
+    app.include_router(admin.router)
     # Hit by mail clients, not by the web app. Root-level and unversioned:
     # these URLs live inside emails for years.
     app.include_router(tracking.router)
