@@ -8,8 +8,14 @@ from celery import Celery
 from celery.schedules import crontab
 
 from sendox_api.config import get_settings
+from sendox_api.services import freshness
 
 settings = get_settings()
+
+# A worker holding modules from before a fix is the single most common way
+# a change here appears not to have worked. It says so in its own log, at
+# startup, where somebody debugging it is already looking.
+freshness.warn_if_stale()
 
 celery_app = Celery(
     "sendox",
