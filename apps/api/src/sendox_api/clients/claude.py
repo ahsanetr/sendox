@@ -23,6 +23,11 @@ REQUEST_TIMEOUT_SECONDS = 60.0
 # reads as the model being unavailable rather than as the clock being wrong.
 VISION_TIMEOUT_SECONDS = 300.0
 
+# Roughly how long a thousand output tokens takes, with room to spare. The
+# timeout is derived from `max_tokens` rather than fixed, because the whole
+# point of asking for sixteen thousand tokens is that the answer is long.
+SECONDS_PER_THOUSAND_TOKENS = 20.0
+
 # Thinking tokens count against max_tokens, so a tight ceiling truncates the
 # answer rather than merely shortening it.
 DEFAULT_MAX_TOKENS = 16000
@@ -81,7 +86,12 @@ async def complete(
     the failure looks like the model ignoring you.
     """
     looking = [*([image] if image is not None else []), *(images or [])]
-    client = _client(settings, VISION_TIMEOUT_SECONDS if looking else REQUEST_TIMEOUT_SECONDS)
+    # Scaled to the work asked for, not a flat ceiling. A structured plan of
+    # four thousand tokens takes minutes to write, and sixty seconds killed
+    # one — the SDK then retried it twice, so the caller waited 239 seconds
+    # to be told the request timed out.
+    budget = max(REQUEST_TIMEOUT_SECONDS, max_tokens / 1000 * SECONDS_PER_THOUSAND_TOKENS)
+    client = _client(settings, VISION_TIMEOUT_SECONDS if looking else budget)
 
     # Images, when there are any, go before the text. The model reads in
     # order, and a question asked before the thing it is about produces an

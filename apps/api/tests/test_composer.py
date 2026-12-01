@@ -77,9 +77,23 @@ def test_two_entries_with_nothing_in_common_score_zero() -> None:
 
 
 def plan_of(*blocks: str) -> DesignPlan:
+    """A plan drawing on two references, so only the rule under test fires.
+
+    `check` enforces two things — similarity, and the floor of two
+    references — and a fixture that trips the second tells you nothing
+    about the first.
+    """
+    sources = ["ref-one", "ref-two"]
     return DesignPlan(
         idea="a plan",
-        sections=[{"block": block, "purpose": "because"} for block in blocks],  # type: ignore[arg-type]
+        sections=[  # type: ignore[arg-type]
+            {
+                "block": block,
+                "purpose": "because",
+                "borrowed_from": {"reference": sources[index % len(sources)]},
+            }
+            for index, block in enumerate(blocks)
+        ],
     )
 
 
@@ -468,3 +482,88 @@ def test_nested_groups_supplied_as_props_assemble() -> None:
     )
     spec = composer.to_spec(design, {}, kit(), product_ids={})
     assert [group.heading for group in spec.sections[0].groups] == ["Black", "Red"]  # type: ignore[union-attr]
+
+
+# ------------------------------------------- the two-reference floor
+
+
+def test_a_plan_leaning_on_one_reference_is_refused() -> None:
+    """The floor is two, because borrowing from one is copying it with extra
+    steps. The rule lived only in the prompt while `MIN_REFERENCES` sat
+    unread, so a plan could fall below it silently."""
+    design = DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {"block": "logo_header", "purpose": "p", "borrowed_from": {"reference": "only-one"}},
+            {"block": "hero_overlay", "purpose": "p", "borrowed_from": {"reference": "only-one"}},
+            {"block": "footer", "purpose": "p"},
+        ],
+    )
+    with pytest.raises(plan_module.TooFewReferences) as caught:
+        plan_module.check(design, REFERENCES)
+    assert "only-one" in str(caught.value)
+    # Actionable, like the similarity rejection: say what to do next.
+    assert "at least one more" in str(caught.value)
+
+
+def test_one_reference_is_allowed_when_the_plan_argues_for_it() -> None:
+    """Not absolute. A design may stay with one source if it says why."""
+    design = DesignPlan(
+        idea="idea",
+        single_reference_reason="This is a password email and only one reference has a code box.",
+        sections=[  # type: ignore[arg-type]
+            {"block": "logo_header", "purpose": "p", "borrowed_from": {"reference": "only-one"}},
+            {"block": "code_box", "purpose": "p", "borrowed_from": {"reference": "only-one"}},
+            {"block": "footer", "purpose": "p"},
+        ],
+    )
+    plan_module.check(design, REFERENCES)
+
+
+def test_a_wholly_original_plan_is_not_refused_for_citing_nobody() -> None:
+    """A plan that attributes nothing has not broken the borrowing rule —
+    it has designed something, which is the point."""
+    design = DesignPlan(
+        idea="idea",
+        single_reference_reason="Nothing in the library fits a plain service notice.",
+        sections=[  # type: ignore[arg-type]
+            {"block": "logo_header", "purpose": "p"},
+            {"block": "letter_text", "purpose": "p"},
+            {"block": "footer", "purpose": "p"},
+        ],
+    )
+    plan_module.check(design, REFERENCES)
+
+
+# -------------------------------------- what a reference actually shows
+
+
+def test_a_reference_shows_its_structure_not_its_words() -> None:
+    """The spec was loaded and then thrown away — the model only ever saw a
+    list of block names. How a reference *used* a block is the reusable
+    part; its copy belongs to the other brand and must not be."""
+    sketch = composer._spec_sketch(REFERENCES["louvera-farsdag"])
+
+    assert '"block": "hero_overlay"' in sketch
+    assert '"align": "bottom"' in sketch, "how the block was configured"
+    assert '"writes"' in sketch, "which slots it filled"
+    # None of Louvera's actual copy.
+    assert "Farsdag" not in sketch
+    assert "bademat" not in sketch.lower()
+
+
+def test_the_moodboard_text_carries_the_sketch() -> None:
+    from sendox_api.design.inspiration import Inspiration
+
+    text = composer.library_block(
+        [
+            Inspiration(
+                slug="louvera-farsdag",
+                name="Father's Day",
+                description="A gift email.",
+                spec=REFERENCES["louvera-farsdag"],
+            )
+        ]
+    )
+    assert "Picture 1" in text
+    assert '"block": "hero_overlay"' in text

@@ -467,14 +467,27 @@ def darken(data: bytes, area: str = "bottom") -> bytes | None:
 
 
 async def darkened_url(
-    settings: Settings, session: Session, asset: BrandAsset, origin: str
+    settings: Settings,
+    session: Session,
+    asset: BrandAsset,
+    origin: str,
+    area: str = "bottom",
 ) -> str | None:
     """The darkened copy's URL, made and cached on first use.
 
-    Keyed by the image's own bytes, so two products sharing a photograph
-    share the copy and a re-crawl never makes it twice.
+    `area` is where the *type* goes, which the caller knows and this does
+    not. Choosing it here from the image's own luminance was the bug: a
+    photograph whose bottom was brighter than its top had its top darkened,
+    while `hero_overlay` sets its words at the bottom by default — so the
+    gradient landed everywhere except under the headline, and the headline
+    stayed white on white.
+
+    Keyed by the bytes and the area, so two products sharing a photograph
+    share the copy, a re-crawl never makes it twice, and a hero that needs
+    the other end darkened gets its own.
     """
-    if asset.darkened_url:
+    wanted = area if area in ("top", "bottom") else "bottom"
+    if asset.darkened_url and (asset.meta or {}).get("darkened_area") == wanted:
         return asset.darkened_url
 
     async with httpx.AsyncClient(
@@ -484,21 +497,18 @@ async def darkened_url(
     if data is None:
         return None
 
-    # Bottom unless the picture's own bottom is its brightest third, in
-    # which case the top is the lesser evil.
-    area = "top" if asset.luminance_bottom > asset.luminance_top else "bottom"
-    shaded = darken(data, area)
+    shaded = darken(data, wanted)
     if shaded is None:
         return None
 
     directory = settings_dir(settings)
-    name = f"{asset.sha256[:24]}-{area}.jpg"
+    name = f"{asset.sha256[:24]}-{wanted}.jpg"
     (directory / name).write_bytes(shaded)
 
     asset.darkened_url = f"{origin}/assets/{name}"
-    asset.meta = {**(asset.meta or {}), "darkened_area": area}
+    asset.meta = {**(asset.meta or {}), "darkened_area": wanted}
     session.flush()
-    log.info("assets.darkened", sha=asset.sha256[:12], area=area, bytes=len(shaded))
+    log.info("assets.darkened", sha=asset.sha256[:12], area=wanted, bytes=len(shaded))
     return asset.darkened_url
 
 

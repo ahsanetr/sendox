@@ -626,7 +626,10 @@ async def make_heroes_readable(
         asset = by_url.get(current)
         if asset is None or not assets.needs_darkening(asset):
             continue
-        replacement = await assets.darkened_url(settings, session, asset, origin)
+        # Where the words go, which only the section knows. `hero_overlay`
+        # defaults to the bottom.
+        area = str(getattr(section, "align", "bottom") or "bottom")
+        replacement = await assets.darkened_url(settings, session, asset, origin, area)
         if replacement:
             section.image_url = replacement
             log.info(

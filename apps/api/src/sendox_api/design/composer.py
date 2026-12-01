@@ -48,7 +48,7 @@ from sendox_api.config import Settings
 from sendox_api.design import plan as plan_module
 from sendox_api.design.inspiration import Candidate, Inspiration, gather
 from sendox_api.design.kit import BrandKit
-from sendox_api.design.plan import DesignPlan, TooClose
+from sendox_api.design.plan import DesignPlan, TooClose, TooFewReferences
 from sendox_api.design.references import REFERENCES
 from sendox_api.design.spec import EmailSpec, Section
 from sendox_api.models import PromptLog
@@ -364,6 +364,38 @@ def images_block(images: dict[str, str], pool: list[Any] | None = None) -> str:
     return "\n".join(lines)
 
 
+# How much of a reference's spec to show. Enough to see how a block was
+# used; not so much that six of them crowd out the brief.
+SKETCH_FIELDS = ("block", "align", "style", "on_dark", "pill", "badge", "joiner", "image_side")
+
+
+def _spec_sketch(spec: EmailSpec) -> str:
+    """A reference's structure, with its copy stripped out.
+
+    The words are the other brand's and must not be reused, so they are
+    dropped and only the shape is kept — which is the part that is
+    reusable, and the part the prompt is asking the model to learn from.
+    """
+    import json
+
+    sections: list[dict[str, Any]] = []
+    for section in spec.sections:
+        dumped = section.model_dump()
+        kept = {k: v for k, v in dumped.items() if k in SKETCH_FIELDS and v not in ("", None)}
+        # Which slots the reference filled, without their contents.
+        wrote = [
+            k
+            for k, v in dumped.items()
+            if k not in SKETCH_FIELDS and isinstance(v, str) and v.strip()
+        ]
+        if wrote:
+            kept["writes"] = wrote
+        if dumped.get("products"):
+            kept["products"] = len(dumped["products"])
+        sections.append(kept)
+    return json.dumps(sections, indent=None, ensure_ascii=False)
+
+
 def library_block(inspirations: list[Inspiration]) -> str:
     """The moodboard, in words, in the order the pictures were attached.
 
@@ -382,9 +414,15 @@ def library_block(inspirations: list[Inspiration]) -> str:
         if item.description:
             lines.append(item.description)
         if item.spec is not None:
-            lines.append(
-                "Built from: " + " → ".join(section.block for section in item.spec.sections)
-            )
+            # The spec itself, not only the sequence of block names. How a
+            # reference used a block — what it put in the eyebrow, whether
+            # the hero's words sit top or bottom, which section carries the
+            # code — is most of what makes it worth looking at, and it was
+            # being loaded and then thrown away.
+            lines.append("Built from:")
+            lines.append("```json")
+            lines.append(_spec_sketch(item.spec))
+            lines.append("```")
         lines.append("")
     return "\n".join(lines)
 
@@ -904,6 +942,16 @@ async def compose(
                 tenant=str(tenant_id),
                 reference=exc.slug,
                 similarity=exc.score,
+                attempt=attempt,
+            )
+            continue
+        except TooFewReferences as exc:
+            rejected.append(str(exc))
+            correction = f"# Your previous attempt was rejected\n\n{exc}"
+            log.info(
+                "composer.too_few_references",
+                tenant=str(tenant_id),
+                used=exc.used,
                 attempt=attempt,
             )
             continue

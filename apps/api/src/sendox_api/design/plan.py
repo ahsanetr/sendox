@@ -153,6 +153,27 @@ def closest_reference(plan: DesignPlan, references: dict[str, EmailSpec]) -> tup
     return best_slug, round(best_score, 3)
 
 
+class TooFewReferences(ValueError):
+    """The plan leaned on one reference, without saying why.
+
+    The floor is two because borrowing from one is copying it with extra
+    steps. It is not absolute — a plan may fall below it by arguing the
+    case in `single_reference_reason` — but it may not fall below it
+    silently, which is what happened while this rule lived only in the
+    prompt and `MIN_REFERENCES` sat unread.
+    """
+
+    def __init__(self, used: list[str]) -> None:
+        self.used = used
+        named = ", ".join(f"`{slug}`" for slug in used) or "none"
+        super().__init__(
+            f"this design draws on {len(used)} reference ({named}). Take a "
+            f"structural idea from at least one more, or set "
+            f"`single_reference_reason` to say why this brief is better served "
+            f"by staying with one."
+        )
+
+
 class TooClose(ValueError):
     """The plan reproduced one reference instead of synthesising several."""
 
@@ -169,7 +190,16 @@ class TooClose(ValueError):
 
 
 def check(plan: DesignPlan, references: dict[str, EmailSpec]) -> None:
-    """Raise if the plan is one reference wearing different words."""
+    """Raise if the plan is one reference wearing different words.
+
+    Two tests, because they catch different failures. Similarity catches a
+    plan that reproduced a shape; the reference count catches one that drew
+    on a single source but rearranged it enough to pass.
+    """
     slug, score = closest_reference(plan, references)
     if score > TOO_SIMILAR:
         raise TooClose(slug, score)
+
+    used = plan.references
+    if len(used) < MIN_REFERENCES and not plan.single_reference_reason.strip():
+        raise TooFewReferences(used)
