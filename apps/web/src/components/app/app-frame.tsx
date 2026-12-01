@@ -31,7 +31,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
   // examiner — and the API behind `loading` is a laptop on a tunnel. Waiting
   // on it would show them "Loading…" for as long as the fetch takes to fail,
   // which is precisely when the page matters most.
-  if (pathname === "/progress") {
+  if (pathname === "/progress" || pathname.startsWith("/account")) {
     return <>{children}</>;
   }
 

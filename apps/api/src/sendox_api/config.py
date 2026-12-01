@@ -79,7 +79,10 @@ class Settings(BaseSettings):
     smtp_username: str | None = None
     smtp_password: str | None = None
     smtp_use_tls: bool = False
-    mail_from: str = "Sendox <no-reply@sendox.local>"
+    # Must be on a domain verified in SES, which `.local` can never be. The
+    # old default silently guaranteed every transactional email was rejected
+    # the moment this stopped going to a local Mailpit.
+    mail_from: str = "Sendox <no-reply@sendox.online>"
 
     # AWS and SES (phase 1.10). Credentials are read from the environment
     # rather than the ambient boto3 chain on purpose: a worker that silently

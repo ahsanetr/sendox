@@ -1177,3 +1177,27 @@ export async function uploadTemplateImage(slug: string, file: File) {
   }
   return body as { slug: string; image_url: string; bytes: number };
 }
+
+/** Ask for a password-reset link. Answers identically whether or not the
+ *  address exists, so this endpoint cannot be used to discover who has an
+ *  account. */
+export const forgotPassword = (email: string) =>
+  request<{ sent: boolean; dev_reset_token?: string | null }>(
+    "/auth/forgot-password",
+    {
+      method: "POST",
+      body: JSON.stringify({ email, password: "" }),
+    },
+  );
+
+export const resetPassword = (token: string, password: string) =>
+  request<{ reset: boolean }>("/auth/reset-password", {
+    method: "POST",
+    body: JSON.stringify({ token, password }),
+  });
+
+export const resendVerification = (email: string) =>
+  request<{ sent: boolean; dev_verification_token?: string | null }>(
+    "/auth/resend-verification",
+    { method: "POST", body: JSON.stringify({ email, password: "" }) },
+  );

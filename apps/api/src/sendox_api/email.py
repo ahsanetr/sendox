@@ -1,11 +1,22 @@
-"""Transactional email.
+"""Transactional email — verification links, password resets.
 
-Plain SMTP, which Mailpit answers locally and Amazon SES answers in production
-(SES speaks SMTP, so the send path does not change when phase 1.10 points this at
-SES and adds domain authentication).
+**Two transports, and the choice is made by what is configured.** When AWS
+credentials are present this goes through the SES API, the same path campaign
+email already takes; otherwise it falls back to SMTP, which Mailpit answers
+in a Docker stack.
 
-Sending happens in a worker, never in a request: a slow mail server must not slow
-down a signup.
+That fallback used to be the only path, and on a machine running the native
+stack it pointed at a port with nothing behind it. Every verification email
+this installation has ever tried to send failed with a connection refused
+that only appeared in a worker log — so signup looked like it worked and the
+link never arrived. The SES client was sitting right there, already sending
+campaigns successfully through a verified domain.
+
+**`mail_from` must be on a verified domain.** SES rejects anything else, and
+it is the one piece of configuration this needs that SMTP did not.
+
+Sending happens in a worker, never in a request: a slow mail server must not
+slow down a signup.
 """
 
 import smtplib
@@ -15,6 +26,7 @@ from email.message import EmailMessage
 
 import structlog
 
+from sendox_api.clients import ses
 from sendox_api.config import Settings
 
 log = structlog.get_logger(__name__)
@@ -28,6 +40,35 @@ class Outgoing:
 
 
 def send(settings: Settings, message: Outgoing) -> None:
+    """Deliver one message, by whichever transport is configured."""
+    if ses.is_configured(settings):
+        _send_via_ses(settings, message)
+        return
+    _send_via_smtp(settings, message)
+
+
+def _send_via_ses(settings: Settings, message: Outgoing) -> None:
+    """The same client campaigns use.
+
+    A plain-text body with a minimal HTML part, because these are links to
+    click rather than anything to look at — and an HTML-only transactional
+    email is one a text client cannot act on.
+    """
+    html = '<html><body><pre style="font:14px/1.5 sans-serif">{}</pre></body></html>'.format(
+        message.text.replace("&", "&amp;").replace("<", "&lt;")
+    )
+    identifier = ses.send(
+        settings,
+        sender=settings.mail_from,
+        to=message.to,
+        subject=message.subject,
+        html=html,
+        text=message.text,
+    )
+    log.info("email.sent", to=message.to, subject=message.subject, transport="ses", id=identifier)
+
+
+def _send_via_smtp(settings: Settings, message: Outgoing) -> None:
     email = EmailMessage()
     email["From"] = settings.mail_from
     email["To"] = message.to
@@ -42,7 +83,7 @@ def send(settings: Settings, message: Outgoing) -> None:
             server.login(settings.smtp_username, settings.smtp_password)
         server.send_message(email)
 
-    log.info("email.sent", to=message.to, subject=message.subject)
+    log.info("email.sent", to=message.to, subject=message.subject, transport="smtp")
 
 
 def verification_email(settings: Settings, to: str, token: str) -> Outgoing:

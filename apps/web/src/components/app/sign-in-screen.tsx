@@ -4,10 +4,10 @@ import { Check, MailCheck, Send } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
-import { login, register, verifyEmail } from "@/lib/api";
+import { forgotPassword, login, register, verifyEmail } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
-type Mode = "signin" | "signup";
+type Mode = "signin" | "signup" | "forgot";
 
 /** The first screen, as the approved design draws it: an indigo field making
  *  the argument, and a white column holding the form.
@@ -26,6 +26,7 @@ export function SignInScreen() {
   const [pendingToken, setPendingToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resetSent, setResetSent] = useState(false);
 
   async function submit() {
     setBusy(true);
@@ -39,6 +40,12 @@ export function SignInScreen() {
           workspace_name: workspaceName || undefined,
         });
         setPendingToken(created.dev_verification_token);
+      } else if (mode === "forgot") {
+        await forgotPassword(email);
+        // The endpoint answers identically whether or not the address exists,
+        // so this says "if" rather than "we have sent". Claiming otherwise
+        // would be a lie that also leaks who has an account.
+        setResetSent(true);
       } else {
         await login(email, password);
         refresh();
@@ -68,6 +75,7 @@ export function SignInScreen() {
     setMode(next);
     setPendingToken(null);
     setError(null);
+    setResetSent(false);
   }
 
   return (
@@ -140,7 +148,7 @@ export function SignInScreen() {
         className="flex flex-[1_1_30rem] items-center justify-center px-6 py-12 sm:px-12"
       >
         <div className="flex w-full max-w-[25rem] flex-col gap-[1.375rem]">
-          {!pendingToken && (
+          {!pendingToken && mode !== "forgot" && (
             <div
               role="tablist"
               aria-label="Account"
@@ -213,12 +221,18 @@ export function SignInScreen() {
             >
               <div className="flex flex-col gap-1">
                 <h2 className="text-2xl font-bold tracking-[-0.02em]">
-                  {mode === "signup" ? "Create your account" : "Welcome back"}
+                  {mode === "signup"
+                    ? "Create your account"
+                    : mode === "forgot"
+                      ? "Reset your password"
+                      : "Welcome back"}
                 </h2>
                 <p className="text-muted-foreground">
                   {mode === "signup"
                     ? "Connect your Shopify store in the next step"
-                    : "Sign in to your workspace"}
+                    : mode === "forgot"
+                      ? "We will email you a link to choose a new one."
+                      : "Sign in to your workspace"}
                 </p>
               </div>
 
@@ -249,27 +263,29 @@ export function SignInScreen() {
                 />
               </Labelled>
 
-              <Labelled
-                label="Password"
-                htmlFor="signin-password"
-                hint={
-                  mode === "signup"
-                    ? "At least 10 characters, mixed case, with a digit"
-                    : undefined
-                }
-              >
-                <input
-                  id="signin-password"
-                  type="password"
-                  required
-                  autoComplete={
-                    mode === "signup" ? "new-password" : "current-password"
+              {mode !== "forgot" && (
+                <Labelled
+                  label="Password"
+                  htmlFor="signin-password"
+                  hint={
+                    mode === "signup"
+                      ? "At least 10 characters, mixed case, with a digit"
+                      : undefined
                   }
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  className={FIELD}
-                />
-              </Labelled>
+                >
+                  <input
+                    id="signin-password"
+                    type="password"
+                    required
+                    autoComplete={
+                      mode === "signup" ? "new-password" : "current-password"
+                    }
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    className={FIELD}
+                  />
+                </Labelled>
+              )}
 
               {mode === "signup" && (
                 <Labelled
@@ -287,6 +303,13 @@ export function SignInScreen() {
                 </Labelled>
               )}
 
+              {resetSent && (
+                <p className="rounded-lg bg-primary-soft px-3.5 py-2.5 text-[0.8125rem] text-pretty text-primary-soft-foreground">
+                  If that address has an account, a reset link is on its way.
+                  Check your inbox, and your spam folder.
+                </p>
+              )}
+
               <button
                 type="submit"
                 disabled={busy}
@@ -296,7 +319,21 @@ export function SignInScreen() {
                   ? "Working…"
                   : mode === "signup"
                     ? "Create account"
-                    : "Sign in"}
+                    : mode === "forgot"
+                      ? "Email me a link"
+                      : "Sign in"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  switchTo(mode === "forgot" ? "signin" : "forgot")
+                }
+                className="cursor-pointer text-[0.8125rem] text-subtle-foreground underline underline-offset-2 transition-colors hover:text-foreground"
+              >
+                {mode === "forgot"
+                  ? "Back to sign in"
+                  : "Forgot your password?"}
               </button>
             </form>
           )}
