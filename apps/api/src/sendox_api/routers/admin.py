@@ -10,10 +10,13 @@ the template library needs an owner session, because the app role holds
 SELECT on that table and nothing else — which is the protection working.
 """
 
+import re
 import uuid
-from typing import Any
+from pathlib import Path
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from sendox_api.db import get_sessionmaker, global_session
@@ -141,3 +144,82 @@ async def remove_template(
 
 
 __all__ = ["router"]
+
+
+# What a browser will actually render, and what we are willing to serve back.
+# An allowlist rather than a blocklist: the question is "is this an image we
+# chose to support", not "is this one of the dangerous things we thought of".
+IMAGE_TYPES = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
+
+
+def _library_dir(settings: SettingsDep) -> Path:
+    directory = Path(settings.library_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+@router.post("/templates/{slug}/image", summary="Upload the design for one entry")
+async def upload_image(
+    slug: str,
+    file: Annotated[UploadFile, File()],
+    operator: PlatformAdmin,
+    settings: SettingsDep,
+) -> dict[str, Any]:
+    """Store an image and point the template at it.
+
+    The filename on disk is derived from the slug, never from what the browser
+    sent: an uploaded name is attacker-controlled and `../../etc/passwd` is a
+    filename. The slug has already been through the URL router, and is checked
+    again here because a guarantee that lives somewhere else is not one.
+    """
+    del operator
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,78}", slug):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="bad slug")
+
+    suffix = IMAGE_TYPES.get(file.content_type or "")
+    if suffix is None:
+        raise HTTPException(
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"upload a PNG, JPEG, WebP or GIF — not {file.content_type!r}",
+        )
+
+    body = await file.read(MAX_IMAGE_BYTES + 1)
+    if len(body) > MAX_IMAGE_BYTES:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"images must be under {MAX_IMAGE_BYTES // (1024 * 1024)}MB",
+        )
+    if not body:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="the file was empty")
+
+    path = _library_dir(settings) / f"{slug}{suffix}"
+    path.write_bytes(body)
+
+    url = f"{settings.tracking_origin}/library/{path.name}"
+    with get_sessionmaker(settings)() as owner:
+        templates.upsert(owner, slug, {"image_url": url})
+        owner.commit()
+
+    return {"slug": slug, "image_url": url, "bytes": len(body)}
+
+
+@router.get("/library/{filename}", summary="Serve an uploaded design", include_in_schema=False)
+async def serve_image(filename: str, settings: SettingsDep) -> FileResponse:
+    """Public, because these are referenced from an `<img>` in the library.
+
+    The name is matched against a pattern rather than joined and hoped for:
+    `..` in a path segment is how a file server becomes a filesystem browser.
+    """
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,78}\.(png|jpg|webp|gif)", filename):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+    path = _library_dir(settings) / filename
+    if not path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
+    return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})

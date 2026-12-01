@@ -1,0 +1,277 @@
+"use client";
+
+import { ShieldAlert, Trash2, Upload } from "lucide-react";
+import { useRef, useState } from "react";
+
+import {
+  deleteAdminTenant,
+  getAdminTemplates,
+  getAdminTenants,
+  uploadTemplateImage,
+  type AdminTemplate,
+  type AdminTenant,
+} from "@/lib/api";
+import { useSession } from "@/lib/session";
+import { usePolledResource } from "@/lib/use-polled-resource";
+import { PageHeader } from "@/components/app/page-header";
+import { Button, EmptyState, Pill, Section } from "@/components/app/primitives";
+
+/** The operator's view: every workspace on this installation, and the library.
+ *
+ *  Access is decided by the API, which answers 404 to anyone not on the
+ *  configured allowlist. This page asks and reports what it is told rather
+ *  than deciding for itself — a client-side check is a convenience for the
+ *  person who passes it, never a control on the person who does not.
+ */
+export default function AdminPage() {
+  const { me } = useSession();
+  const [error, setError] = useState<string | null>(null);
+
+  // One fetch for both halves, through the app's polling hook rather than a
+  // hand-rolled effect: the React Compiler rejects setState in an effect
+  // body, and this is the same loading contract every other screen uses.
+  const {
+    data,
+    error: denied,
+    refresh,
+  } = usePolledResource(
+    async () => {
+      const [workspaces, library] = await Promise.all([
+        getAdminTenants(),
+        getAdminTemplates(),
+      ]);
+      return { ...workspaces, templates: library.templates };
+    },
+    undefined,
+    [],
+  );
+
+  const tenants = data?.tenants ?? null;
+  const templates = data?.templates ?? [];
+  const totals = data?.totals ?? null;
+
+  if (denied) {
+    return (
+      <>
+        <PageHeader
+          title="Operator"
+          description="Not available on this account."
+        />
+        <Section>
+          <EmptyState
+            icon={ShieldAlert}
+            headline="Nothing here"
+            body="This dashboard is limited to the addresses in PLATFORM_ADMINS. Signed in as a different account, or the list is empty."
+          />
+        </Section>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader
+        title="Operator"
+        description={`Every workspace on this installation, and the shared library. Signed in as ${me?.user.email ?? ""}.`}
+      />
+
+      <Section title="Workspaces" tone="teal">
+        {totals && (
+          <p className="mb-3 text-[0.8125rem] text-muted-foreground">
+            <span className="tabular font-semibold text-foreground">
+              {totals.workspaces}
+            </span>{" "}
+            workspaces · <span className="tabular">{totals.sandbox}</span>{" "}
+            sandbox · <span className="tabular">{totals.contacts}</span>{" "}
+            contacts · <span className="tabular">{totals.sends}</span> sends
+          </p>
+        )}
+        {error && (
+          <p className="mb-3 rounded-lg bg-destructive-soft px-3.5 py-2.5 text-[0.8125rem] text-destructive-soft-foreground">
+            {error}
+          </p>
+        )}
+        {tenants === null ? (
+          <p className="text-sm text-muted-foreground">
+            Reading every workspace…
+          </p>
+        ) : (
+          <ul className="flex flex-col divide-y divide-border">
+            {tenants.map((tenant) => (
+              <TenantRow
+                key={tenant.id}
+                tenant={tenant}
+                onDeleted={refresh}
+                onError={setError}
+              />
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      <Section title="Campaign library" tone="authored">
+        <p className="mb-3 text-[0.8125rem] text-muted-foreground text-pretty">
+          Shared by every workspace, and read by the Design Agent before it
+          chooses a layout. Edits here survive a deploy — seeding only inserts
+          entries that are missing.
+        </p>
+        <ul className="grid gap-3 lg:grid-cols-2">
+          {templates.map((template) => (
+            <TemplateRow
+              key={template.slug}
+              template={template}
+              onChanged={refresh}
+            />
+          ))}
+        </ul>
+      </Section>
+    </>
+  );
+}
+
+function TenantRow({
+  tenant,
+  onDeleted,
+  onError,
+}: {
+  tenant: AdminTenant;
+  onDeleted: () => void;
+  onError: (message: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
+
+  async function remove() {
+    setBusy(true);
+    try {
+      await deleteAdminTenant(tenant.id);
+      onDeleted();
+    } catch (cause) {
+      onError(cause instanceof Error ? cause.message : String(cause));
+      setBusy(false);
+    }
+  }
+
+  const counts = Object.entries(tenant.counts).filter(([, value]) => value > 0);
+
+  return (
+    <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2.5">
+      <span className="font-medium">{tenant.name}</span>
+      {tenant.sandbox && <Pill tone="authored">sandbox</Pill>}
+      <span className="text-xs text-muted-foreground">
+        {tenant.owners.join(", ") || "no owner"}
+      </span>
+      <span className="tabular ml-auto text-xs text-muted-foreground">
+        {counts.length === 0
+          ? "empty"
+          : counts
+              .map(([key, value]) => `${value} ${key.replace("_", " ")}`)
+              .join(" · ")}
+      </span>
+      {asking ? (
+        <span className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void remove()}
+            disabled={busy}
+            className="cursor-pointer rounded-md bg-destructive-soft px-2.5 py-1 text-xs font-semibold text-destructive-soft-foreground disabled:opacity-50"
+          >
+            {busy ? "Deleting…" : "Confirm"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setAsking(false)}
+            className="cursor-pointer text-xs text-muted-foreground hover:text-foreground"
+          >
+            Cancel
+          </button>
+        </span>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setAsking(true)}
+          aria-label={`Delete ${tenant.name}`}
+          className="cursor-pointer rounded-md p-1 text-muted-foreground transition-colors hover:text-destructive"
+        >
+          <Trash2 className="size-4" />
+        </button>
+      )}
+    </li>
+  );
+}
+
+function TemplateRow({
+  template,
+  onChanged,
+}: {
+  template: AdminTemplate;
+  onChanged: () => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function upload(file: File | undefined) {
+    if (!file) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await uploadTemplateImage(template.slug, file);
+      onChanged();
+    } catch (cause) {
+      setProblem(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <li className="panel flex gap-3 rounded-xl p-3">
+      <span className="h-20 w-14 shrink-0 overflow-hidden rounded-md bg-surface-sunken">
+        {template.image_url && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={template.image_url}
+            alt=""
+            className="h-full w-full object-cover object-top"
+          />
+        )}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="truncate font-medium">{template.name}</span>
+          <Pill tone={template.kind === "reference" ? "teal" : "neutral"}>
+            {template.kind}
+          </Pill>
+        </div>
+        <p className="line-clamp-2 text-[0.8125rem] text-muted-foreground text-pretty">
+          {template.notes || template.goal}
+        </p>
+        {problem && (
+          <p className="text-xs text-destructive-soft-foreground">{problem}</p>
+        )}
+        <div className="mt-auto">
+          <input
+            ref={input}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            className="hidden"
+            onChange={(event) => void upload(event.target.files?.[0])}
+          />
+          <Button
+            variant="quiet"
+            onClick={() => input.current?.click()}
+            disabled={busy}
+          >
+            <Upload className="mr-1.5 size-3.5" aria-hidden />
+            {busy
+              ? "Uploading…"
+              : template.image_url
+                ? "Replace design"
+                : "Upload design"}
+          </Button>
+        </div>
+      </div>
+    </li>
+  );
+}

@@ -93,6 +93,12 @@ class Settings(BaseSettings):
     # set. Without one, nothing downstream of a send is observable.
     ses_configuration_set: str | None = None
 
+    # Where uploaded library images are written. Local disk, because the API
+    # runs on one machine and object storage is a dependency this does not
+    # need yet. The column that references them holds a URL, so moving to S3
+    # later changes this setting and nothing else.
+    library_dir: str = "var/library"
+
     # Platform administration. Comma-separated email addresses that may see
     # the operator dashboard — every workspace on the installation, and the
     # shared template library.

@@ -342,7 +342,7 @@ REFERENCES: list[dict[str, object]] = [
         "kind": "reference",
         "position": 200,
         "layout_id": "product-showcase",
-        "image_url": "/library/louvera-farsdag.png",
+        "image_url": "/library/louvera-farsdag.webp",
         "goal": "A gift occasion, carried by one strong photograph and a discount code.",
         "when_to_use": (
             "A dated occasion where the product is the gift. The hero does the "
@@ -372,7 +372,7 @@ REFERENCES: list[dict[str, object]] = [
         "kind": "reference",
         "position": 210,
         "layout_id": "product-showcase",
-        "image_url": "/library/louvera-black-month.png",
+        "image_url": "/library/louvera-black-month.webp",
         "goal": "A long sale email that stays readable by stacking one product per row.",
         "when_to_use": (
             "A sale across a range, where each product needs its own price line "
@@ -401,7 +401,7 @@ REFERENCES: list[dict[str, object]] = [
         "kind": "reference",
         "position": 220,
         "layout_id": "announcement",
-        "image_url": "/library/louvera-vip-password.png",
+        "image_url": "/library/louvera-vip-password.webp",
         "goal": "Early access, where the content is a code and the steps to use it.",
         "when_to_use": (
             "A members-first opening. No products: the offer is the access, and "
@@ -431,7 +431,7 @@ REFERENCES: list[dict[str, object]] = [
         "kind": "reference",
         "position": 230,
         "layout_id": "announcement",
-        "image_url": "/library/louvera-early-access.png",
+        "image_url": "/library/louvera-early-access.webp",
         "goal": "A letter rather than a layout: plain text doing the work.",
         "when_to_use": (
             "When the relationship is the message. A bulleted letter from the "
@@ -460,7 +460,7 @@ REFERENCES: list[dict[str, object]] = [
         "kind": "reference",
         "position": 240,
         "layout_id": "product-showcase",
-        "image_url": "/library/louvera-mix-match.png",
+        "image_url": "/library/louvera-mix-match.webp",
         "goal": "A mechanic that needs explaining, then the products it applies to.",
         "when_to_use": (
             "Bundle or multi-buy offers, where the reader has to understand the "
@@ -492,7 +492,7 @@ REFERENCES: list[dict[str, object]] = [
         "kind": "reference",
         "position": 250,
         "layout_id": "product-showcase",
-        "image_url": "/library/bosant-arkivsalg.png",
+        "image_url": "/library/bosant-arkivsalg.webp",
         "goal": "A large range made navigable by grouping it into colours.",
         "when_to_use": (
             "Clearance across many SKUs that differ mainly by colour. Grouping "
@@ -516,6 +516,101 @@ REFERENCES: list[dict[str, object]] = [
             "One section per colour: heading over a 2x2 card grid",
             "Icon row of three or four USPs",
             "Dark footer with social and contact details",
+        ],
+    },
+    {
+        "slug": "bosant-browse-reminder",
+        "name": "Bosant — Did you see something you liked?",
+        "kind": "reference",
+        "position": 260,
+        "layout_id": "single-product",
+        "image_url": "/library/bosant-browse-reminder.webp",
+        "goal": "Answer a browser's hesitation with other customers rather than with a discount.",
+        "when_to_use": (
+            "Somebody looked and did not buy. The objection is usually 'is it "
+            "actually good', which the brand cannot answer about itself — so "
+            "the body of the email is reviews, not persuasion."
+        ),
+        "pitfall": (
+            "Leading with a discount. It answers a question about price that "
+            "the reader did not ask, and teaches them to hesitate next time."
+        ),
+        "notes": (
+            "Serif headline over a soft textile photograph · delivery promise "
+            "in the subhead · the viewed product with its price and one dark "
+            "button · then alternating tinted bands, each a customer quote in "
+            "italic with a name and a lifestyle photograph."
+        ),
+        "subject_examples": ["Did you see something you liked?"],
+        "structure": [
+            "Photo hero, serif headline, delivery promise",
+            "The product they looked at, with price and one button",
+            "Quote band: italic review, attributed name, photograph",
+            "Repeat the band in a different tint for each review",
+        ],
+    },
+    {
+        "slug": "bosant-colour-story",
+        "name": "Bosant — Two colours, two moods",
+        "kind": "reference",
+        "position": 270,
+        "layout_id": "product-showcase",
+        "image_url": "/library/bosant-colour-story.webp",
+        "goal": "Sell a choice between two colourways by giving each one a mood.",
+        "when_to_use": (
+            "One product in two or three finishes, where the decision is "
+            "aesthetic rather than functional. A spec table cannot settle it; "
+            "a room can."
+        ),
+        "pitfall": (
+            "Describing the colours. 'Deep grey' tells nobody anything — the "
+            "photograph does the describing, and the words should say what the "
+            "room feels like."
+        ),
+        "notes": (
+            "Serif headline split across two lines · offer line and dark CTA "
+            "bar · one hero photograph showing both colourways in a single "
+            "bed · then a section per colour: lifestyle photo beside a tinted "
+            "panel with a serif name, two lines of mood copy and its own "
+            "first-person button ('I am deep grey') · photo pair below each."
+        ),
+        "subject_examples": ["Two colours. Two moods."],
+        "structure": [
+            "Serif headline over two lines, offer, dark CTA bar",
+            "Hero showing both colourways together",
+            "Per colour: photo, tinted panel, name, mood copy, own button",
+            "Supporting photo pair in that colour",
+        ],
+    },
+    {
+        "slug": "louvera-sale-lifestyle",
+        "name": "Louvera — 40% off, lifestyle-led",
+        "kind": "reference",
+        "position": 280,
+        "layout_id": "product-showcase",
+        "image_url": "/library/louvera-sale-lifestyle.webp",
+        "goal": "A flat discount across one category, carried by photography.",
+        "when_to_use": (
+            "One rule, one category, no exclusions worth explaining. The "
+            "photographs do the selling and the offer is a single line."
+        ),
+        "pitfall": (
+            "Repeating the percentage in every block. Said once at the top and "
+            "once at the close it reads as an offer; said six times it reads "
+            "as a banner ad."
+        ),
+        "notes": (
+            "Dark hero with the offer in white over a product photograph · "
+            "lifestyle images alternating with two-up product cards carrying "
+            "struck-through prices · a 'made to last' editorial band · dark "
+            "closing banner restating the discount and the code."
+        ),
+        "subject_examples": ["40% off every bath mat"],
+        "structure": [
+            "Dark photo hero with the offer in white",
+            "Lifestyle image, then a two-up product row with old and new price",
+            "Short editorial band on why it lasts",
+            "Dark closing banner with the offer restated once",
         ],
     },
 ]

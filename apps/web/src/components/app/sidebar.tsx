@@ -3,6 +3,7 @@
 import {
   BookOpen,
   Boxes,
+  ShieldCheck,
   ChevronDown,
   Home,
   Mail,
@@ -143,6 +144,17 @@ export function Sidebar() {
               <NavLink item={item} pathname={pathname} />
             </li>
           ))}
+          {/* Only for the addresses in PLATFORM_ADMINS. Hiding the link is a
+              courtesy, not the control — the API answers 404 to everyone
+              else whether or not they found the URL. */}
+          {me?.platform_admin && (
+            <li>
+              <NavLink
+                item={{ href: "/admin", label: "Operator", icon: ShieldCheck }}
+                pathname={pathname}
+              />
+            </li>
+          )}
         </ul>
       </nav>
 

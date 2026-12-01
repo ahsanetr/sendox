@@ -250,7 +250,13 @@ async def me(user: CurrentUser, settings: SettingsDep) -> dict[str, Any]:
                     )
                 )
 
-    return {"user": _user_out(user), "workspaces": workspace_list}
+    return {
+        "user": _user_out(user),
+        "workspaces": workspace_list,
+        # Whether this account may see the operator dashboard. Read from
+        # configuration, so it cannot be granted by anything in the database.
+        "platform_admin": user.email.lower() in settings.platform_admin_emails,
+    }
 
 
 @router.post("/forgot-password", summary="Request a password reset link")

@@ -227,6 +227,9 @@ export type Me = {
     /** Built from a brand's public pages; can never send email. */
     sandbox?: boolean;
   }[];
+  /** Whether this account may see the operator dashboard. From configuration,
+   *  so nothing in the database can grant it. */
+  platform_admin?: boolean;
 };
 
 export type MemberRole = "owner" | "admin" | "editor" | "viewer";
@@ -1094,3 +1097,83 @@ export const deleteWorkspace = (workspaceId: string, confirm?: string) =>
     `/workspaces/${workspaceId}${confirm ? `?confirm=${encodeURIComponent(confirm)}` : ""}`,
     { method: "DELETE" },
   );
+
+/** One workspace as the operator dashboard sees it.
+ *
+ *  The counts are read from inside each workspace's own tenant context — the
+ *  dashboard does not query across tenants, because row-level security binds
+ *  even the table owner and a route around it would be a second source of
+ *  truth about who can see what.
+ */
+export type AdminTenant = {
+  id: string;
+  name: string;
+  slug: string;
+  sandbox: boolean;
+  source_url: string | null;
+  created_at: string;
+  owners: string[];
+  counts: {
+    contacts: number;
+    products: number;
+    messages: number;
+    renders: number;
+    sends: number;
+    tracking_events: number;
+  };
+  total_rows: number;
+};
+
+export const getAdminTenants = () =>
+  request<{
+    tenants: AdminTenant[];
+    totals: {
+      workspaces: number;
+      sandbox: number;
+      contacts: number;
+      sends: number;
+    };
+  }>("/admin/tenants");
+
+export const deleteAdminTenant = (id: string) =>
+  request<{ deleted: boolean; name: string }>(`/admin/tenants/${id}`, {
+    method: "DELETE",
+  });
+
+export type AdminTemplate = CampaignTemplate & {
+  kind: string;
+  notes: string;
+  image_url: string | null;
+  position: number;
+};
+
+export const getAdminTemplates = () =>
+  request<{ templates: AdminTemplate[] }>("/admin/templates");
+
+export const putAdminTemplate = (slug: string, body: Partial<AdminTemplate>) =>
+  request<AdminTemplate>(`/admin/templates/${slug}`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+
+export const deleteAdminTemplate = (slug: string) =>
+  request<{ deleted: boolean }>(`/admin/templates/${slug}`, {
+    method: "DELETE",
+  });
+
+/** Upload a design. Multipart, so the JSON content-type must be dropped. */
+export async function uploadTemplateImage(slug: string, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  const response = await fetch(`${API_BASE}/admin/templates/${slug}/image`, {
+    method: "POST",
+    body: form,
+    credentials: "include",
+    cache: "no-store",
+  });
+  const body = (await response.json().catch(() => null)) as unknown;
+  if (!response.ok) {
+    throw new ApiError(readDetail(body, response.statusText), response.status);
+  }
+  return body as { slug: string; image_url: string; bytes: number };
+}
