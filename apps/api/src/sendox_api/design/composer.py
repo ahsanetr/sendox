@@ -267,6 +267,50 @@ def blocks_block() -> str:
     return "\n".join(lines)
 
 
+# How many pictures to put in front of the designer. More is not better: a
+# list of two hundred filenames is a list nobody reads to the end.
+SHOWN_IMAGES = 50
+
+# At most this many of any one product. A product carries six near-identical
+# packshots, and alphabetical order put sixty of them at the top of the list
+# — so the designer never reached a single room, which is the only kind of
+# picture a hero wants.
+PER_PRODUCT = 2
+
+
+def _worth_showing(images: dict[str, str], facts: dict[str, Any]) -> list[str]:
+    """The pictures most worth offering, best first.
+
+    Described before undescribed, because a picture whose subject is known
+    is one a design can choose on purpose. Wide before tall, because a hero
+    is a wide band. And capped per product, so six angles on one pair of
+    pyjamas cannot crowd out every room in the catalogue.
+    """
+
+    def rank(name: str) -> tuple[int, int, int]:
+        row = facts.get(name)
+        if row is None:
+            return (1, 1, 0)
+        return (
+            0 if (row.subject or "").strip() else 1,
+            0 if row.orientation in ("landscape", "square") and row.width >= 900 else 1,
+            -int(row.width or 0),
+        )
+
+    taken: dict[str, int] = {}
+    out: list[str] = []
+    for name in sorted(images, key=rank):
+        row = facts.get(name)
+        key = (getattr(row, "product_id", None) or name) if row is not None else name
+        if taken.get(key, 0) >= PER_PRODUCT:
+            continue
+        taken[key] = taken.get(key, 0) + 1
+        out.append(name)
+        if len(out) >= SHOWN_IMAGES:
+            break
+    return out
+
+
 def images_block(images: dict[str, str], pool: list[Any] | None = None) -> str:
     """The pictures the brand has, by name, with what each is good for.
 
@@ -292,16 +336,20 @@ def images_block(images: dict[str, str], pool: list[Any] | None = None) -> str:
         "you would like — if it is not on this list the brand does not have it.",
         "",
     ]
-    for name in sorted(images)[:60]:
+    for name in _worth_showing(images, facts):
         row = facts.get(name)
         if row is None:
             lines.append(f"- {name}")
             continue
+        # The ratio, not the label. A 2:3 portrait at 600px makes a 900px
+        # hero, which is a good one; "portrait" on its own reads as a
+        # warning and would rule out every room this brand has photographed.
+        ratio = (row.height / row.width) if row.width else 1.0
         notes = [row.orientation]
-        if row.orientation == "landscape" and row.width >= 1000:
-            notes.append("wide enough for a hero")
-        elif row.orientation == "portrait":
-            notes.append("tall — poor as a hero, good beside text")
+        if ratio > 1.9:
+            notes.append("very tall — a hero built on it is a long way to scroll")
+        elif row.width >= 900:
+            notes.append("big enough for a hero")
         notes.append(
             "already dark enough for white type"
             if row.text_color == "light"

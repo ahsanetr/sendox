@@ -600,7 +600,7 @@ def _catalogue_for_composer(session: Session) -> tuple[dict[str, str], dict[str,
 OVERLAY_BLOCKS = ("hero_overlay",)
 
 
-async def _make_heroes_readable(
+async def make_heroes_readable(
     settings: Settings, session: Session, spec: Any, pool: list[Any]
 ) -> None:
     """Swap a bright hero for a darkened copy of itself.
@@ -683,7 +683,7 @@ async def render_composed(
         preview=message.preheader,
     )
 
-    await _make_heroes_readable(settings, session, composition.spec, pool)
+    await make_heroes_readable(settings, session, composition.spec, pool)
 
     result = await block_renderer.render(settings, composition.spec, kit, resolved)
     if not result.html:
