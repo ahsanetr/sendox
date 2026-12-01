@@ -216,7 +216,18 @@ def test_memberships_read_as_empty_without_a_tenant_context(settings: Settings) 
     a failing test explaining why it cannot work.
     """
     try:
-        with get_sessionmaker(settings)() as session:
+        # `global_session` rather than a raw one, because the role matters as
+        # much as the context: Postgres skips row-level security entirely for
+        # superusers, and the connection role is the schema owner — a
+        # superuser under the official postgres image. A raw session therefore
+        # sees every membership and this test passes or fails depending on how
+        # the database happened to be provisioned. It did exactly that: green
+        # on a Homebrew Postgres locally, red in CI on the Docker image.
+        #
+        # Assuming the application role is what the application does on every
+        # request, so it is also what this test must do to be testing the
+        # application's contract rather than the developer's laptop.
+        with global_session(settings) as session:
             visible = session.scalar(text("SELECT count(*) FROM memberships"))
             total_tenants = session.scalar(text("SELECT count(*) FROM tenants"))
     except sqlalchemy.exc.SQLAlchemyError:
