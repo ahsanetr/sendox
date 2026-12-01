@@ -401,7 +401,19 @@ function EditTemplate({
     setBusy(true);
     setProblem(null);
     try {
-      await putAdminTemplate(template.slug, { ...template, ...draft });
+      // Only the fields this form owns. Spreading the whole template back
+      // would send `slug` too, which the API refuses to change — it happens
+      // to drop it before that check, and depending on that is how a working
+      // edit button breaks the day somebody tightens the request model.
+      await putAdminTemplate(template.slug, {
+        ...draft,
+        when_to_use: template.when_to_use,
+        kind: template.kind,
+        image_url: template.image_url,
+        subject_examples: template.subject_examples,
+        structure: template.structure,
+        position: template.position,
+      });
       onSaved();
     } catch (cause) {
       setProblem(cause instanceof Error ? cause.message : String(cause));

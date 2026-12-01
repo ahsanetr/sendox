@@ -34,6 +34,10 @@ class CannotAnalyse(RuntimeError):
     """The model could not read the design, or did not answer usefully."""
 
 
+class NotEditable(ValueError):
+    """A caller tried to write a field the library does not accept."""
+
+
 # `layout_id` points at the Design Agent's real layouts, so an archetype a
 # merchant likes can be built rather than only read about.
 ARCHETYPES: list[dict[str, object]] = [
@@ -674,12 +678,15 @@ def catalogue(session: Session) -> list[EmailTemplate]:
 # purpose: it is what a URL carries and what `sync` matches on, so renaming
 # one would both break a link and resurrect the original on the next seed.
 #
-# `kind`, `image_url` and `notes` were missing from this list, which made
-# `upsert` drop them without a word — so every upload stored its file, wrote
-# the row, and left the design invisible and uncategorised. A whitelist that
-# silently discards what it does not recognise is a bad shape; it is kept
-# because the alternative is letting a request set `slug`, but it now covers
-# the full set and the test below pins that against the model.
+# Three of these were missing once, and `upsert` dropped them without a word:
+# every upload stored its file, wrote its row, and left the design invisible
+# and uncategorised with no error anywhere to explain it. A whitelist that
+# silently discards what it does not recognise turns a typo into a feature
+# that quietly does nothing, which is the most expensive kind of bug to own.
+#
+# So anything outside this list is now refused rather than ignored, and the
+# test below compares the list against the model so a new column cannot be
+# forgotten the way those three were.
 EDITABLE = (
     "name",
     "goal",
@@ -698,17 +705,41 @@ EDITABLE = (
 def upsert(session: Session, slug: str, fields: dict[str, object]) -> EmailTemplate:
     """Create or edit one archetype. Owner session required, as for `sync`.
 
-    `slug` is not editable. It is what a URL would carry and what `sync`
-    matches on, so renaming one would both break a link and resurrect the
-    original on the next seed.
+    Refuses anything it cannot write rather than ignoring it. A caller that
+    passes a field this does not recognise has either made a typo or is
+    expecting a column that does not exist, and both are worth hearing about
+    at the moment they happen — silence here already cost one round of
+    "the upload does nothing".
+
+    `slug` gets its own message because it is the field somebody will
+    actually try: it is on every template object the API hands out, so
+    spreading one back into an edit is the obvious thing to do. It is
+    immutable on purpose — it is what a URL carries and what `sync` matches
+    on, so renaming one would both break a link and resurrect the original
+    on the next seed.
     """
+    unknown = set(fields) - set(EDITABLE)
+    if "slug" in unknown:
+        raise NotEditable(
+            "a template's slug cannot be changed: it is the identifier in its "
+            "URL and the key `sync` matches on. Delete it and add it again "
+            "under the name you want."
+        )
+    if unknown:
+        raise NotEditable(
+            f"no such template field(s): {', '.join(sorted(unknown))}. "
+            f"Writable fields are: {', '.join(EDITABLE)}."
+        )
+
     row = session.scalars(select(EmailTemplate).where(EmailTemplate.slug == slug)).one_or_none()
     if row is None:
         row = EmailTemplate(slug=slug, name=str(fields.get("name") or slug))
         session.add(row)
 
+    # A None means "leave this alone", not "clear it". An edit form that
+    # submits only the fields it showed must not blank the ones it did not.
     for key in EDITABLE:
-        if key in fields and fields[key] is not None:
+        if fields.get(key) is not None:
             setattr(row, key, fields[key])
 
     session.flush()

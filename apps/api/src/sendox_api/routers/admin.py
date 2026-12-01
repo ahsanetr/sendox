@@ -122,10 +122,15 @@ async def put_template(
     missing, so the database is the source of truth once seeded.
     """
     del operator
-    with get_sessionmaker(settings)() as owner:
-        row = templates.upsert(owner, slug, payload.model_dump())
-        body = _as_dict(row)
-        owner.commit()
+    try:
+        with get_sessionmaker(settings)() as owner:
+            row = templates.upsert(owner, slug, payload.model_dump())
+            body = _as_dict(row)
+            owner.commit()
+    except templates.NotEditable as exc:
+        # 422 rather than 500: the request is the thing that is wrong, and
+        # the message names the field so the caller can fix it.
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     return body
 
 

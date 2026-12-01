@@ -397,3 +397,68 @@ def test_upsert_actually_stores_an_image_and_a_kind(settings: Settings) -> None:
         pytest.skip("Postgres not running — start it with `make up`")
 
     assert stored == ("reference", "/x.webp", "anatomy")
+
+
+def test_an_unknown_field_is_refused_rather_than_ignored(settings: Settings) -> None:
+    """Silence here already cost one round of "the upload does nothing": three
+    fields were missing from EDITABLE and every upload dropped them without
+    an error anywhere."""
+    from sendox_api.db import get_sessionmaker
+    from sendox_api.services import templates
+
+    try:
+        with (
+            get_sessionmaker(settings)() as session,
+            pytest.raises(templates.NotEditable) as raised,
+        ):
+            templates.upsert(session, "whatever", {"name": "X", "colour": "red"})
+    except sqlalchemy.exc.SQLAlchemyError:
+        pytest.skip("Postgres not running — start it with `make up`")
+
+    assert "colour" in str(raised.value)
+    # And it says what it would have accepted.
+    assert "image_url" in str(raised.value)
+
+
+def test_renaming_a_slug_is_refused_with_its_own_reason(settings: Settings) -> None:
+    """The field somebody will actually try: it is on every template object
+    the API returns, so spreading one back into an edit is the obvious move."""
+    from sendox_api.db import get_sessionmaker
+    from sendox_api.services import templates
+
+    try:
+        with (
+            get_sessionmaker(settings)() as session,
+            pytest.raises(templates.NotEditable) as raised,
+        ):
+            templates.upsert(session, "launch", {"slug": "renamed", "name": "X"})
+    except sqlalchemy.exc.SQLAlchemyError:
+        pytest.skip("Postgres not running — start it with `make up`")
+
+    message = str(raised.value)
+    assert "slug cannot be changed" in message
+    assert "Delete it and add it again" in message
+
+
+def test_a_field_left_out_is_not_blanked(settings: Settings) -> None:
+    """An edit form that submits only the fields it showed must not clear the
+    ones it did not."""
+    from sendox_api.db import get_sessionmaker
+    from sendox_api.services import templates
+
+    try:
+        with get_sessionmaker(settings)() as session:
+            templates.upsert(
+                session, "keep-probe", {"name": "Before", "notes": "keep me", "goal": "g"}
+            )
+            session.commit()
+            templates.upsert(session, "keep-probe", {"name": "After"})
+            session.commit()
+            row = next(r for r in templates.catalogue(session) if r.slug == "keep-probe")
+            kept = (row.name, row.notes, row.goal)
+            templates.remove(session, "keep-probe")
+            session.commit()
+    except sqlalchemy.exc.SQLAlchemyError:
+        pytest.skip("Postgres not running — start it with `make up`")
+
+    assert kept == ("After", "keep me", "g")
