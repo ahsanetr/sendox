@@ -43,6 +43,7 @@ export default function ProgressPage() {
     modules: all,
     counts,
     designTrack,
+    designAgent,
     pipeline,
     changelog,
   } = snapshot();
@@ -111,6 +112,7 @@ export default function ProgressPage() {
         modules={all}
         counts={counts}
         designTrack={designTrack}
+        designAgent={designAgent}
         pipeline={pipeline}
         changelog={changelog}
       />

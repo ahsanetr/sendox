@@ -9,6 +9,8 @@ import type {
   snapshot,
 } from "@/lib/progress";
 
+import { DesignAgentPanel } from "./design-agent";
+
 type Snapshot = ReturnType<typeof snapshot>;
 
 /** The five views of the build, behind tabs.
@@ -28,6 +30,7 @@ const TABS = [
   { id: "releases", label: "Releases" },
   { id: "modules", label: "Modules" },
   { id: "design", label: "Design system" },
+  { id: "agent", label: "Design agent" },
   { id: "pipeline", label: "Pipeline" },
   { id: "changelog", label: "Recently" },
 ] as const;
@@ -39,6 +42,7 @@ export function ProgressTabs({
   modules: all,
   counts,
   designTrack,
+  designAgent,
   pipeline,
   changelog,
 }: {
@@ -46,6 +50,7 @@ export function ProgressTabs({
   modules: Snapshot["modules"];
   counts: Snapshot["counts"];
   designTrack: Snapshot["designTrack"];
+  designAgent: Snapshot["designAgent"];
   pipeline: Snapshot["pipeline"];
   changelog: Snapshot["changelog"];
 }) {
@@ -116,6 +121,7 @@ export function ProgressTabs({
           {tab.id === "releases" && <ReleasesPanel releases={releases} />}
           {tab.id === "modules" && <ModulesPanel all={all} counts={counts} />}
           {tab.id === "design" && <DesignPanel designTrack={designTrack} />}
+          {tab.id === "agent" && <DesignAgentPanel agent={designAgent} />}
           {tab.id === "pipeline" && <PipelinePanel pipeline={pipeline} />}
           {tab.id === "changelog" && <ChangelogPanel changelog={changelog} />}
         </div>

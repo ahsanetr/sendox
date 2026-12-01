@@ -188,6 +188,55 @@ export type PipelineStep = {
   note: string;
 };
 
+export type AgentStep = {
+  n: number;
+  name: string;
+  what: string;
+  /** file:function, shown small. Empty for a step with no code yet. */
+  where: string;
+  state: "live" | "built-but-unproven" | "built-but-broken" | "not built";
+};
+
+export type AgentRun = {
+  /** One of the demo brands. Never a real tenant. */
+  brand: string;
+  brief: string;
+  idea: string;
+  subject: string;
+  sections: {
+    block: string;
+    purpose: string;
+    borrowed_from: string;
+  }[];
+  references: string[];
+  closest: string;
+  similarity: number;
+  attempts: number;
+  kb: number;
+  warnings: number;
+  qa: string;
+  /** A 600px render, in `public/`. */
+  shot: string;
+  at: string;
+};
+
+export type AgentMetrics = {
+  window_days?: number;
+  runs_completed?: number;
+  runs_failed?: number;
+  avg_attempts?: number;
+  avg_similarity?: number;
+  broken_images?: number;
+  qa_pass_rate?: number | null;
+};
+
+export type DesignAgent = {
+  blurb: string;
+  steps: AgentStep[];
+  runs: AgentRun[];
+  metrics: AgentMetrics;
+};
+
 export type Detail = {
   updated: string;
   modules: Module[];
@@ -198,6 +247,7 @@ export type Detail = {
     checkpoints: Checkpoint[];
   };
   pipeline: { blurb: string; steps: PipelineStep[] };
+  design_agent: DesignAgent;
   changelog: { date: string; note: string }[];
 };
 
@@ -252,6 +302,7 @@ export function snapshot() {
     },
     designTrack: extra.design_track,
     pipeline: extra.pipeline,
+    designAgent: extra.design_agent,
     changelog: extra.changelog,
   };
 }

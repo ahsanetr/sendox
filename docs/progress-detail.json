@@ -375,5 +375,134 @@
       "date": "2026-11-30",
       "note": "Open and click tracking verified end to end on a real inbox over the public internet."
     }
-  ]
+  ],
+  "design_agent": {
+    "_comment": [
+      "The one place a pipeline step's status is written. /progress.json",
+      "exposes this verbatim and the Design agent tab renders it.",
+      "",
+      "A step is 'live' only when it has run end to end through the real",
+      "endpoint and produced a correct result. Built and unit-tested is",
+      "'built-but-unproven'. Running but producing a wrong result is",
+      "'built-but-broken' — which is worth its own word, because it is the",
+      "state most likely to be mistaken for working."
+    ],
+    "blurb": "How a merchant's sentence becomes an email. The library is design inspiration, never a template: the agent is shown several references and designs its own.",
+    "steps": [
+      {
+        "n": 1,
+        "name": "Prompt",
+        "what": "A goal in plain words, from the merchant.",
+        "where": "models/message.py:Message.goal",
+        "state": "live"
+      },
+      {
+        "n": 2,
+        "name": "Strategy brief",
+        "what": "Goal, offer, urgency, audience, tone. Says nothing about shape.",
+        "where": "design/composer.py:analyse",
+        "state": "live"
+      },
+      {
+        "n": 3,
+        "name": "Context",
+        "what": "Brand kit, brand knowledge, catalogue, and the picture pool.",
+        "where": "design/derive.py:load · services/assets.py:usable",
+        "state": "live"
+      },
+      {
+        "n": 4,
+        "name": "Moodboard",
+        "what": "Six references, re-ranked for difference from each other, with their pictures.",
+        "where": "design/inspiration.py:gather",
+        "state": "live"
+      },
+      {
+        "n": 5,
+        "name": "Design plan",
+        "what": "Ordered sections, each with a purpose, a borrowing and its copy slots.",
+        "where": "design/composer.py:design",
+        "state": "built-but-unproven"
+      },
+      {
+        "n": 6,
+        "name": "Anti-copy check",
+        "what": "Refuses a plan more than 75% the same shape as any one reference.",
+        "where": "design/plan.py:check",
+        "state": "live"
+      },
+      {
+        "n": 7,
+        "name": "Two-reference floor",
+        "what": "Refuses a plan leaning on one reference without saying why.",
+        "where": "design/plan.py:TooFewReferences",
+        "state": "built-but-unproven"
+      },
+      {
+        "n": 8,
+        "name": "Copy fills the slots",
+        "what": "A second pass writes to the slots the design declared.",
+        "where": "design/composer.py:fill",
+        "state": "built-but-unproven"
+      },
+      {
+        "n": 9,
+        "name": "EmailSpec",
+        "what": "Plan plus copy, validated; a failure goes back with the reason.",
+        "where": "design/composer.py:to_spec",
+        "state": "live"
+      },
+      {
+        "n": 10,
+        "name": "Hero readability",
+        "what": "Darkens a bright hero where the type sits, so white reads.",
+        "where": "services/assets.py:darkened_url",
+        "state": "built-but-unproven"
+      },
+      {
+        "n": 11,
+        "name": "Render",
+        "what": "MJML under strict validation, kept below 90 KB.",
+        "where": "design/renderer.py:render",
+        "state": "live"
+      },
+      {
+        "n": 12,
+        "name": "Visual QA",
+        "what": "Looks at the rendered email and critiques it.",
+        "where": "",
+        "state": "not built"
+      },
+      {
+        "n": 13,
+        "name": "Store the plan",
+        "what": "The design is kept on the render, not only in a log.",
+        "where": "services/designer.py:render_composed",
+        "state": "built-but-unproven"
+      },
+      {
+        "n": 14,
+        "name": "Borrowings in the UI",
+        "what": "Shows which reference inspired which section.",
+        "where": "components/messages/message-studio.tsx:Borrowings",
+        "state": "built-but-unproven"
+      },
+      {
+        "n": 15,
+        "name": "Verified back to the library",
+        "what": "An email that worked becomes a reference for everyone.",
+        "where": "",
+        "state": "not built"
+      },
+      {
+        "n": 16,
+        "name": "Strategy Agent",
+        "what": "Decides what to send and when, rather than being told.",
+        "where": "",
+        "state": "not built"
+      }
+    ],
+    "runs": [],
+    "metrics": {}
+  }
 }
