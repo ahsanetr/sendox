@@ -41,5 +41,10 @@ celery_app.conf.update(
             "task": "sendox.heartbeat",
             "schedule": crontab(minute="*/15"),
         },
+        # 02:30 UTC: after the day's work, before anybody is looking.
+        "nightly-backup": {
+            "task": "sendox.backup_database",
+            "schedule": crontab(hour="2", minute="30"),
+        },
     },
 )

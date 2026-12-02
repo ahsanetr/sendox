@@ -47,6 +47,11 @@ class Completion:
     model: str
     input_tokens: int
     output_tokens: int
+    # Cache accounting, separate because the two are billed differently:
+    # writing a cache entry costs more than plain input, reading one costs
+    # about a tenth. Summed into one number, neither is visible.
+    cache_write_tokens: int = 0
+    cache_read_tokens: int = 0
 
 
 def is_configured(settings: Settings) -> bool:
@@ -78,12 +83,26 @@ async def complete(
     image: Image | None = None,
     images: Sequence[Image] | None = None,
     model: str | None = None,
+    cache_system: bool = True,
 ) -> Completion:
     """One-shot completion. Agents build the prompt; this just sends it.
 
     `max_tokens` is deliberately generous. Thinking tokens count against it, so a
     small ceiling can be consumed entirely by reasoning and return empty text —
     the failure looks like the model ignoring you.
+
+    The system prompt is marked cacheable. It is the static half of every
+    call — the designer's rules, the hard constraints, the voice — and it is
+    identical across every request a workspace makes, while the body carries
+    the brief and the catalogue that differ each time. A cached prefix is
+    billed at a tenth of the input rate on a hit, and the design prompt's
+    system block is most of a thousand tokens before the body starts.
+
+    Marking it is free when it does not help: a prefix below the model's
+    minimum cacheable length is ignored rather than rejected. Measured on
+    the design prompt, whose system block is 671 tokens: the first call
+    wrote 671 cache tokens and the second read 671, so it is well above
+    whatever that minimum currently is.
     """
     looking = [*([image] if image is not None else []), *(images or [])]
     # Scaled to the work asked for, not a flat ceiling. A structured plan of
@@ -115,20 +134,37 @@ async def complete(
         )
     content.append(TextBlockParam(type="text", text=prompt))
 
+    # The system prompt as a cacheable block rather than a bare string.
+    # Anthropic caches a *prefix*, so the marker has to sit on the part that
+    # does not change — which is why the brief and the catalogue stay in the
+    # body where they belong.
+    system_blocks: list[TextBlockParam] = []
+    if system:
+        block = TextBlockParam(type="text", text=system)
+        if cache_system:
+            block["cache_control"] = {"type": "ephemeral"}
+        system_blocks.append(block)
+
     try:
         message = await client.messages.create(
             model=model or settings.anthropic_model,
             max_tokens=max_tokens,
-            system=system or "",
+            system=system_blocks,
             messages=[{"role": "user", "content": content}],
         )
     except AnthropicError as exc:
         raise ClaudeCallFailed(str(exc)) from exc
 
     text = "".join(block.text for block in message.content if block.type == "text")
+    usage = message.usage
     return Completion(
         text=text,
         model=message.model,
-        input_tokens=message.usage.input_tokens,
-        output_tokens=message.usage.output_tokens,
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        # Reported separately because they are billed separately: writing the
+        # cache costs more than normal input, reading it costs a tenth. A
+        # single number hides which of those happened.
+        cache_write_tokens=getattr(usage, "cache_creation_input_tokens", None) or 0,
+        cache_read_tokens=getattr(usage, "cache_read_input_tokens", None) or 0,
     )

@@ -24,6 +24,32 @@ def ping(payload: str = "pong") -> dict[str, Any]:
     return {"status": "ok", "echo": payload}
 
 
+@celery_app.task(name="sendox.backup_database", bind=True, max_retries=2)
+def backup_database(self: Any) -> dict[str, Any]:
+    """Nightly `pg_dump` to S3, then prune past the retention window.
+
+    Skipped rather than failed when it is not configured: a workspace
+    running locally has no bucket, and a beat schedule that errors every
+    night trains everybody to ignore it.
+    """
+    from sendox_api.services import backup
+
+    settings = get_settings()
+    if not backup.configured(settings):
+        return {"status": "skipped", "reason": "no backup bucket configured"}
+
+    try:
+        made = backup.run(settings)
+        removed = backup.prune(settings)
+    except backup.BackupUnavailable as exc:
+        return {"status": "skipped", "reason": str(exc)}
+    except Exception as exc:
+        log.error("backup.failed", error=str(exc)[:400])
+        raise self.retry(exc=exc, countdown=600) from exc
+
+    return {"status": "ok", "pruned": removed, **made.as_dict()}
+
+
 @celery_app.task(name="sendox.heartbeat")
 def heartbeat() -> dict[str, str]:
     """Proves Celery Beat is alive and scheduling."""

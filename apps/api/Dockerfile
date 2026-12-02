@@ -6,10 +6,16 @@ ENV PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
     PATH="/app/.venv/bin:$PATH"
 
-# curl only, for the container healthcheck. No compiler needed: psycopg[binary]
-# and chromadb both ship wheels for this platform.
+# curl for the container healthcheck, and postgresql-client for `pg_dump`:
+# the nightly backup shells out to it, and without it the task skips itself
+# every night while reporting success — which is the worst shape a backup
+# can have. No compiler needed: psycopg[binary] and chromadb ship wheels.
+#
+# Playwright is deliberately absent. Nothing at runtime uses it; the
+# screenshot scripts and the mobile check are development tools. It arrives
+# with CP4's visual QA and would otherwise be 400MB of idle image.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+    && apt-get install -y --no-install-recommends curl postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
 # uv from PyPI rather than `COPY --from=ghcr.io/astral-sh/uv` — ghcr.io is not

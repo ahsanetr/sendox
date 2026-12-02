@@ -185,6 +185,17 @@ class Settings(BaseSettings):
     # Observability
     sentry_dsn: str | None = None
 
+    # Nightly `pg_dump` to S3. A separate key from the SES one on purpose:
+    # the sending key can send mail as the brand, this one can write to one
+    # bucket, and one key with both permissions is one leak with both.
+    backup_s3_bucket: str | None = None
+    backup_s3_prefix: str = "pg/"
+    backup_aws_access_key_id: str | None = None
+    backup_aws_secret_access_key: str | None = None
+    # S3 lifecycle expires objects too; this is the belt to that's braces,
+    # and it is what makes the retention visible in our own logs.
+    backup_retention_days: int = 7
+
     @model_validator(mode="after")
     def _reject_weak_secrets(self) -> "Settings":
         """Refuse to start a production app with a weak or default signing key.

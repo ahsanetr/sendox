@@ -143,6 +143,11 @@ async def run(
         estimated_tokens=row.estimated_tokens,
         input_tokens=row.input_tokens,
         output_tokens=row.output_tokens,
+        # Logged rather than stored: a cache read is billed at about a tenth
+        # of plain input, so the hit rate is the number that explains the
+        # bill, and it belongs where somebody watching cost can see it.
+        cache_write=completion.cache_write_tokens,
+        cache_read=completion.cache_read_tokens,
         latency_ms=row.latency_ms,
     )
     return row, completion.text
