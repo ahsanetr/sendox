@@ -15,6 +15,7 @@ from sendox_api.models.contact import ConsentState, Contact, Event, EventType, P
 from sendox_api.models.email_render import EmailRender, LayoutChoiceSource
 from sendox_api.models.email_template import EmailTemplate
 from sendox_api.models.invitation import Invitation
+from sendox_api.models.job import Job, JobState
 from sendox_api.models.membership import MemberRole, Membership
 from sendox_api.models.message import Message, MessageChannel, MessageStatus
 from sendox_api.models.prompt_log import PromptLog, PromptStatus
@@ -46,6 +47,8 @@ __all__ = [
     "EventKind",
     "EventType",
     "Invitation",
+    "Job",
+    "JobState",
     "LayoutChoiceSource",
     "MemberRole",
     "Membership",
