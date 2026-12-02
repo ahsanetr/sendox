@@ -18,6 +18,7 @@ memory. A dump of a database with a hundred thousand rows is not large, but
 from __future__ import annotations
 
 import gzip
+import re
 import shutil
 import subprocess
 import tempfile
@@ -56,6 +57,53 @@ def _dsn_for_pg_dump(database_url: str) -> str:
     return database_url.replace("postgresql+psycopg://", "postgresql://")
 
 
+def _source_url(settings: Settings) -> str:
+    """Which database to dump. See `Settings.backup_database_url`."""
+    return settings.backup_database_url or settings.database_url
+
+
+def _major(version: str) -> int | None:
+    match = re.match(r"\s*(\d+)", version)
+    return int(match.group(1)) if match else None
+
+
+def _refuse_on_version_mismatch(settings: Settings) -> None:
+    """Fail with the two version numbers rather than with libpq's wording.
+
+    A `pg_dump` older than the server aborts and writes nothing. That is the
+    right behaviour — a dump taken by a client that does not understand the
+    catalogue would be a dump you cannot restore — but the error only reaches
+    the worker's stderr in the middle of the night.
+    """
+    import subprocess
+
+    try:
+        client = subprocess.run(
+            ["pg_dump", "--version"], capture_output=True, text=True, timeout=30, check=False
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return
+
+    import sqlalchemy
+
+    try:
+        engine = sqlalchemy.create_engine(_source_url(settings))
+        with engine.connect() as connection:
+            server = str(connection.execute(sqlalchemy.text("SHOW server_version")).scalar())
+    except Exception:  # noqa: BLE001 - let `pg_dump` report a connection problem
+        return
+
+    client_major, server_major = _major(client.split()[-1] if client else ""), _major(server)
+    if client_major is None or server_major is None:
+        return
+    if client_major < server_major:
+        raise BackupUnavailable(
+            f"pg_dump is version {client_major} but the server is {server_major}; "
+            "the dump would abort. Install postgresql-client-"
+            f"{server_major} in the image."
+        )
+
+
 def key_for(settings: Settings, when: datetime | None = None) -> str:
     """Where tonight's dump goes.
 
@@ -78,6 +126,12 @@ def run(settings: Settings) -> Backup:
     if shutil.which("pg_dump") is None:
         raise BackupUnavailable("pg_dump is not installed in this image")
 
+    # `pg_dump` refuses to run against a server newer than itself, and says so
+    # rather than producing a short dump — but it says so on stderr at 02:30,
+    # where nobody is reading. Checking first turns that into one clear
+    # sentence naming both versions.
+    _refuse_on_version_mismatch(settings)
+
     started = time.perf_counter()
     key = key_for(settings)
 
@@ -93,7 +147,7 @@ def run(settings: Settings) -> Backup:
                     "--no-owner",
                     "--no-acl",
                     "--format=plain",
-                    _dsn_for_pg_dump(settings.database_url),
+                    _dsn_for_pg_dump(_source_url(settings)),
                 ],
                 stdout=handle,
                 stderr=subprocess.PIPE,

@@ -192,6 +192,16 @@ class Settings(BaseSettings):
     backup_s3_prefix: str = "pg/"
     backup_aws_access_key_id: str | None = None
     backup_aws_secret_access_key: str | None = None
+    # Which database the dump reads. Defaults to the application's own URL,
+    # which works on Railway because that user is the superuser and therefore
+    # bypasses row-level security.
+    #
+    # It is overridable because the application role must not be: `sendox_app`
+    # has neither SUPERUSER nor BYPASSRLS, so `pg_dump` as that role aborts
+    # with "query would be affected by row-level security policy" and produces
+    # nothing. Point this at a read-only BYPASSRLS role when the app stops
+    # connecting as a superuser.
+    backup_database_url: str | None = None
     # S3 lifecycle expires objects too; this is the belt to that's braces,
     # and it is what makes the retention visible in our own logs.
     backup_retention_days: int = 7

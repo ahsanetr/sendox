@@ -11,11 +11,31 @@ ENV PYTHONUNBUFFERED=1 \
 # every night while reporting success — which is the worst shape a backup
 # can have. No compiler needed: psycopg[binary] and chromadb ship wheels.
 #
+# The client comes from PGDG, pinned to 18, because Debian's own
+# `postgresql-client` is 17 and Railway's managed Postgres is 18.7 — and
+# `pg_dump` refuses to run against a newer server:
+#
+#     pg_dump: error: aborting because of server version mismatch
+#     detail: server version: 18.7; pg_dump version: 17.12
+#
+# So the nightly backup failed every night on an image built with the
+# distribution client. The major must track the server's, not the base
+# image's.
+#
 # Playwright is deliberately absent. Nothing at runtime uses it; the
 # screenshot scripts and the mobile check are development tools. It arrives
 # with CP4's visual QA and would otherwise be 400MB of idle image.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl postgresql-client \
+    && apt-get install -y --no-install-recommends curl ca-certificates gnupg \
+    && install -d /usr/share/postgresql-common/pgdg \
+    && curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+        https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] \
+https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-client-18 \
+    && apt-get purge -y --auto-remove gnupg \
     && rm -rf /var/lib/apt/lists/*
 
 # uv from PyPI rather than `COPY --from=ghcr.io/astral-sh/uv` — ghcr.io is not
