@@ -66,6 +66,19 @@ const PYTHON_ROOT = "apps/api";
  *  change set is atomic, so that one number failed all 72 changes with it. */
 const HOBBY_MAX_VOLUME_MB = 5000;
 
+/** Restart on failure, five times, then stop.
+ *
+ *  Declared here rather than left to the dashboard. An IaC apply resets what
+ *  the file does not mention — the same rule that planned the volume's region
+ *  as a destructive change — so a restart policy set by hand would be silently
+ *  reverted by the next apply. `ON_FAILURE` rather than `ALWAYS` so a
+ *  container that exits 0 is not restarted in a loop.
+ */
+const RESTART: { restartPolicyType: "ON_FAILURE"; restartPolicyMaxRetries: number } = {
+  restartPolicyType: "ON_FAILURE",
+  restartPolicyMaxRetries: 5,
+};
+
 export default defineRailway((ctx) => {
   /* ----------------------------------------------------------------- stores
    *
@@ -94,6 +107,7 @@ export default defineRailway((ctx) => {
 
   const chroma = service("chroma", {
     source: image("chromadb/chroma:1.5.9"),
+    deploy: RESTART,
     volumeMounts: { "/chroma/chroma": chromaData },
     env: {
       IS_PERSISTENT: "TRUE",
@@ -193,11 +207,34 @@ export default defineRailway((ctx) => {
     BACKUP_AWS_SECRET_ACCESS_KEY: ctx.shared.BACKUP_AWS_SECRET_ACCESS_KEY,
   };
 
+  /** Email images and brand logos, on their own bucket and their own key.
+   *
+   *  Both the API and the worker write these — the API when an operator
+   *  uploads a library design, the worker when it darkens a hero or recolours
+   *  a logo during a crawl — so both need them. Beat and MJML write no images.
+   *
+   *  Without these the code falls back to local disk, which on Railway is
+   *  ephemeral: the image survives until the next deploy and the URL to it is
+   *  already in sent mail. So this is not optional in production, and the
+   *  bucket and region travel with the credentials rather than being
+   *  hardcoded here.
+   */
+  const assets = {
+    ASSETS_S3_BUCKET: ctx.shared.ASSETS_S3_BUCKET,
+    ASSETS_S3_REGION: ctx.shared.ASSETS_S3_REGION,
+    ASSETS_AWS_ACCESS_KEY_ID: ctx.shared.ASSETS_AWS_ACCESS_KEY_ID,
+    ASSETS_AWS_SECRET_ACCESS_KEY: ctx.shared.ASSETS_AWS_SECRET_ACCESS_KEY,
+    // Swap in CloudFront here when European latency matters; the stored URLs
+    // are built from this, so changing it is one variable rather than a
+    // rewrite of URLs already sitting in inboxes.
+    ASSETS_PUBLIC_BASE_URL: ctx.shared.ASSETS_PUBLIC_BASE_URL,
+  };
+
   /* ------------------------------------------------------------- services */
 
   /** The only service with a public domain. */
   const api = service("api", {
-    source: github(REPO, { branch: BRANCH, rootDirectory: PYTHON_ROOT }),
+    source: github(REPO, { branch: BRANCH, rootDirectory: PYTHON_ROOT, checkSuites: true }),
     // Wrapped in a shell because IaC runs `start` in exec form, with no
     // variable expansion: uvicorn received the literal string `$PORT` and
     // exited with "Invalid value for '--port'" on every restart. The old
@@ -211,6 +248,7 @@ export default defineRailway((ctx) => {
     // `${PORT:-8000}` because PORT only exists once the service has a target
     // port, and a service that cannot boot cannot be given one.
     start: 'sh -c \'exec uvicorn sendox_api.main:app --host 0.0.0.0 --port "${PORT:-8000}"\'',
+    deploy: RESTART,
     // Migrations run here rather than in the start command, so a failed
     // migration fails the deploy and the previous version keeps serving
     // instead of four replicas racing `alembic upgrade head` on boot.
@@ -227,6 +265,8 @@ export default defineRailway((ctx) => {
       ...shopifyWebhooks,
       // For `ses.quota()` and sending-domain verification, not delivery.
       ...sendingMail,
+      // Library design uploads are written here.
+      ...assets,
       SENTRY_DSN: ctx.shared.SENTRY_DSN_API,
     },
   });
@@ -235,9 +275,10 @@ export default defineRailway((ctx) => {
    *  breaks under macOS's fork restrictions locally, and keeping the pool the
    *  same in both places means the worker we test is the worker we ship. */
   const worker = service("worker", {
-    source: github(REPO, { branch: BRANCH, rootDirectory: PYTHON_ROOT }),
+    source: github(REPO, { branch: BRANCH, rootDirectory: PYTHON_ROOT, checkSuites: true }),
     start:
       "celery -A sendox_api.worker.celery_app worker --loglevel=INFO --pool=threads --concurrency=4",
+    deploy: RESTART,
     // The only service holding every credential, because it is the only one
     // that runs every task: sending, Shopify sync, the agents, and the dump.
     env: {
@@ -247,6 +288,8 @@ export default defineRailway((ctx) => {
       ...shopify,
       ...sendingMail,
       ...backups,
+      // Darkened heroes and recoloured logos are written here.
+      ...assets,
       SENTRY_DSN: ctx.shared.SENTRY_DSN_WORKER,
     },
   });
@@ -254,8 +297,9 @@ export default defineRailway((ctx) => {
   /** Beat is its own service because two schedulers would double every
    *  periodic task, so it can never scale past one replica. */
   const beat = service("beat", {
-    source: github(REPO, { branch: BRANCH, rootDirectory: PYTHON_ROOT }),
+    source: github(REPO, { branch: BRANCH, rootDirectory: PYTHON_ROOT, checkSuites: true }),
     start: "celery -A sendox_api.worker.celery_app beat --loglevel=INFO",
+    deploy: RESTART,
     replicas: 1,
     // Beat enqueues and nothing else: no AWS credential, no Shopify
     // credential, no model key. Only what `Settings` needs to boot.
@@ -264,8 +308,9 @@ export default defineRailway((ctx) => {
 
   /** The MJML renderer: a Node sidecar, private, no secrets of its own. */
   const mjml = service("mjml", {
-    source: github(REPO, { branch: BRANCH, rootDirectory: "services/mjml" }),
+    source: github(REPO, { branch: BRANCH, rootDirectory: "services/mjml", checkSuites: true }),
     start: "node server.js",
+    deploy: RESTART,
     healthcheck: "/health",
     healthcheckTimeout: 60,
     env: { NODE_ENV: "production", PORT: "7070" },
