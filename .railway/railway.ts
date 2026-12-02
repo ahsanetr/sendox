@@ -161,6 +161,20 @@ export default defineRailway((ctx) => {
   const boot = {
     JWT_SECRET: ctx.shared.JWT_SECRET,
     ENCRYPTION_KEY: ctx.shared.ENCRYPTION_KEY,
+    // Temporarily the privileged URL, which is the state this has always
+    // been in — not `ctx.shared.APP_DATABASE_URL`.
+    //
+    // That shared variable points the runtime at `sendox_app`, which is
+    // neither SUPERUSER nor BYPASSRLS and is where this must end up. But its
+    // password does not match the one on the role: Postgres answers
+    // "password authentication failed for user sendox_app". The api refused
+    // to boot, and the worker — which connects lazily — deployed green and
+    // then failed every query, which is the worse of the two failures.
+    //
+    // Pointing it at the working URL rather than deleting it keeps the
+    // variable in place, so restoring the intended value is a one-line
+    // change once the password is confirmed.
+    APP_DATABASE_URL: db.env.DATABASE_URL,
   };
 
   /** The model. Only where agents actually run, which is not Beat. */
