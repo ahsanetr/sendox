@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from sendox_api.db import get_sessionmaker, global_session
 from sendox_api.dependencies import PlatformAdmin, SettingsDep
-from sendox_api.services import admin, templates
+from sendox_api.services import admin, asset_store, templates
 
 router = APIRouter(prefix="/admin", tags=["admin"], include_in_schema=False)
 
@@ -183,9 +183,11 @@ async def remove_template(
 
     if removed:
         # The row is the only thing that referenced the file. Leaving it is
-        # how a library directory fills with pictures of nothing.
-        for stale in _library_dir(settings).glob(f"{slug}.*"):
-            stale.unlink(missing_ok=True)
+        # how a library fills with pictures of nothing. The extension is not
+        # recorded on the row, so every one it could have been is removed;
+        # an absent object is not an error.
+        for extension in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+            asset_store.delete(settings, asset_store.library_key(f"{slug}{extension}"))
     if not removed:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such template")
     return {"deleted": True, "slug": slug}
@@ -228,14 +230,35 @@ def _store_design(settings: SettingsDep, slug: str, body: bytes, suffix: str) ->
     unchanged and the upload looks broken. Changing the URL is what actually
     busts a cache; shortening the lifetime only shortens the lie.
     """
-    directory = _library_dir(settings)
-    for stale in directory.glob(f"{slug}.*"):
-        stale.unlink(missing_ok=True)
+    # Replacing an entry's picture: the old extension may differ from the new
+    # one, and the unreferenced file would be litter nobody looks for.
+    for extension in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+        if extension != suffix:
+            asset_store.delete(settings, asset_store.library_key(f"{slug}{extension}"))
 
-    path = directory / f"{slug}{suffix}"
-    path.write_bytes(body)
+    filename = f"{slug}{suffix}"
+    url = asset_store.put(
+        settings,
+        asset_store.library_key(filename),
+        body,
+        content_type=_media_type(suffix),
+        cache_control=asset_store.LIBRARY_CACHE,
+    )
     version = sha256(body).hexdigest()[:10]
-    return f"{settings.tracking_origin}/library/{path.name}?v={version}"
+    # Local mode serves this itself; S3 returns the object's own URL.
+    if url.startswith("/"):
+        url = f"{settings.tracking_origin}{url}"
+    return f"{url}?v={version}"
+
+
+def _media_type(suffix: str) -> str:
+    return {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+    }.get(suffix, "application/octet-stream")
 
 
 @router.post(

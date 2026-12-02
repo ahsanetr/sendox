@@ -196,6 +196,23 @@ class Settings(BaseSettings):
     # and it is what makes the retention visible in our own logs.
     backup_retention_days: int = 7
 
+    # Email images and brand logos. A third key, separate again from SES and
+    # from backups: this one writes world-readable brand images, and it must
+    # not be able to send mail or delete a backup.
+    #
+    # Unset means local disk, which is how a laptop runs the stack without an
+    # AWS account. On Railway it must be set — a service filesystem there is
+    # ephemeral, so a derived image written to disk is gone on the next deploy
+    # while the URL to it is already inside sent email.
+    assets_s3_bucket: str | None = None
+    assets_s3_region: str = "ap-southeast-2"
+    assets_aws_access_key_id: str | None = None
+    assets_aws_secret_access_key: str | None = None
+    # The origin serving those objects. Separate from bucket and region so a
+    # CDN can be put in front later by changing one variable, rather than
+    # rewriting URLs that are already in recipients' inboxes.
+    assets_public_base_url: str | None = None
+
     @model_validator(mode="after")
     def _reject_weak_secrets(self) -> "Settings":
         """Refuse to start a production app with a weak or default signing key.

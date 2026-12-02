@@ -39,6 +39,7 @@ from sqlalchemy.orm import Session
 
 from sendox_api.config import Settings
 from sendox_api.models import BrandAsset
+from sendox_api.services import asset_store
 
 log = structlog.get_logger(__name__)
 
@@ -355,11 +356,32 @@ def usable(session: Session, tenant_id: uuid.UUID) -> list[BrandAsset]:
     )
 
 
-def store_derived(settings: Settings, name: str, data: bytes) -> str:
-    """Write an image we made, and return the path it is served at."""
-    directory = settings_dir(settings)
-    (directory / name).write_bytes(data)
-    return f"/assets/{name}"
+def store_derived(
+    settings: Settings,
+    tenant_id: uuid.UUID,
+    name: str,
+    data: bytes,
+    origin: str,
+    *,
+    content_type: str = "image/jpeg",
+) -> str:
+    """Write an image we made, and return the absolute URL to serve it from.
+
+    Absolute, not a path, because the two storage backends disagree about who
+    owns the origin: an S3 object's URL is fixed by the bucket, while a local
+    file is served by whichever host this process is answering on. Returning a
+    path and leaving the caller to prefix it meant every caller had to know
+    which backend was in use. They now get a URL that works.
+
+    `tenant_id` keys the object so a workspace purge is a prefix delete, and so
+    two workspaces never share one content-addressed file — see `asset_store`.
+    """
+    key = asset_store.asset_key(tenant_id, name)
+    url = asset_store.put(settings, key, data, content_type=content_type)
+    # Local mode returns a path; S3 returns the object's own URL.
+    if url.startswith("/"):
+        return f"{origin.rstrip('/')}{url}"
+    return url
 
 
 def settings_dir(settings: Settings) -> Path:
@@ -501,11 +523,10 @@ async def darkened_url(
     if shaded is None:
         return None
 
-    directory = settings_dir(settings)
     name = f"{asset.sha256[:24]}-{wanted}.jpg"
-    (directory / name).write_bytes(shaded)
-
-    asset.darkened_url = f"{origin}/assets/{name}"
+    asset.darkened_url = store_derived(
+        settings, asset.tenant_id, name, shaded, origin, content_type="image/jpeg"
+    )
     asset.meta = {**(asset.meta or {}), "darkened_area": wanted}
     session.flush()
     log.info("assets.darkened", sha=asset.sha256[:12], area=wanted, bytes=len(shaded))

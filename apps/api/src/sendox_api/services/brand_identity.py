@@ -586,8 +586,14 @@ async def ensure_dark_logo(
         return None
 
     digest = hashlib.sha256(data).hexdigest()[:24]
-    path = assets.store_derived(settings, f"logo-{digest}-dark.png", white)  # type: ignore[arg-type]
-    url = f"{origin.rstrip('/')}{path}"
+    url = assets.store_derived(
+        settings,  # type: ignore[arg-type]
+        profile.tenant_id,  # type: ignore[attr-defined]
+        f"logo-{digest}-dark.png",
+        white,
+        origin,
+        content_type="image/png",
+    )
     profile.logo_on_dark_url = url  # type: ignore[attr-defined]
     sources = dict(getattr(profile, "identity_sources", None) or {})
     sources["logo_on_dark"] = "recoloured from the light mark"
