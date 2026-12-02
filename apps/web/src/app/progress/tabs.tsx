@@ -44,6 +44,7 @@ export function ProgressTabs({
   designTrack,
   designAgent,
   pipeline,
+  deployment,
   changelog,
 }: {
   releases: Snapshot["releases"];
@@ -52,6 +53,7 @@ export function ProgressTabs({
   designTrack: Snapshot["designTrack"];
   designAgent: Snapshot["designAgent"];
   pipeline: Snapshot["pipeline"];
+  deployment: Snapshot["deployment"];
   changelog: Snapshot["changelog"];
 }) {
   const [active, setActive] = useState<TabId>("releases");
@@ -122,7 +124,9 @@ export function ProgressTabs({
           {tab.id === "modules" && <ModulesPanel all={all} counts={counts} />}
           {tab.id === "design" && <DesignPanel designTrack={designTrack} />}
           {tab.id === "agent" && <DesignAgentPanel agent={designAgent} />}
-          {tab.id === "pipeline" && <PipelinePanel pipeline={pipeline} />}
+          {tab.id === "pipeline" && (
+            <PipelinePanel pipeline={pipeline} deployment={deployment} />
+          )}
           {tab.id === "changelog" && <ChangelogPanel changelog={changelog} />}
         </div>
       ))}
@@ -279,7 +283,13 @@ function DesignPanel({
   );
 }
 
-function PipelinePanel({ pipeline }: { pipeline: Snapshot["pipeline"] }) {
+function PipelinePanel({
+  pipeline,
+  deployment,
+}: {
+  pipeline: Snapshot["pipeline"];
+  deployment: Snapshot["deployment"];
+}) {
   return (
     <>
       <p className="mt-2 max-w-[52ch] text-[0.8125rem] leading-relaxed text-pretty text-subtle-foreground">
@@ -310,6 +320,47 @@ function PipelinePanel({ pipeline }: { pipeline: Snapshot["pipeline"] }) {
           </li>
         ))}
       </ol>
+
+      {/* Where it runs. First question a supervisor asks, and the answer
+          changed on the date below — so it says which, when, and what was
+          checked rather than only claiming success. */}
+      <section className="mt-10 border-t border-border pt-6">
+        <h3 className="text-[0.9375rem] font-semibold tracking-tight">
+          Where it runs
+        </h3>
+        <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2 text-[0.8125rem]">
+          <div>
+            <dt className="text-muted-foreground">Backend</dt>
+            <dd className="font-medium">{deployment.host}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Moved</dt>
+            <dd className="tabular font-medium">{deployment.cutover}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Downtime</dt>
+            <dd className="tabular font-medium">
+              {deployment.downtime_minutes} min
+            </dd>
+          </div>
+        </dl>
+        <p className="mt-4 max-w-[52ch] text-[0.8125rem] leading-relaxed text-pretty text-subtle-foreground">
+          {deployment.blurb}
+        </p>
+        <ul className="mt-4 flex flex-col gap-1.5">
+          {deployment.verified.map((line) => (
+            <li
+              key={line}
+              className="flex gap-2 text-[0.8125rem] text-subtle-foreground"
+            >
+              <span aria-hidden className="shrink-0 text-primary">
+                ✓
+              </span>
+              <span className="text-pretty">{line}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
     </>
   );
 }

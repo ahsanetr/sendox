@@ -126,3 +126,74 @@ If you start a worker by hand, pass `--pool=threads` or tasks will fail in a con
 `make up-native` uses the machine's Homebrew Postgres **15**; compose pins **16**. Everything we use
 works on both, including row-level security. Compose is the parity reference — if something behaves
 oddly under `up-native`, check it under `make up` before debugging further.
+
+## The backend runs on Railway; the local stack is for localhost only
+
+Since **2 December 2026**, `api.sendox.online` answers from Railway. The Cloudflare tunnel is gone
+and the `cloudflared` process is no longer started — nothing on this laptop serves the public API,
+and the DNS record points at Railway (grey cloud, so Cloudflare does not proxy it).
+
+What this changes for development: the local stack is now a development environment and nothing
+else. You can stop it, break it, wipe its database and re-seed it without anyone noticing.
+
+### Starting it
+
+Postgres and Redis run as local services; the rest is three processes:
+
+```bash
+# 1. The vector store (Chroma persists into .chroma-data/)
+cd apps/api && uv run chroma run --path ../../.chroma-data --port 8001
+
+# 2. The MJML renderer
+pnpm dev:mjml
+
+# 3. The API and the worker, from apps/api
+uv run uvicorn sendox_api.main:app --reload --port 8000
+uv run celery -A sendox_api.worker.celery_app worker --loglevel=INFO --pool=threads --concurrency=4
+```
+
+`--pool=threads` is not optional on macOS: the default prefork pool breaks under its fork
+restrictions. Beat is not normally needed locally — it only enqueues periodic work.
+
+The web app points at whichever API you tell it to:
+
+```bash
+NEXT_PUBLIC_API_BASE_URL=http://localhost:8000 pnpm dev:web
+```
+
+Leave that variable out and the local frontend talks to **production**, which is occasionally what
+you want and never what you expect.
+
+### Reaching the deployed stack
+
+```bash
+railway link --project 924fad7a-ca86-4c9b-b6f2-1b7a3344547f --environment production
+railway ssh --service api -- sh -c 'psql "$DATABASE_URL"'   # a shell on the real database
+railway logs --service worker --deployment
+railway config plan                                          # what the IaC would change
+```
+
+`railway ssh` needs a key registered with Railway (`railway ssh keys add`) and
+`ssh.railway.com` in `~/.ssh/known_hosts`. Railway does not publish a host-key fingerprint, so
+that first connection is trust-on-first-use; the key in use is
+`SHA256:+S1xg92FrnHz6pY3bpkmh1OGtWQGNANXilPzlxA7B1g` (ED25519).
+
+### Two things that only bite in production
+
+**`pg_dump` must match the server's major version.** Railway's Postgres is 18 and Debian's
+`postgresql-client` is 17, and `pg_dump` refuses to run against a newer server — so the nightly
+backup failed silently until the image switched to `postgresql-client-18` from PGDG. If Railway
+upgrades the database, the image has to follow.
+
+**`pg_dump` also needs to bypass row-level security.** Locally the `sendox` role can neither
+bypass RLS nor act as superuser, so a plain `pg_dump` aborts with *"query would be affected by
+row-level security policy"* and writes nothing. Dump as a superuser (`ahsanali` on this machine)
+or set `BACKUP_DATABASE_URL`. On Railway the provided URL is already the `postgres` superuser,
+which is why the backup works there.
+
+### Assets are on S3, not on disk
+
+`var/assets` and `var/library` are still used when `ASSETS_*` is unset, which is the local
+default — so development needs no AWS account. In production those variables are set and every
+derived image goes to `s3://sendox-assets/assets/<tenant_id>/…`, because a Railway service's
+filesystem does not survive a deploy.

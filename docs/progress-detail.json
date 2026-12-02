@@ -1,7 +1,7 @@
 {
   "_comment": [
     "Plan data for the public progress page (sendox.online/progress and",
-    "/progress.json). Edit this file, not the HTML — the page is generated.",
+    "/progress.json). Edit this file, not the HTML \u2014 the page is generated.",
     "",
     "Why a second file beside BUILD-PLAN.md: the plan's table is the schedule,",
     "and it is the right source for phases, week estimates and therefore the",
@@ -15,7 +15,7 @@
     "",
     "Routine: update this after every checkpoint or merged feature."
   ],
-  "updated": "2026-12-01",
+  "updated": "2026-12-02",
   "states": {
     "done": "built and covered by tests",
     "partial": "something real runs, but the module is not finished",
@@ -68,7 +68,7 @@
       "release": "R1",
       "phase": "1.4",
       "state": "done",
-      "works": "Five onboarding questions, plus a sitemap crawler that reads a storefront's pages, its palette from the theme's CSS, and its logo — telling the version drawn for a light background from the one drawn for a dark one."
+      "works": "Five onboarding questions, plus a sitemap crawler that reads a storefront's pages, its palette from the theme's CSS, and its logo \u2014 telling the version drawn for a light background from the one drawn for a dark one."
     },
     {
       "id": "M7",
@@ -261,7 +261,7 @@
         "title": "Composer wired into the render endpoint",
         "state": "building",
         "date": "",
-        "note": "Rendering a draft now designs it. The plan is stored on the render and the email's provenance — which reference inspired which section — is shown beside it. Falls back to the three fixed layouts when the model is unavailable."
+        "note": "Rendering a draft now designs it. The plan is stored on the render and the email's provenance \u2014 which reference inspired which section \u2014 is shown beside it. Falls back to the three fixed layouts when the model is unavailable."
       },
       {
         "id": "CP4",
@@ -344,6 +344,10 @@
   },
   "changelog": [
     {
+      "date": "2026-12-02",
+      "note": "The backend moved to Railway. api.sendox.online now answers from Railway's network rather than a laptop behind a tunnel, with managed Postgres and Redis, self-hosted Chroma on a volume, and email images on S3. About 75 minutes of planned downtime, all of it on one evening; no data was lost \u2014 every table's row count was compared before and after, and the vector counts were rebuilt to match."
+    },
+    {
       "date": "2026-12-01",
       "note": "The Design Agent now designs each email from blocks, inspired by several reference designs at once, instead of picking one of three layouts."
     },
@@ -384,7 +388,7 @@
       "A step is 'live' only when it has run end to end through the real",
       "endpoint and produced a correct result. Built and unit-tested is",
       "'built-but-unproven'. Running but producing a wrong result is",
-      "'built-but-broken' — which is worth its own word, because it is the",
+      "'built-but-broken' \u2014 which is worth its own word, because it is the",
       "state most likely to be mistaken for working."
     ],
     "blurb": "How a merchant's sentence becomes an email. The library is design inspiration, never a template: the agent is shown several references and designs its own.",
@@ -407,7 +411,7 @@
         "n": 3,
         "name": "Context",
         "what": "Brand kit, brand knowledge, catalogue, and the picture pool.",
-        "where": "design/derive.py:load · services/assets.py:usable",
+        "where": "design/derive.py:load \u00b7 services/assets.py:usable",
         "state": "live"
       },
       {
@@ -455,7 +459,7 @@
       {
         "n": 10,
         "name": "Hero readability",
-        "what": "Darkens a bright hero where the type sits. Measured on the two runs below: 10.1:1 on one, 3.5:1 on the other — the second passes for the headline and not for the line under it.",
+        "what": "Darkens a bright hero where the type sits. Measured on the two runs below: 10.1:1 on one, 3.5:1 on the other \u2014 the second passes for the headline and not for the line under it.",
         "where": "services/assets.py:darkened_url",
         "state": "built-but-unproven"
       },
@@ -506,8 +510,8 @@
       {
         "brand": "Bosant",
         "brief": "Early access to the sale for subscribers, 24 hours before everyone else.",
-        "idea": "A warm, password-gated 'you first' letter built around one dark, quiet reveal — no discount numbers, no product grid, just the brand thanking its list and handing over the key before anyone else gets it.",
-        "subject": "24 timer før alle andre: julesalget åpner for deg",
+        "idea": "A warm, password-gated 'you first' letter built around one dark, quiet reveal \u2014 no discount numbers, no product grid, just the brand thanking its list and handing over the key before anyone else gets it.",
+        "subject": "24 timer f\u00f8r alle andre: julesalget \u00e5pner for deg",
         "sections": [
           {
             "block": "logo_header",
@@ -636,5 +640,18 @@
       "broken_images": 0,
       "qa_pass_rate": null
     }
+  },
+  "deployment": {
+    "host": "Railway",
+    "cutover": "2026-12-02",
+    "downtime_minutes": 75,
+    "blurb": "The API, the Celery worker and Celery Beat run on Railway, with managed Postgres 18 and Redis, Chroma self-hosted on a 5 GB volume, and the MJML renderer as a private sidecar. Only the API has a public address; everything else talks over private networking. Email images and brand logos are on S3. The web app stays on Vercel. Nightly database dumps go to a separate S3 bucket with seven days of retention.",
+    "verified": [
+      "every table's row count matched before and after the move",
+      "the knowledge base was rebuilt from stored pages, not re-crawled, and the vector counts match",
+      "row-level security still enforced, with no unprotected tables",
+      "images load from S3, and the bucket cannot be listed",
+      "errors from the API and the worker reach Sentry, tagged by service and commit"
+    ]
   }
 }

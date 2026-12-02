@@ -237,6 +237,16 @@ export type DesignAgent = {
   metrics: AgentMetrics;
 };
 
+/** Where the backend actually runs. On the page because "is it deployed"
+ *  is the first thing a supervisor asks, and the honest answer changed. */
+export type Deployment = {
+  host: string;
+  cutover: string;
+  downtime_minutes: number;
+  blurb: string;
+  verified: string[];
+};
+
 export type Detail = {
   updated: string;
   modules: Module[];
@@ -247,6 +257,7 @@ export type Detail = {
     checkpoints: Checkpoint[];
   };
   pipeline: { blurb: string; steps: PipelineStep[] };
+  deployment: Deployment;
   design_agent: DesignAgent;
   changelog: { date: string; note: string }[];
 };
@@ -302,6 +313,7 @@ export function snapshot() {
     },
     designTrack: extra.design_track,
     pipeline: extra.pipeline,
+    deployment: extra.deployment,
     designAgent: extra.design_agent,
     changelog: extra.changelog,
   };
