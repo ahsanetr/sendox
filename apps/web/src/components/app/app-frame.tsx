@@ -9,6 +9,7 @@ import { logout } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { Sidebar } from "@/components/app/sidebar";
 import { SignInScreen } from "@/components/app/sign-in-screen";
+import { UnreachableScreen } from "@/components/app/unreachable-screen";
 
 /** The product chrome from the approved design: a white rail that stays put, a
  *  white top bar, and a scrolling canvas between them.
@@ -23,7 +24,7 @@ import { SignInScreen } from "@/components/app/sign-in-screen";
  *  full of links you cannot use is worse than no rail.
  */
 export function AppFrame({ children }: { children: ReactNode }) {
-  const { me, loading, refresh } = useSession();
+  const { me, loading, unreachable, refresh } = useSession();
   const pathname = usePathname();
 
   // Public pages, returned before the session is even consulted. /progress is
@@ -41,6 +42,14 @@ export function AppFrame({ children }: { children: ReactNode }) {
         <p className="text-sm text-muted-foreground">Loading…</p>
       </div>
     );
+  }
+
+  // An unreachable API is not a logout. Asking for credentials that cannot be
+  // delivered wastes the reader's time and hides the real problem, so this is
+  // checked before the sign-in screen. /dev is exempt: diagnosing an API that
+  // is down is the entire reason that page exists.
+  if (!me && unreachable && pathname !== "/dev") {
+    return <UnreachableScreen />;
   }
 
   // The system page is deliberately reachable without an account: it is how you

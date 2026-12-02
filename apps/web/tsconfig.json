@@ -11,6 +11,10 @@
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
+    // Node's test runner strips types but does not resolve extensionless
+    // imports, so test files import `./thing.ts` explicitly. Safe with
+    // `noEmit`, which is already on.
+    "allowImportingTsExtensions": true,
     "jsx": "react-jsx",
     "incremental": true,
     "plugins": [
