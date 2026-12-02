@@ -46,6 +46,7 @@ from sendox_api.services import (
     designer,
     email_layouts,
     generation,
+    jobs,
     personalisation,
     prompts,
     validation,
@@ -344,6 +345,66 @@ async def view_render(
                 "Referrer-Policy": "no-referrer",
             },
         )
+
+
+class BuildIn(BaseModel):
+    """Start a build. `layout` set means the merchant overrode the design."""
+
+    layout: str | None = Field(default=None, max_length=64)
+    # The caller's idempotency key. A browser that loses its connection and
+    # resends, or a double-click, arrives with the same one and gets the
+    # same job rather than a second seven-minute model call.
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+@router.post(
+    "/{message_id}/build",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Ask the Design Agent to build the email, and return a job",
+)
+async def build_message(
+    message_id: uuid.UUID, payload: BuildIn, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    """Hand the work to the worker and answer immediately.
+
+    Building takes two to seven minutes — the composer reads a brief, looks
+    at six references, writes a plan, fills the copy and renders. A request
+    held open for that long is abandoned by the browser, by the proxy and
+    by the person, at three different moments and with no way to tell which.
+
+    The synchronous `POST /render` is still there. It is what a script
+    wants, and what the fixed-layout path has always used.
+    """
+    _require_editor(workspace, "building a message")
+
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        message = session.get(Message, message_id)
+        if message is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such message")
+
+        job, created = jobs.create(
+            session,
+            workspace.tenant_id,
+            kind="render_message",
+            request={"message_id": str(message_id), "layout": payload.layout},
+            request_key=payload.request_key,
+        )
+        body = jobs.as_dict(job)
+
+    # Enqueued after the transaction commits, never inside it: a task that
+    # starts before the row is visible looks up a job that does not exist.
+    if created:
+        from sendox_api.tasks import render_message as task
+
+        task.delay(
+            str(workspace.tenant_id),
+            str(message_id),
+            body["id"],
+            payload.layout,
+            str(workspace.user_id) if workspace.user_id else None,
+        )
+
+    return body
 
 
 @router.post(

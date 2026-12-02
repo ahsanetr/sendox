@@ -24,6 +24,7 @@ from sendox_api.routers import (
     dev,
     health,
     invitations,
+    jobs,
     messages,
     sandbox,
     sending,
@@ -103,6 +104,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(brand.router)
     app.include_router(messages.router)
     app.include_router(sending.router)
+    app.include_router(jobs.router)
     app.include_router(sandbox.router)
     app.include_router(admin.router)
     # Hit by mail clients, not by the web app. Root-level and unversioned:

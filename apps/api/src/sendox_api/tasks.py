@@ -24,6 +24,95 @@ def ping(payload: str = "pong") -> dict[str, Any]:
     return {"status": "ok", "echo": payload}
 
 
+@celery_app.task(name="sendox.render_message", bind=True, max_retries=2)
+def render_message(
+    self: Any,
+    tenant_id: str,
+    message_id: str,
+    job_id: str,
+    layout_id: str | None = None,
+    requested_by: str | None = None,
+) -> dict[str, Any]:
+    """Design and build one email (M11), in the worker where it belongs.
+
+    This is the long one: the composer reads a brief, looks at six
+    reference designs, writes a plan, fills the copy and renders — two to
+    seven minutes. Holding an HTTP connection open for that is what made
+    the browser, the proxy and the person all give up at different moments.
+
+    Safe to retry. A render is a new version of the draft rather than an
+    edit of the last one, so a second attempt after a timeout produces
+    version three rather than corrupting version two — and the job row
+    stops a *caller* retry from starting a second one at all.
+    """
+    import asyncio
+    import uuid as _uuid
+
+    from sendox_api.db import tenant_session
+    from sendox_api.models import Message
+    from sendox_api.services import designer, jobs
+
+    settings = get_settings()
+    tenant = _uuid.UUID(tenant_id)
+    job = _uuid.UUID(job_id)
+
+    with tenant_session(settings, tenant) as session:
+        jobs.claimed(session, job, self.request.id or "")
+
+    async def run() -> dict[str, Any]:
+        with tenant_session(settings, tenant) as session:
+            message = session.get(Message, _uuid.UUID(message_id))
+            if message is None:
+                raise RuntimeError("the draft disappeared before it could be built")
+            row = await designer.render(
+                settings,
+                session,
+                tenant,
+                message,
+                layout_id=layout_id,
+                requested_by=_uuid.UUID(requested_by) if requested_by else None,
+            )
+            return {
+                "render_id": str(row.id),
+                "message_id": message_id,
+                "layout_id": row.layout_id,
+                "version": row.version,
+                "html_bytes": row.html_bytes,
+                "sections": len((row.design_plan or {}).get("sections", [])),
+                "warnings": len(row.warnings),
+            }
+
+    try:
+        result = asyncio.run(run())
+    except Exception as exc:
+        with tenant_session(settings, tenant) as session:
+            jobs.failed(session, job, _readable(exc))
+        log.error("render_message.failed", tenant=tenant_id, error=str(exc)[:300])
+        raise self.retry(exc=exc, countdown=30) from exc
+
+    with tenant_session(settings, tenant) as session:
+        jobs.finished(session, job, result)
+    return {"status": "ok", **result}
+
+
+def _readable(exc: Exception) -> str:
+    """What to put in front of the person who pressed the button.
+
+    Not a traceback — Sentry has those. They want to know whether pressing
+    it again will help, so a timeout says so and a validation error says
+    what was wrong.
+    """
+    text = str(exc)
+    if "timed out" in text.lower() or "timeout" in text.lower():
+        return "The model did not answer in time. Try again — the work is not lost."
+    if "CannotCompose" in type(exc).__name__ or "no usable design" in text:
+        return (
+            "The Design Agent could not produce a usable design after three "
+            "attempts. Try again, or build with a fixed layout."
+        )
+    return text[:400]
+
+
 @celery_app.task(name="sendox.backup_database", bind=True, max_retries=2)
 def backup_database(self: Any) -> dict[str, Any]:
     """Nightly `pg_dump` to S3, then prune past the retention window.
