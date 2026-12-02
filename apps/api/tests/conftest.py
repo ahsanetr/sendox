@@ -1,3 +1,4 @@
+import uuid
 from collections.abc import Iterator
 
 import pytest
@@ -5,6 +6,7 @@ import sqlalchemy
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from sendox_api.clients import chroma
 from sendox_api.config import Settings
 from sendox_api.db import get_sessionmaker
 from sendox_api.main import create_app
@@ -65,6 +67,31 @@ def _purge_test_data() -> Iterator[None]:
         return
 
     yield
+
+    # Which workspaces this run created. Collected before anything is deleted,
+    # because once the rows are gone there is no way to know whose collections
+    # and objects to remove — the id is the only handle.
+    created: set[str] = set()
+    try:
+        with get_sessionmaker(settings)() as session:
+            created = {
+                str(row[0]) for row in session.execute(text("SELECT id FROM tenants"))
+            } - pre_existing
+    except sqlalchemy.exc.SQLAlchemyError:
+        created = set()
+
+    # Drop their Chroma collections.
+    #
+    # This is why production had 154 orphaned collections against 5 live ones:
+    # the suite deleted its tenants from Postgres and nothing ever dropped the
+    # vectors, so every run leaked permanently — 97% of collections and 65% of
+    # all vectors belonged to workspaces that no longer existed. Postgres was
+    # tidy because `tenants` cascades; Chroma has no foreign keys to cascade.
+    for tenant_id in created:
+        try:
+            chroma.drop(settings, uuid.UUID(tenant_id))
+        except Exception:  # noqa: BLE001 - teardown must not fail a green run
+            continue
 
     try:
         with get_sessionmaker(settings)() as session:

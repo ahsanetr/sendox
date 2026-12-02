@@ -144,8 +144,36 @@ def stats(settings: Settings, tenant_id: UUID) -> dict[str, Any]:
     }
 
 
+def existing_collection(settings: Settings, tenant_id: UUID) -> Collection | None:
+    """The workspace's collection if it has one, without creating it.
+
+    `get_collection` is get-*or-create*, which is right when indexing and
+    wrong everywhere else. Counting vectors for an audit, or checking whether
+    a purge left anything behind, must not bring into existence the thing it
+    is asking about — otherwise reading the system changes it, and "no
+    collection" becomes unobservable.
+
+    Asking cost real orphans: an audit of 159 collections created empty ones
+    for the workspaces that had none.
+    """
+    try:
+        return get_client(settings).get_collection(collection_name(tenant_id))
+    except Exception:  # noqa: BLE001 - chromadb raises for a missing collection
+        return None
+
+
+def count_if_exists(settings: Settings, tenant_id: UUID) -> int:
+    """How many vectors a workspace has. Zero when it has no collection."""
+    collection = existing_collection(settings, tenant_id)
+    return int(collection.count()) if collection is not None else 0
+
+
 def drop(settings: Settings, tenant_id: UUID) -> None:
-    """Remove a workspace's knowledge base entirely (used by tests and re-crawls)."""
+    """Remove a workspace's knowledge base entirely.
+
+    Idempotent: an absent collection is success, because a purge that fails
+    on something already gone is a purge that cannot be retried.
+    """
     try:
         get_client(settings).delete_collection(collection_name(tenant_id))
     except Exception:  # noqa: BLE001 - absent collection is not an error here
