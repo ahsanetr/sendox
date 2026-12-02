@@ -19,6 +19,15 @@ const nextConfig: NextConfig = {
   // keeps the account row and the scheme picker — it sat on top of them.
   devIndicators: { position: "bottom-right" },
 
+  experimental: {
+    // Set by `next upgrade --agent=security`. It records that this app takes
+    // security patches through the agent upgrade path, and it is why
+    // `next build` no longer aborts on the advisory notice before succeeding
+    // on a retry — which on a fresh CI or Vercel build environment would have
+    // failed the build outright rather than merely once.
+    agentUpgrade: "security",
+  },
+
   turbopack: {
     rules: {
       "*.css": {
