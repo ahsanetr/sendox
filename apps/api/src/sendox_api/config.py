@@ -49,6 +49,19 @@ class Settings(BaseSettings):
 
     # Backing services
     database_url: str = "postgresql+psycopg://sendox:sendox@localhost:5432/sendox"
+    # The URL the application serves requests on, when it should differ from
+    # the one above.
+    #
+    # `database_url` has to be privileged: Alembic creates roles and policies,
+    # and `pg_dump` needs to read past row-level security. Railway's provided
+    # URL is the `postgres` superuser, for whom RLS is skipped entirely — so
+    # until this is set, isolation rests on every session helper remembering
+    # to `SET LOCAL ROLE sendox_app`, which `RESET ROLE` can undo from inside
+    # a transaction.
+    #
+    # Point this at `sendox_app` in production. Unset, it falls back to
+    # `database_url` so one URL still runs a laptop and the test suite.
+    app_database_url: str | None = None
     redis_url: str = "redis://localhost:6379/0"
     chroma_url: str = "http://localhost:8001"
     mjml_url: str = "http://localhost:7070"

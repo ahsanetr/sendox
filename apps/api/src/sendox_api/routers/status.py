@@ -14,7 +14,7 @@ from sqlalchemy import text
 
 from sendox_api import __version__
 from sendox_api.config import Settings
-from sendox_api.db import global_session, session_role
+from sendox_api.db import connection_role, global_session, session_role
 from sendox_api.dependencies import SettingsDep
 from sendox_api.models import Base, TenantScoped
 
@@ -75,6 +75,7 @@ async def database(settings: SettingsDep) -> dict[str, Any]:
     try:
         with global_session(settings) as session:
             role, is_superuser = session_role(session)
+            login_role, login_privileged = connection_role(session)
             revision = session.execute(text("SELECT version_num FROM alembic_version")).scalar()
             tables = sorted(
                 session.execute(
@@ -107,11 +108,18 @@ async def database(settings: SettingsDep) -> dict[str, Any]:
         "migration_revision": revision,
         "session_role": role,
         "session_is_superuser": is_superuser,
+        # The login role, which `session_role` cannot see: SET LOCAL ROLE
+        # changes current_user, so a superuser connection reports the
+        # assumed role and looks correct.
+        "connection_role": login_role,
+        "connection_can_bypass_rls": login_privileged,
         "tables": tables,
         "tenant_scoped_tables": expected,
         "rls_protected_tables": protected,
         "unprotected_tables": unprotected,
         "enforced": not is_superuser and not unprotected,
+        # Stricter: the connection itself cannot read past a policy.
+        "enforced_by_connection": not login_privileged and not unprotected,
     }
 
 

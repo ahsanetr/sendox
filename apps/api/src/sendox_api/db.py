@@ -27,8 +27,27 @@ def _engine_for(database_url: str) -> Engine:
     return create_engine(database_url, pool_pre_ping=True, future=True)
 
 
+def runtime_url(settings: Settings) -> str:
+    """The URL the application serves requests on.
+
+    Distinct from `database_url`, which is the privileged one used for
+    migrations and for the nightly dump. On Railway the provided URL connects
+    as `postgres` — superuser, and `rolbypassrls = true` — so row-level
+    security applied only because every session helper runs `SET LOCAL ROLE
+    sendox_app` first. That is one forgotten helper away from a query that
+    reads every tenant's rows, and `RESET ROLE` undoes it from inside a
+    transaction.
+
+    Pointing this at a role that cannot bypass RLS moves the boundary from
+    "the application remembers to drop privileges" to "the connection never
+    had them". Unset, behaviour is exactly as before, which keeps a laptop
+    and the test suite working with one URL.
+    """
+    return settings.app_database_url or settings.database_url
+
+
 def get_engine(settings: Settings) -> Engine:
-    return _engine_for(settings.database_url)
+    return _engine_for(runtime_url(settings))
 
 
 @lru_cache
@@ -37,7 +56,7 @@ def _sessionmaker_for(database_url: str) -> sessionmaker[Session]:
 
 
 def get_sessionmaker(settings: Settings) -> sessionmaker[Session]:
-    return _sessionmaker_for(settings.database_url)
+    return _sessionmaker_for(runtime_url(settings))
 
 
 def _assume_app_role(session: Session, settings: Settings) -> None:
@@ -169,6 +188,27 @@ def session_role(session: Session) -> tuple[str, bool]:
     """
     row = session.execute(
         text("SELECT current_user, (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)")
+    ).one()
+    return str(row[0]), bool(row[1])
+
+
+def connection_role(session: Session) -> tuple[str, bool]:
+    """The role the connection authenticated as, before any `SET ROLE`.
+
+    Reported separately because `session_role` cannot see it: `SET LOCAL ROLE`
+    changes `current_user`, so a connection that authenticated as a superuser
+    reports the harmless assumed role and looks correct. `session_user` is the
+    login role and does not change.
+
+    This is the difference between "isolation is enforced by the connection"
+    and "isolation is enforced by the application remembering to drop
+    privileges", and only the first survives a query that forgets to.
+    """
+    row = session.execute(
+        text(
+            "SELECT session_user, "
+            "(SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = session_user)"
+        )
     ).one()
     return str(row[0]), bool(row[1])
 

@@ -16,6 +16,7 @@ import redis.asyncio as aioredis
 from sqlalchemy import create_engine, text
 
 from sendox_api.config import Settings
+from sendox_api.db import runtime_url
 
 PROBE_TIMEOUT_SECONDS = 3.0
 
@@ -62,7 +63,7 @@ async def _timed(name: str, probe: Coroutine[Any, Any, None]) -> ProbeResult:
 
 async def _check_postgres(settings: Settings) -> None:
     def query() -> None:
-        engine = create_engine(settings.database_url, pool_pre_ping=True)
+        engine = create_engine(runtime_url(settings), pool_pre_ping=True)
         try:
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
