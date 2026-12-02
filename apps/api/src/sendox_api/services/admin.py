@@ -141,6 +141,33 @@ def delete_tenant(session: Session, tenant_id: uuid.UUID, *, actor_email: str) -
         sandbox=tenant.sandbox,
         actor=actor_email,
     )
-    session.delete(tenant)
-    session.flush()
+    # Deliberately not `session.delete(tenant)`. The cascade was always
+    # complete in Postgres and touched nothing else, so a deleted workspace
+    # kept its Chroma collection, its images and its Redis keys — which is
+    # how production reached 154 orphaned collections against 5 live ones.
+    #
+    # The purge runs as a task because it spans four systems, and the row has
+    # to be the last thing to go: the Celery task ids and the derived image
+    # names live on rows, and once those are gone the data they point at is
+    # unreachable rather than deleted.
+    _purge_now(tenant_id)
     return name
+
+
+def _purge_now(tenant_id: uuid.UUID) -> None:
+    """Purge in-request rather than through the queue.
+
+    The endpoint answers `{"deleted": true}`, and an operator reading that is
+    entitled to find the workspace gone — enqueueing left the row in place
+    until a worker picked it up, so the list still showed it. A test caught
+    exactly that.
+
+    In-request is affordable here: one Chroma collection, a prefix of a few
+    objects, two Redis keys and one cascading row. The task
+    (`sendox.purge_workspace`) stays for the paths where latency does matter —
+    the scheduled purge after the soft-delete window, where nobody is waiting.
+    """
+    from sendox_api.config import get_settings
+    from sendox_api.services import purge
+
+    purge.purge(get_settings(), tenant_id)

@@ -113,6 +113,35 @@ def _readable(exc: Exception) -> str:
     return text[:400]
 
 
+@celery_app.task(name="sendox.purge_workspace", bind=True, max_retries=5)
+def purge_workspace(self: Any, tenant_id: str) -> dict[str, Any]:
+    """Remove a workspace from every store: Postgres, Chroma, S3, Redis.
+
+    A task rather than part of the request, because it touches four systems
+    and any of them can be slow or briefly unavailable — and a delete that
+    half-succeeded inside an HTTP handler leaves nobody to finish it.
+
+    Retried with a long backoff, which is only safe because `purge` is
+    idempotent: a second run finds the collection already dropped, the prefix
+    already empty and the row already gone, and reports zero rather than
+    failing.
+    """
+    import uuid as _uuid
+
+    from sendox_api.services import purge
+
+    settings = get_settings()
+    try:
+        removed = purge.purge(settings, _uuid.UUID(tenant_id))
+    except Exception as exc:
+        # Ten minutes, five times: the failures worth waiting out are an S3
+        # throttle or a restarting Chroma, not a bad id.
+        log.error("purge.failed", tenant=tenant_id, error=str(exc)[:400])
+        raise self.retry(exc=exc, countdown=600) from exc
+
+    return {"status": "ok", **removed.as_dict()}
+
+
 @celery_app.task(name="sendox.backup_database", bind=True, max_retries=2)
 def backup_database(self: Any) -> dict[str, Any]:
     """Nightly `pg_dump` to S3, then prune past the retention window.
