@@ -18,6 +18,9 @@ type SessionState = {
   me: Me | null;
   loading: boolean;
   error: string | null;
+  /** The API never answered, after the client had already retried. Distinct
+   *  from being signed out, and the two must not look the same on screen. */
+  unreachable: boolean;
   activeWorkspaceId: string | null;
   activeWorkspace: Me["workspaces"][number] | null;
   role: MemberRole | null;
@@ -50,6 +53,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [unreachable, setUnreachable] = useState(false);
   const [activeWorkspaceId, setActive] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -58,6 +62,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const next = await getMe();
       setMe(next);
       setError(null);
+      setUnreachable(false);
 
       // Keep the remembered workspace only while it is still one of theirs.
       const stored = readStored();
@@ -67,6 +72,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setMe(null);
       // Not being signed in is a state, not an error worth showing.
       setError(cause instanceof ApiError && cause.isUnauthenticated ? null : String(cause));
+      // By the time this runs the client has already retried, so an unreachable
+      // API here means genuinely unreachable rather than one dead socket.
+      setUnreachable(cause instanceof ApiError && cause.isUnreachable);
     } finally {
       setLoading(false);
     }
@@ -90,13 +98,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       me,
       loading,
       error,
+      unreachable,
       activeWorkspaceId,
       activeWorkspace,
       role: activeWorkspace?.role ?? null,
       refresh: () => void load(),
       setActiveWorkspaceId,
     };
-  }, [me, loading, error, activeWorkspaceId, load, setActiveWorkspaceId]);
+  }, [me, loading, error, unreachable, activeWorkspaceId, load, setActiveWorkspaceId]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

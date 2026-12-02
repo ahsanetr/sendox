@@ -1,6 +1,8 @@
 // Typed client for the Sendox API. One place that knows the base URL and the
 // response shapes, so components stay free of fetch plumbing.
 
+import { reportHandled } from "@/lib/report";
+import { classify, describe, withRetry } from "@/lib/retry";
 import { shrinkForUpload } from "@/lib/shrink";
 
 export const API_BASE =
@@ -121,6 +123,12 @@ export class ApiError extends Error {
   get isUnauthenticated(): boolean {
     return this.status === 401;
   }
+
+  /** The API never answered — as opposed to answering badly. Status 0 is our
+   *  own marker for that, since no HTTP status exists for "no response". */
+  get isUnreachable(): boolean {
+    return this.status === 0;
+  }
 }
 
 /** Pydantic reports field errors as objects; our own validation as plain strings. */
@@ -140,21 +148,64 @@ function readDetail(body: unknown, fallback: string): string {
   return fallback;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/** Options that change how a call is retried rather than what it sends. */
+type RequestOptions = {
+  /** Set when the body already carries a `request_key` the API de-duplicates
+   *  on, which is what makes resending the POST free rather than dangerous.
+   *
+   *  The key travels in the payload, not a header — `POST /messages/{id}/build`
+   *  reads `request_key` off the JSON body — so this flag only asserts that the
+   *  caller put it there. Declaring it without sending it would turn a
+   *  four-minute model call into four of them. */
+  requestKey?: string;
+  /** Sign-in, which is safe to resend because it only re-sends credentials. */
+  isLogin?: boolean;
+};
+
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  options: RequestOptions = {},
+): Promise<T> {
+  const method = (init?.method ?? "GET").toUpperCase();
+  const kind = classify({ method, requestKey: options.requestKey, isLogin: options.isLogin });
+
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}${path}`, {
-      ...init,
-      headers: { "content-type": "application/json", ...init?.headers },
-      // The API issues an httpOnly session cookie, so the session is never
-      // readable by page scripts. localhost:3000 and localhost:8000 are the same
-      // site (ports do not change the site), so a SameSite=Lax cookie is sent.
-      credentials: "include",
-      cache: "no-store",
-    });
+    response = await withRetry(
+      () =>
+        fetch(`${API_BASE}${path}`, {
+          ...init,
+          headers: { "content-type": "application/json", ...init?.headers },
+          // The API issues an httpOnly session cookie, so the session is never
+          // readable by page scripts. localhost:3000 and localhost:8000 are the same
+          // site (ports do not change the site), so a SameSite=Lax cookie is sent.
+          credentials: "include",
+          cache: "no-store",
+        }),
+      {
+        kind,
+        endpoint: path,
+        method,
+        onRetry: (event) =>
+          reportHandled(describe(event), {
+            level: event.willRetry ? "warning" : "error",
+            // Tags must stay low-cardinality, so the path is not one: it
+            // carries workspace and message ids. It goes in `extra`, which is
+            // unindexed.
+            tags: {
+              area: "api",
+              kind: event.kind,
+              outcome: event.willRetry ? "retrying" : "exhausted",
+            },
+            extra: event,
+          }),
+      },
+    );
   } catch {
-    // A network-level failure means the API is not reachable at all, which is a
-    // different problem from a 5xx and worth saying plainly.
+    // Only a transport failure reaches here — anything with a status code
+    // resolves, however bad the status. So the API is not reachable at all,
+    // which is a different problem from a 5xx and worth saying plainly.
     throw new ApiError(`Cannot reach the API at ${API_BASE}`, 0);
   }
 
@@ -310,10 +361,16 @@ export const verifyEmail = (token: string) =>
   });
 
 export const login = (email: string, password: string) =>
-  request<{ user: Me["user"] }>("/auth/login", {
-    method: "POST",
-    body: JSON.stringify({ email, password }),
-  });
+  request<{ user: Me["user"] }>(
+    "/auth/login",
+    {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    },
+    // Safe to send twice: a second attempt re-sends the same credentials and
+    // either issues a session or rejects them, exactly as the first would.
+    { isLogin: true },
+  );
 
 export const logout = () =>
   request<{ status: string }>("/auth/logout", { method: "POST" });

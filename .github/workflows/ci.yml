@@ -88,6 +88,11 @@ jobs:
       - name: Lint
         run: pnpm lint:web
 
+      # Node runs the TypeScript directly (type stripping, 22.18+), so the
+      # retry policy is tested without adding a test framework to the web app.
+      - name: Tests
+        run: pnpm test:web
+
       - name: Build
         run: pnpm build:web
 

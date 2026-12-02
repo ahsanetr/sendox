@@ -6,6 +6,7 @@
     "dev:web": "pnpm --filter @sendox/web dev",
     "build:web": "pnpm --filter @sendox/web build",
     "lint:web": "pnpm --filter @sendox/web lint",
+    "test:web": "pnpm --filter @sendox/web test",
     "dev:mjml": "pnpm --filter @sendox/mjml-renderer dev"
   }
 }
