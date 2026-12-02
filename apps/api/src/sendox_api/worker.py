@@ -4,9 +4,13 @@ Shares the API's codebase on purpose: workers need the same models, settings and
 service clients, and a second package would mean duplicating all of it.
 """
 
+from typing import Any
+
 from celery import Celery
 from celery.schedules import crontab
+from celery.signals import beat_init, celeryd_init
 
+from sendox_api import observability
 from sendox_api.config import get_settings
 from sendox_api.services import freshness
 
@@ -48,3 +52,23 @@ celery_app.conf.update(
         },
     },
 )
+
+
+# Sentry is started from a startup signal rather than at import time, because
+# this module is imported by the API as well — `sendox_api.tasks` is reachable
+# from a request handler — and the API installs the FastAPI integration
+# instead. Importing must therefore install nothing.
+#
+# Two signals, not one. `celeryd_init` fires for a worker; Beat never emits it,
+# and it has its own `beat_init`. Wiring only the first leaves Beat silently
+# unreported, which is the process you would least notice had stopped.
+
+
+@celeryd_init.connect
+def _start_sentry_for_worker(**_: Any) -> None:
+    observability.start(settings, service="worker")
+
+
+@beat_init.connect
+def _start_sentry_for_beat(**_: Any) -> None:
+    observability.start(settings, service="beat")

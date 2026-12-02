@@ -15,7 +15,7 @@ dependencies = [
     "redis>=5.2",
     "httpx>=0.28",
     "structlog>=24.4",
-    "sentry-sdk[fastapi]>=2.18",
+    "sentry-sdk[fastapi]>=2.68",
     "pwdlib[argon2]>=0.2",
     "pyjwt>=2.9",
     "cryptography>=43",
@@ -81,9 +81,11 @@ module = ["celery.*", "chromadb.*"]
 ignore_missing_imports = true
 
 # Celery's @task decorator is untyped, so strict mode flags every task it wraps.
-# Narrowed to the tasks module rather than relaxed globally.
+# Its signal decorators (`@celeryd_init.connect`, `@beat_init.connect`) are
+# untyped for the same reason, which is why `worker` is listed too.
+# Narrowed to these two modules rather than relaxed globally.
 [[tool.mypy.overrides]]
-module = ["sendox_api.tasks"]
+module = ["sendox_api.tasks", "sendox_api.worker"]
 disallow_untyped_decorators = false
 
 [tool.pytest.ini_options]

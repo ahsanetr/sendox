@@ -5,14 +5,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-import sentry_sdk
 import structlog
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
 
-from sendox_api import __version__
+from sendox_api import __version__, observability
 from sendox_api.clients import chroma
 from sendox_api.config import Settings, get_settings
 from sendox_api.dependencies import local_only
@@ -50,13 +49,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging(settings)
     log = structlog.get_logger(__name__)
 
-    if settings.sentry_dsn:
-        sentry_sdk.init(
-            dsn=settings.sentry_dsn,
-            environment=settings.env,
-            release=f"sendox-api@{__version__}",
-            traces_sample_rate=0.1,
-        )
+    # The FastAPI and logging integrations, the Railway environment and the
+    # deployed commit as the release all live in one place now, because the
+    # worker and Beat need the same treatment with a different integration.
+    observability.start(settings, service="api")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

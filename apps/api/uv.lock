@@ -2335,7 +2335,7 @@ requires-dist = [
     { name = "scikit-learn", marker = "extra == 'ml'", specifier = ">=1.5" },
     { name = "selectolax", specifier = ">=0.3" },
     { name = "sentence-transformers", marker = "extra == 'ml'", specifier = ">=3.3" },
-    { name = "sentry-sdk", extras = ["fastapi"], specifier = ">=2.18" },
+    { name = "sentry-sdk", extras = ["fastapi"], specifier = ">=2.68" },
     { name = "sqlalchemy", specifier = ">=2.0.36" },
     { name = "structlog", specifier = ">=24.4" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
