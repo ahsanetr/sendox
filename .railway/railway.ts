@@ -83,7 +83,14 @@ export default defineRailway((ctx) => {
    * production, and a collection written by one version is not guaranteed
    * readable by another.
    */
-  const chromaData = volume("chroma-data", { sizeMB: HOBBY_MAX_VOLUME_MB });
+  // Region is pinned to the one Railway placed it in. Leaving it out is not
+  // neutral: IaC reads the absence as "set region to null", which it treats as
+  // a placement change and marks destructive — and moving a volume is how you
+  // lose what is on it. It must match where the services run, `iad`.
+  const chromaData = volume("chroma-data", {
+    region: "iad",
+    sizeMB: HOBBY_MAX_VOLUME_MB,
+  });
 
   const chroma = service("chroma", {
     source: image("chromadb/chroma:1.5.9"),
@@ -191,7 +198,19 @@ export default defineRailway((ctx) => {
   /** The only service with a public domain. */
   const api = service("api", {
     source: github(REPO, { branch: BRANCH, rootDirectory: PYTHON_ROOT }),
-    start: "uvicorn sendox_api.main:app --host 0.0.0.0 --port $PORT",
+    // Wrapped in a shell because IaC runs `start` in exec form, with no
+    // variable expansion: uvicorn received the literal string `$PORT` and
+    // exited with "Invalid value for '--port'" on every restart. The old
+    // `startCommand` in railway.json was interpolated, so this is a real
+    // behavioural difference between the two systems, not a typo.
+    //
+    // `exec` so uvicorn becomes PID 1 and receives SIGTERM directly; without
+    // it the shell holds the signal and the container is killed after the
+    // grace period instead of shutting down cleanly.
+    //
+    // `${PORT:-8000}` because PORT only exists once the service has a target
+    // port, and a service that cannot boot cannot be given one.
+    start: 'sh -c \'exec uvicorn sendox_api.main:app --host 0.0.0.0 --port "${PORT:-8000}"\'',
     // Migrations run here rather than in the start command, so a failed
     // migration fails the deploy and the previous version keeps serving
     // instead of four replicas racing `alembic upgrade head` on boot.
