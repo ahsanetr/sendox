@@ -44,3 +44,6 @@ htmlcov/
 
 # Vercel CLI link state — per-machine, not part of the project.
 .vercel
+
+# Scratch git worktrees created for isolated work.
+.claude/worktrees/
