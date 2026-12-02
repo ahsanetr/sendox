@@ -19,10 +19,12 @@ DEVLOG with screenshots instead of being asserted here.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from sendox_api.config import Settings
 from sendox_api.models import Message, MessageChannel, MessageStatus
@@ -680,3 +682,62 @@ def test_a_null_reference_is_an_answer_rather_than_a_failure() -> None:
         '{"layout":"announcement","products":[],"reference":null,"reason":"r"}'
     )
     assert parsed["reference"] == ""
+
+
+def test_the_built_email_can_be_opened_as_a_page(client: TestClient, settings: Settings) -> None:
+    """A merchant's "view in browser", like every email tool has.
+
+    The in-app preview puts this HTML in a fully sandboxed iframe because it
+    is assembled from model output and a merchant's catalogue. Serving it as
+    a page on our own origin would hand that content the session cookie, so
+    the sandbox has to be reinstated with a header.
+    """
+    from tests.helpers import first_workspace, register_and_verify
+
+    owner = register_and_verify(client, prefix="view", workspace_name="Northwind")
+    workspace = first_workspace(client, owner)["id"]
+
+    message = client.post(
+        f"/workspaces/{workspace}/messages",
+        json={"goal": "A short note about the cold snap"},
+        headers=owner.auth,
+    )
+    if message.status_code != 201:
+        pytest.skip("writing needs a model; the view is exercised on a built draft")
+
+    message_id = message.json()["id"]
+    client.post(
+        f"/workspaces/{workspace}/messages/{message_id}/render",
+        json={"layout": "announcement"},
+        headers=owner.auth,
+    )
+
+    response = client.get(
+        f"/workspaces/{workspace}/messages/{message_id}/render/view",
+        headers=owner.auth,
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "<html" in response.text.lower()
+
+    # The whole reason this endpoint is safe to have.
+    policy = response.headers["content-security-policy"]
+    assert "sandbox" in policy
+    assert "allow-scripts" not in policy, "a sandbox that runs scripts is not one"
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_a_draft_with_no_render_says_so_rather_than_serving_nothing(
+    client: TestClient, settings: Settings
+) -> None:
+    from tests.helpers import first_workspace, register_and_verify
+
+    owner = register_and_verify(client, prefix="viewempty", workspace_name="Northwind")
+    workspace = first_workspace(client, owner)["id"]
+
+    response = client.get(
+        f"/workspaces/{workspace}/messages/{uuid.uuid4()}/render/view",
+        headers=owner.auth,
+    )
+    assert response.status_code == 404

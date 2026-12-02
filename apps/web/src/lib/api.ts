@@ -856,6 +856,8 @@ export type DesignPlan = {
 
 export type EmailRenderDetail = {
   id: string;
+  /** The draft this was built from. */
+  message_id: string;
   version: number;
   layout: { id: string; version: number };
   chosen_by: "agent" | "rule" | "merchant";
@@ -896,6 +898,16 @@ export type EmailRenderDetail = {
   prompt_log_id: string | null;
   rendered_at: string | null;
 };
+
+/** The built email as a page of its own, for opening in a new tab.
+ *
+ *  A plain URL rather than a fetch: the session is an httpOnly cookie and
+ *  `SameSite=Lax` sends it on a top-level navigation, which is exactly what
+ *  clicking a link is. The API serves it under a `Content-Security-Policy:
+ *  sandbox` header, so the email cannot reach that cookie.
+ */
+export const renderViewUrl = (workspaceId: string, messageId: string) =>
+  `${API_BASE}/workspaces/${workspaceId}/messages/${messageId}/render/view`;
 
 export const getRender = (workspaceId: string, messageId: string) =>
   request<{ render: EmailRenderDetail | null }>(

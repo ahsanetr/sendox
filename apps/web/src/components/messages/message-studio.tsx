@@ -3,6 +3,7 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  ExternalLink,
   FileSearch,
   Info,
   LayoutTemplate,
@@ -37,6 +38,7 @@ import {
   getValidation,
   rejectMessage,
   renderMessage,
+  renderViewUrl,
   startSendRun,
   validateMessage,
   writeMessage,
@@ -573,6 +575,7 @@ function EmailPreview({
   onBuild: () => void;
 }) {
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
+  const { activeWorkspace } = useSession();
 
   if (!render) {
     return (
@@ -631,6 +634,17 @@ function EmailPreview({
           {width}px · {(render.html_bytes / 1024).toFixed(0)}KB ·{" "}
           {render.layout.id} v{render.layout.version}
         </span>
+        {activeWorkspace && (
+          <a
+            href={renderViewUrl(activeWorkspace.id, render.message_id)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <ExternalLink className="size-3.5" aria-hidden />
+            Open in a tab
+          </a>
+        )}
       </div>
       <div className="flex justify-center overflow-auto bg-surface-sunken p-4">
         <iframe

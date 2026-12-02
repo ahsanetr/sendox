@@ -25,6 +25,7 @@ from typing import Any
 import httpx
 import structlog
 from fastapi import APIRouter, HTTPException, status
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -256,6 +257,9 @@ class RenderIn(BaseModel):
 def _render_detail(row: EmailRender) -> dict[str, Any]:
     return {
         "id": str(row.id),
+        # The draft this was built from, so a client can link straight to
+        # the page version of it without threading the id through itself.
+        "message_id": str(row.message_id),
         "version": row.version,
         "layout": {"id": row.layout_id, "version": row.layout_version},
         "chosen_by": row.chosen_by.value,
@@ -293,6 +297,53 @@ async def read_render(
             raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such message")
         row = designer.latest(session, message_id)
         return {"render": _render_detail(row) if row else None}
+
+
+@router.get(
+    "/{message_id}/render/view",
+    summary="The built email as a web page",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+async def view_render(
+    message_id: uuid.UUID, workspace: Workspace, settings: SettingsDep
+) -> HTMLResponse:
+    """The email at full size, in its own tab — a merchant's "view in browser".
+
+    The in-app preview puts this HTML in a fully sandboxed iframe, because
+    it is assembled from model output and from a merchant's catalogue.
+    Serving it as a page on our own origin would hand that content the
+    session cookie, so the sandbox is reinstated with a header instead:
+    `Content-Security-Policy: sandbox` gives the response an opaque origin
+    and, with no `allow-scripts`, no way to run anything. Links still open,
+    because popups are allowed out.
+
+    Deliberately the stored HTML, byte for byte. A second rendering path
+    that substituted the unsubscribe placeholder would be a second thing to
+    keep in step with the first, and the whole point of looking at this is
+    to see what was actually built.
+    """
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        message = session.get(Message, message_id)
+        if message is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such message")
+        row = designer.latest(session, message_id)
+        if row is None or not row.html:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                detail="this draft has not been built into an email yet",
+            )
+        return HTMLResponse(
+            row.html,
+            headers={
+                "Content-Security-Policy": ("sandbox allow-popups allow-popups-to-escape-sandbox"),
+                "X-Content-Type-Options": "nosniff",
+                # A rendered email names products and prices for one
+                # workspace. It is not for a shared cache.
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+            },
+        )
 
 
 @router.post(
