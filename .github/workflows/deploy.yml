@@ -1,15 +1,21 @@
-name: Deploy
+name: Deploy (disabled)
 
-# Only after CI has passed on main. A deploy that races the test suite is a
-# deploy that ships a red build about a third of the time, and the point of
-# having CI is that it gates something.
+# DISABLED. Railway deploys from GitHub itself, so this workflow is redundant:
+# with `RAILWAY_TOKEN` set, every push to main would deploy twice — once by
+# Railway's own integration and once from here — and the two would race each
+# other's migration.
+#
+# Railway's per-service **Wait for CI** setting now does what the
+# `workflow_run` trigger below was for: it holds a commit in WAITING until the
+# GitHub Actions check suites finish, so CI still gates the deploy without a
+# second deployer.
+#
+# Kept rather than deleted because it is the fallback if we ever move off
+# Railway's GitHub integration (a self-hosted runner, or deploying a commit
+# that is not on main). To use it again: add `RAILWAY_TOKEN` and
+# `vars.API_BASE_URL`, then restore the `workflow_run` trigger.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
-  # Kept for a rollback or a config-only change, where waiting for a full CI
-  # run buys nothing.
+  # Manual only. Nothing triggers this automatically.
   workflow_dispatch:
 
 concurrency:

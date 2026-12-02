@@ -104,7 +104,7 @@
     },
     {
       "id": "M4",
-      "name": "Webhook Events Processing",
+      "name": "Shopify webhooks and sync",
       "release": "R2",
       "phase": "2.1",
       "status": "planned"
