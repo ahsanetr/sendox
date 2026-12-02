@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from uuid import UUID
 
+import structlog
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -211,6 +212,52 @@ def connection_role(session: Session) -> tuple[str, bool]:
         )
     ).one()
     return str(row[0]), bool(row[1])
+
+
+class InsecureDatabaseRole(RuntimeError):
+    """The runtime connection can read past every row-level security policy."""
+
+
+def assert_cannot_bypass_rls(settings: Settings) -> None:
+    """In production, refuse to start on a connection that bypasses RLS.
+
+    The failure this prevents is silent. Every policy in the schema can be in
+    place, `/status/database` can report the application role, and tenant
+    isolation can still be one forgotten `SET LOCAL ROLE` away from nothing —
+    because a superuser connection is exempt from policies rather than
+    filtered by them. A process that cannot serve safely should not serve.
+
+    Two deliberate exemptions:
+
+    - **Only in production.** The test suite and a laptop connect as the
+      schema owner on purpose: Alembic needs it, and requiring two roles to
+      run the stack locally would be a tax paid daily for a property that
+      only matters once.
+    - **Only on a definite answer.** A database that cannot be reached leaves
+      the question unanswered, and refusing to boot then would turn a brief
+      Postgres blip into an outage that needs a human. That case logs and
+      continues; the readiness probe is what reports an unreachable database.
+    """
+    if not settings.is_production:
+        return
+
+    try:
+        with get_sessionmaker(settings)() as session:
+            role, privileged = connection_role(session)
+    except Exception as exc:  # noqa: BLE001 - cannot tell is not the same as wrong
+        log = structlog.get_logger(__name__)
+        log.warning("db.role_check_skipped", error=str(exc)[:200])
+        return
+
+    if privileged:
+        raise InsecureDatabaseRole(
+            f"the runtime database connection is {role!r}, which can bypass row-level "
+            "security, so tenant isolation would rest on every query remembering to "
+            "drop privileges. Set APP_DATABASE_URL to a role that is neither SUPERUSER "
+            "nor BYPASSRLS (sendox_app)."
+        )
+
+    structlog.get_logger(__name__).info("db.role_checked", connection_role=role)
 
 
 def checkpoint(session: Session, settings: Settings) -> None:

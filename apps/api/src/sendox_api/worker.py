@@ -12,6 +12,7 @@ from celery.signals import beat_init, celeryd_init
 
 from sendox_api import observability
 from sendox_api.config import get_settings
+from sendox_api.db import assert_cannot_bypass_rls
 from sendox_api.services import freshness
 
 settings = get_settings()
@@ -67,8 +68,10 @@ celery_app.conf.update(
 @celeryd_init.connect
 def _start_sentry_for_worker(**_: Any) -> None:
     observability.start(settings, service="worker")
+    assert_cannot_bypass_rls(settings)
 
 
 @beat_init.connect
 def _start_sentry_for_beat(**_: Any) -> None:
     observability.start(settings, service="beat")
+    assert_cannot_bypass_rls(settings)
