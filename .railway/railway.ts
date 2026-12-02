@@ -150,6 +150,23 @@ export default defineRailway((ctx) => {
     SHOPIFY_API_SECRET: ctx.shared.SHOPIFY_API_SECRET,
   };
 
+  /** For verifying webhook payloads from Shopify.
+   *
+   *  **Nothing reads this yet.** There is no webhook endpoint in the codebase:
+   *  no route under `/webhooks`, no `X-Shopify-Hmac-Sha256` check, and no
+   *  `shopify_webhook_secret` field on `Settings`. The one HMAC check that does
+   *  exist — `shopify_oauth.verify_hmac` — signs the *OAuth callback's* query
+   *  parameters and uses `SHOPIFY_API_SECRET`, not this.
+   *
+   *  It is wired to the API alone because that is where it will be needed: a
+   *  webhook is an inbound HTTP request, and the API is the only service that
+   *  receives any. `Settings` is `extra="ignore"`, so an unread variable is
+   *  inert rather than a startup failure.
+   */
+  const shopifyWebhooks = {
+    SHOPIFY_WEBHOOK_SECRET: ctx.shared.SHOPIFY_WEBHOOK_SECRET,
+  };
+
   /** SES. Scoped to sending and to the identity/quota calls behind the
    *  sending-domain screens. Explicitly not the same credential as the
    *  backup one: a key that writes backups must not be able to send mail as
@@ -183,6 +200,8 @@ export default defineRailway((ctx) => {
       ...boot,
       ...model,
       ...shopify,
+      // Inbound webhooks will land here and nowhere else. Not read yet.
+      ...shopifyWebhooks,
       // For `ses.quota()` and sending-domain verification, not delivery.
       ...sendingMail,
       SENTRY_DSN: ctx.shared.SENTRY_DSN_API,
