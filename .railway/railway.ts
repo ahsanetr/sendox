@@ -18,10 +18,27 @@
  *  `dockerfilePath` key in the IaC DSL because the root directory makes one
  *  unnecessary.
  *
- *  **No secrets are set here.** Every secret is declared with `preserve()`,
- *  which names the variable so this file documents the full contract while
- *  leaving the value to whatever is already in Railway. Applying this can
- *  therefore never overwrite a key, and the values never enter git.
+ *  **No secrets are set here.** Every secret is a reference to a shared
+ *  variable on the environment — `ctx.shared.NAME`, which compiles to
+ *  `${{shared.NAME}}`. The value is set once in Railway and pointed at from
+ *  however many services need it, so a rotation is one edit rather than three,
+ *  and nothing sensitive enters git.
+ *
+ *  Each secret reaches only the services that actually execute the code using
+ *  it, which was worth tracing rather than assuming:
+ *
+ *  - **Backups** are a Celery task (`sendox.backup_database` in `tasks.py`).
+ *    Beat only enqueues it; the worker runs it. So `BACKUP_AWS_*` goes to the
+ *    worker alone — and deliberately nowhere near the API, which is the only
+ *    service exposed to the internet.
+ *  - **Mail** is sent only by the worker: `send_email` for transactional and
+ *    `sender.deliver_one` for campaigns. The API's routers call
+ *    `tasks.queue_email`, which enqueues and never delivers. But the API does
+ *    need the SES credential for the control plane — `routers/sending.py`
+ *    reads `ses.quota()` and `sending_domains.register()` creates and verifies
+ *    identities — so it gets the same key for calls that cannot send a
+ *    message.
+ *  - **Beat** holds no AWS or Shopify credential at all. It runs a clock.
  */
 
 import {
@@ -29,7 +46,6 @@ import {
   github,
   image,
   postgres,
-  preserve,
   project,
   redis,
   service,
@@ -46,7 +62,7 @@ const PYTHON_ROOT = "apps/api";
  *  ceiling here, not a choice. 10 GB is not available on this plan. */
 const HOBBY_MAX_VOLUME_MB = 5120;
 
-export default defineRailway(() => {
+export default defineRailway((ctx) => {
   /* ----------------------------------------------------------------- stores
    *
    * Railway owns the volume for a managed database, so neither of these takes
@@ -106,21 +122,47 @@ export default defineRailway(() => {
     CORS_ORIGINS: "https://sendox.online",
   };
 
-  /** Declared, never valued. `preserve()` keeps whatever Railway already has,
-   *  so these names are documented here without the values living in git. */
-  const secrets = {
-    JWT_SECRET: preserve(),
-    ENCRYPTION_KEY: preserve(),
-    ANTHROPIC_API_KEY: preserve(),
-    SENTRY_DSN: preserve(),
-    // SES, for sending. Separate from the backup key on purpose: the backup
-    // credential must not be able to send mail as the brand.
-    AWS_ACCESS_KEY_ID: preserve(),
-    AWS_SECRET_ACCESS_KEY: preserve(),
-    BACKUP_AWS_ACCESS_KEY_ID: preserve(),
-    BACKUP_AWS_SECRET_ACCESS_KEY: preserve(),
-    SHOPIFY_API_KEY: preserve(),
-    SHOPIFY_API_SECRET: preserve(),
+  /* ------------------------------------------------------------- secrets
+   *
+   * Referenced, never valued. Grouped by who legitimately needs them, so that
+   * adding a service means choosing a group rather than copying a list and
+   * quietly widening access.
+   */
+
+  /** The two every Python service needs merely to start. `Settings`
+   *  validation (`_reject_weak_secrets`) refuses to boot in production while
+   *  either is still the development default, so even Beat — which runs a
+   *  clock and executes nothing — cannot come up without them. */
+  const boot = {
+    JWT_SECRET: ctx.shared.JWT_SECRET,
+    ENCRYPTION_KEY: ctx.shared.ENCRYPTION_KEY,
+  };
+
+  /** The model. Only where agents actually run, which is not Beat. */
+  const model = {
+    ANTHROPIC_API_KEY: ctx.shared.ANTHROPIC_API_KEY,
+  };
+
+  /** Shopify OAuth. Only the two services that complete the handshake or sync
+   *  a store need the app credentials. */
+  const shopify = {
+    SHOPIFY_API_KEY: ctx.shared.SHOPIFY_API_KEY,
+    SHOPIFY_API_SECRET: ctx.shared.SHOPIFY_API_SECRET,
+  };
+
+  /** SES. Scoped to sending and to the identity/quota calls behind the
+   *  sending-domain screens. Explicitly not the same credential as the
+   *  backup one: a key that writes backups must not be able to send mail as
+   *  a brand, and a key that sends mail must not be able to delete backups. */
+  const sendingMail = {
+    AWS_ACCESS_KEY_ID: ctx.shared.AWS_ACCESS_KEY_ID,
+    AWS_SECRET_ACCESS_KEY: ctx.shared.AWS_SECRET_ACCESS_KEY,
+  };
+
+  /** The nightly `pg_dump` to S3. Worker only — nothing else runs that task. */
+  const backups = {
+    BACKUP_AWS_ACCESS_KEY_ID: ctx.shared.BACKUP_AWS_ACCESS_KEY_ID,
+    BACKUP_AWS_SECRET_ACCESS_KEY: ctx.shared.BACKUP_AWS_SECRET_ACCESS_KEY,
   };
 
   /* ------------------------------------------------------------- services */
@@ -136,7 +178,15 @@ export default defineRailway(() => {
     healthcheck: "/health/live",
     // Generous: a cold start imports the embedding model.
     healthcheckTimeout: 120,
-    env: { ...wiring, ...secrets },
+    env: {
+      ...wiring,
+      ...boot,
+      ...model,
+      ...shopify,
+      // For `ses.quota()` and sending-domain verification, not delivery.
+      ...sendingMail,
+      SENTRY_DSN: ctx.shared.SENTRY_DSN_API,
+    },
   });
 
   /** Celery. `--pool=threads` is not optional — the default prefork pool
@@ -146,7 +196,17 @@ export default defineRailway(() => {
     source: github(REPO, { branch: BRANCH, rootDirectory: PYTHON_ROOT }),
     start:
       "celery -A sendox_api.worker.celery_app worker --loglevel=INFO --pool=threads --concurrency=4",
-    env: { ...wiring, ...secrets },
+    // The only service holding every credential, because it is the only one
+    // that runs every task: sending, Shopify sync, the agents, and the dump.
+    env: {
+      ...wiring,
+      ...boot,
+      ...model,
+      ...shopify,
+      ...sendingMail,
+      ...backups,
+      SENTRY_DSN: ctx.shared.SENTRY_DSN_WORKER,
+    },
   });
 
   /** Beat is its own service because two schedulers would double every
@@ -155,7 +215,9 @@ export default defineRailway(() => {
     source: github(REPO, { branch: BRANCH, rootDirectory: PYTHON_ROOT }),
     start: "celery -A sendox_api.worker.celery_app beat --loglevel=INFO",
     replicas: 1,
-    env: { ...wiring, ...secrets },
+    // Beat enqueues and nothing else: no AWS credential, no Shopify
+    // credential, no model key. Only what `Settings` needs to boot.
+    env: { ...wiring, ...boot, SENTRY_DSN: ctx.shared.SENTRY_DSN_WORKER },
   });
 
   /** The MJML renderer: a Node sidecar, private, no secrets of its own. */
