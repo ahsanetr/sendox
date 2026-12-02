@@ -58,9 +58,13 @@ const BRANCH = "main";
 /** The API image, run three ways. */
 const PYTHON_ROOT = "apps/api";
 
-/** Hobby caps a volume at 5 GB (Pro raises it to 50 GB), so 5 GB is the
- *  ceiling here, not a choice. 10 GB is not available on this plan. */
-const HOBBY_MAX_VOLUME_MB = 5120;
+/** Hobby caps a volume at 5 GB (Pro raises it to 50 GB), so this is the
+ *  ceiling here, not a choice. 10 GB is not available on this plan.
+ *
+ *  5000, not 5120: Railway counts the limit in decimal megabytes, and it
+ *  rejects 5 × 1024 with "Max size of 5000 MB on current plan". The whole
+ *  change set is atomic, so that one number failed all 72 changes with it. */
+const HOBBY_MAX_VOLUME_MB = 5000;
 
 export default defineRailway((ctx) => {
   /* ----------------------------------------------------------------- stores
