@@ -47,6 +47,9 @@ class Freshness:
     newest_source_at: str | None
     stale: bool
     hint: str
+    # The commit this process was built from. Railway injects it; locally
+    # there is none, and saying so beats inventing one.
+    commit: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -54,7 +57,22 @@ class Freshness:
             "newest_source_at": self.newest_source_at,
             "stale": self.stale,
             "hint": self.hint,
+            "commit": self.commit,
         }
+
+
+def _commit() -> str | None:
+    """The deployed commit, short.
+
+    Railway sets `RAILWAY_GIT_COMMIT_SHA`. On a laptop nothing does, and a
+    missing value is the honest answer — reading `git rev-parse` here would
+    report the working tree rather than what is running, which is exactly
+    the confusion this module exists to prevent.
+    """
+    import os
+
+    sha = os.environ.get("RAILWAY_GIT_COMMIT_SHA") or os.environ.get("GIT_COMMIT_SHA")
+    return sha[:12] if sha else None
 
 
 def _newest_source(root: Path) -> float | None:
@@ -80,7 +98,7 @@ def check(root: Path | None = None) -> Freshness:
         return datetime.fromtimestamp(value, UTC).isoformat(timespec="seconds")
 
     if newest is None:
-        return Freshness(stamp(STARTED), None, False, "no source files found to compare")
+        return Freshness(stamp(STARTED), None, False, "no source files found to compare", _commit())
 
     stale = newest > STARTED
     if stale:
@@ -92,7 +110,7 @@ def check(root: Path | None = None) -> Freshness:
         )
     else:
         hint = "running the code on disk"
-    return Freshness(stamp(STARTED), stamp(newest), stale, hint)
+    return Freshness(stamp(STARTED), stamp(newest), stale, hint, _commit())
 
 
 def warn_if_stale() -> None:

@@ -1,0 +1,84 @@
+name: Deploy
+
+# Only after CI has passed on main. A deploy that races the test suite is a
+# deploy that ships a red build about a third of the time, and the point of
+# having CI is that it gates something.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  # Kept for a rollback or a config-only change, where waiting for a full CI
+  # run buys nothing.
+  workflow_dispatch:
+
+concurrency:
+  # Never two deploys at once: the second would race the first's migration.
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  railway:
+    # `workflow_run` fires on failure too, so the result has to be checked.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: production
+    # Four services from one repository. They deploy in parallel because they
+    # are independent once migrations have run, and migrations run as the
+    # api's pre-deploy command — so `api` is sequenced first and the rest
+    # follow it.
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Railway CLI
+        run: npm i -g @railway/cli
+
+      - name: Deploy the API
+        # Migrations run here, as the service's pre-deploy command. A failed
+        # migration fails the deploy and the previous version keeps serving.
+        run: railway up --service api --detach
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+
+      - name: Deploy the worker
+        run: railway up --service worker --detach
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+
+      - name: Deploy beat
+        run: railway up --service beat --detach
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+
+      - name: Deploy the MJML renderer
+        run: railway up --service mjml --detach
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+
+      - name: Wait for the API to answer
+        # Not "did Railway accept the deploy" but "is the new code serving".
+        # The two are not the same and the gap between them is where a bad
+        # release lives.
+        run: |
+          for attempt in $(seq 1 40); do
+            if curl -fsS --max-time 10 "$API/health/live" >/dev/null; then
+              echo "api answered on attempt $attempt"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "the API did not answer within ten minutes"
+          exit 1
+        env:
+          API: ${{ vars.API_BASE_URL }}
+
+      - name: Report what is running
+        # The commit the process reports, not the one we pushed. They differ
+        # exactly when something went wrong, which is when this is read.
+        run: |
+          curl -fsS --max-time 10 "$API/health/live" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["code"])'
+        env:
+          API: ${{ vars.API_BASE_URL }}

@@ -113,3 +113,20 @@ async def database(settings: SettingsDep) -> dict[str, Any]:
         "unprotected_tables": unprotected,
         "enforced": not is_superuser and not unprotected,
     }
+
+
+@router.get("/runtime", summary="What is deployed, and whether the queue is keeping up")
+async def runtime(settings: SettingsDep) -> dict[str, Any]:
+    """The two things that explain a confusing production report.
+
+    Which commit is actually running — four debugging sessions here were a
+    stale process looking exactly like a code bug — and whether the worker
+    is alive and behind. Both are read-only and cheap enough to sit on a
+    page somebody refreshes.
+    """
+    from sendox_api.services import freshness, queue_health
+
+    return {
+        "code": freshness.check().as_dict(),
+        "queue": queue_health.check(settings).as_dict(),
+    }

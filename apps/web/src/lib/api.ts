@@ -172,6 +172,28 @@ export const getReadiness = () => request<Readiness>("/health/ready");
 
 export const getBuildStatus = () => request<BuildStatus>("/status/modules");
 
+export type RuntimeStatus = {
+  code: {
+    started_at: string;
+    newest_source_at: string | null;
+    stale: boolean;
+    hint: string;
+    /** The deployed commit, short. Null on a laptop, where nothing sets it. */
+    commit: string | null;
+  };
+  queue: {
+    reachable: boolean;
+    healthy: boolean;
+    workers: string[];
+    depth: Record<string, number>;
+    backlog: number;
+    warn_above: number;
+    note: string;
+  };
+};
+
+export const getRuntimeStatus = () => request<RuntimeStatus>("/status/runtime");
+
 export const getDatabaseStatus = () =>
   request<DatabaseStatus>("/status/database");
 

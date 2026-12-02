@@ -5,6 +5,7 @@ import { BrandKnowledge } from "@/components/dev/brand-knowledge";
 import { BuildStatusPanel } from "@/components/dev/build-status";
 import { CapabilityChecks } from "@/components/dev/capability-checks";
 import { DatabaseStatus } from "@/components/dev/database-status";
+import { RuntimeStatus } from "@/components/dev/runtime-status";
 import { ServiceHealth } from "@/components/dev/service-health";
 import { PageHeader } from "@/components/app/page-header";
 
@@ -21,6 +22,7 @@ export default function SystemPage() {
         description="What is wired up and working, read from the running backend. Internal — not part of the product."
       />
       <div className="space-y-4 px-8 pt-6">
+        <RuntimeStatus />
         <ServiceHealth />
         <DatabaseStatus />
         <CapabilityChecks />
