@@ -211,8 +211,23 @@ def test_a_deleted_account_cannot_be_used(client: TestClient) -> None:
     assert client.get("/auth/me", headers=account.auth).status_code == 401
 
 
-def test_development_only_tokens_are_absent_in_production(settings: Settings) -> None:
+def test_development_only_tokens_are_absent_in_production(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The dev token shortcut must never reach a real deployment."""
+    # This serves real requests against a production app, so its startup runs
+    # the connection-privilege guard — and the only role available here can
+    # bypass RLS (CI's is the bootstrap superuser). The guard is stubbed rather
+    # than given a production escape hatch: a setting that disables it is the
+    # kind of thing that ends up set in production by accident. What is under
+    # test is the dev-token flag, not the database arrangement, which
+    # test_db_roles.py covers from both sides.
+    # Patched in `main`, not in `db`: main imports the function by name, so
+    # the lifespan resolves it from main's namespace.
+    from sendox_api import main as main_module
+
+    monkeypatch.setattr(main_module, "assert_cannot_bypass_rls", lambda _s: None)
+
     production = create_app(
         Settings(
             env="production",
