@@ -55,13 +55,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # worker and Beat need the same treatment with a different integration.
     observability.start(settings, service="api")
 
-    # Refuse to serve on a connection that can read past every policy.
-    # Production only, and only on a definite answer — see the function.
-    assert_cannot_bypass_rls(settings)
-
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         log.info("api.startup", env=settings.env, version=__version__)
+        # Refuse to *serve* on a connection that can read past every policy.
+        # Production only, and only on a definite answer — see the function.
+        #
+        # In the lifespan rather than in `create_app`, because building the
+        # app is not serving with it: the suite constructs a production app to
+        # assert that the dev routes and dev-only tokens are absent, and that
+        # has no business connecting to a database. CI caught this where a
+        # laptop could not — its `sendox` role is the bootstrap superuser,
+        # while a developer's is not, so the check's own outcome differs
+        # between the two.
+        assert_cannot_bypass_rls(settings)
         # Warm the local embedding model in the background. Deliberately not
         # awaited: if the model is not already cached it downloads ~79MB, and
         # blocking startup on that makes the container healthcheck fail before the

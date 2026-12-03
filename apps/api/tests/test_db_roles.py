@@ -189,3 +189,36 @@ def test_an_unreachable_database_does_not_stop_the_boot(
 
     monkeypatch.setattr(db, "get_sessionmaker", explode)
     assert_cannot_bypass_rls(Settings(env="production", **NOT_THE_DEFAULTS))  # type: ignore[arg-type]
+
+
+def test_building_a_production_app_does_not_check_the_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Constructing an app is not serving with it.
+
+    The suite builds a production app to assert the dev routes and dev-only
+    tokens are absent, and that has no business opening a connection. CI
+    caught this where a laptop could not: its `sendox` role is the bootstrap
+    superuser and a developer's is not, so the guard fired in CI only.
+    """
+    from sendox_api import db
+    from sendox_api.main import create_app
+
+    monkeypatch.setattr(db, "connection_role", lambda _s: ("postgres", True))
+    create_app(Settings(env="production", **NOT_THE_DEFAULTS))  # type: ignore[arg-type]
+
+
+def test_starting_a_production_app_does_check_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Moving it to the lifespan must not quietly disable it."""
+    from fastapi.testclient import TestClient
+
+    from sendox_api import db
+    from sendox_api.db import InsecureDatabaseRole
+    from sendox_api.main import create_app
+
+    monkeypatch.setattr(db, "connection_role", lambda _s: ("postgres", True))
+    app = create_app(Settings(env="production", **NOT_THE_DEFAULTS))  # type: ignore[arg-type]
+
+    # Entering the context manager is what runs the lifespan.
+    with pytest.raises(InsecureDatabaseRole), TestClient(app):
+        pass
