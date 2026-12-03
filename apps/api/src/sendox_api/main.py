@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
 
-from sendox_api import __version__, observability
+from sendox_api import __version__, errors, observability
 from sendox_api.clients import chroma
 from sendox_api.config import Settings, get_settings
 from sendox_api.dependencies import local_only
@@ -83,6 +83,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Read back by `get_request_settings`, so routers always see the settings
     # this app was constructed with.
     app.state.settings = settings
+
+    # Added first, so it ends up *inside* CORSMiddleware: `add_middleware`
+    # inserts at the front, which makes the last one added the outermost. An
+    # unhandled exception otherwise reaches Starlette's own handler, which
+    # sits outside every middleware here, and returns a 500 with no
+    # `Access-Control-Allow-Origin` — which a browser reports as a CORS
+    # failure rather than as the server error it is.
+    errors.install(app)
 
     app.add_middleware(
         CORSMiddleware,
