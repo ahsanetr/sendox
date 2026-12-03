@@ -30,6 +30,14 @@ from sendox_api.db import (
 PRIVILEGED = "postgresql+psycopg://admin:secret@db.example:5432/sendox"
 APPLICATION = "postgresql+psycopg://sendox_app:other@db.example:5432/sendox"
 
+# `env="production"` makes `Settings` refuse the development defaults, which
+# is what it is for — so a production Settings in a test carries throwaway
+# values that are merely not those defaults.
+NOT_THE_DEFAULTS = {
+    "jwt_secret": "test-only-jwt-secret-long-enough-for-hs256-abcdefghijkl",
+    "encryption_key": "test-only-encryption-key-not-the-shipped-default-mnopqr",
+}
+
 
 def test_runtime_url_falls_back_to_the_privileged_one() -> None:
     """One URL still runs a laptop and the test suite."""
@@ -120,3 +128,64 @@ def test_set_local_role_does_not_outlive_its_transaction(settings: Settings) -> 
 
     assert during == settings.db_app_role
     assert after == before, "the role leaked past its transaction"
+
+
+# ------------------------------------------------- the production guard
+
+
+def test_the_guard_is_silent_outside_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A laptop and the test suite connect as the schema owner on purpose.
+
+    The privileged answer is forced here rather than taken from whatever role
+    this machine happens to use. Without that, the test passes on a developer
+    whose local role is unprivileged and proves nothing about the gate — which
+    is exactly what the first version of it did.
+    """
+    from sendox_api import db
+    from sendox_api.db import assert_cannot_bypass_rls
+
+    monkeypatch.setattr(db, "connection_role", lambda _s: ("postgres", True))
+    for env in ("development", "test"):
+        assert_cannot_bypass_rls(Settings(env=env))  # type: ignore[arg-type]
+
+
+def test_the_guard_refuses_a_connection_that_can_bypass_rls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole point: a privileged connection must not serve traffic."""
+    from sendox_api import db
+    from sendox_api.db import InsecureDatabaseRole, assert_cannot_bypass_rls
+
+    monkeypatch.setattr(db, "connection_role", lambda _s: ("postgres", True))
+    settings = Settings(env="production", **NOT_THE_DEFAULTS)  # type: ignore[arg-type]
+    with pytest.raises(InsecureDatabaseRole) as caught:
+        assert_cannot_bypass_rls(settings)
+    # The message has to name the fix, not just the fault.
+    assert "APP_DATABASE_URL" in str(caught.value)
+    assert "postgres" in str(caught.value)
+
+
+def test_the_guard_allows_a_connection_that_cannot(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sendox_api import db
+    from sendox_api.db import assert_cannot_bypass_rls
+
+    monkeypatch.setattr(db, "connection_role", lambda _s: ("sendox_app", False))
+    assert_cannot_bypass_rls(Settings(env="production", **NOT_THE_DEFAULTS))  # type: ignore[arg-type]
+
+
+def test_an_unreachable_database_does_not_stop_the_boot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cannot tell is not the same as wrong.
+
+    Refusing to start when the question is unanswerable turns a brief Postgres
+    blip into an outage needing a human. The readiness probe reports that.
+    """
+    from sendox_api import db
+    from sendox_api.db import assert_cannot_bypass_rls
+
+    def explode(_s: object) -> None:
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(db, "get_sessionmaker", explode)
+    assert_cannot_bypass_rls(Settings(env="production", **NOT_THE_DEFAULTS))  # type: ignore[arg-type]

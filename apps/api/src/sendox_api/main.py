@@ -14,6 +14,7 @@ from fastapi.openapi.utils import get_openapi
 from sendox_api import __version__, errors, observability
 from sendox_api.clients import chroma
 from sendox_api.config import Settings, get_settings
+from sendox_api.db import assert_cannot_bypass_rls
 from sendox_api.dependencies import local_only
 from sendox_api.logging_setup import configure_logging
 from sendox_api.routers import (
@@ -53,6 +54,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # deployed commit as the release all live in one place now, because the
     # worker and Beat need the same treatment with a different integration.
     observability.start(settings, service="api")
+
+    # Refuse to serve on a connection that can read past every policy.
+    # Production only, and only on a definite answer — see the function.
+    assert_cannot_bypass_rls(settings)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
