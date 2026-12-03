@@ -37,7 +37,8 @@ import {
   getRender,
   getValidation,
   rejectMessage,
-  renderMessage,
+  buildMessage,
+  waitForJob,
   renderViewUrl,
   startSendRun,
   validateMessage,
@@ -205,7 +206,27 @@ export function MessageStudio() {
     setError(null);
     setBuildOutcome({ status: "running" });
     try {
-      const built = await renderMessage(workspaceId, selected.id, layout);
+      // Through the job, not the synchronous render. The composer takes two
+      // to seven minutes, and Railway's proxy cuts a request held open that
+      // long — the connection dies with no response headers, so the browser
+      // reported it as a CORS failure on an endpoint whose CORS is fine.
+      //
+      // The request key is derived from the message and the chosen layout, so
+      // a double-click or a retry after a dropped connection joins the
+      // existing job instead of starting a second seven-minute model call.
+      const job = await buildMessage(workspaceId, selected.id, {
+        layout,
+        requestKey: `build:${selected.id}:${layout ?? "agent"}`,
+      });
+      const finished = await waitForJob(workspaceId, job.id);
+      if (finished.state !== "done") {
+        throw new Error(finished.error ?? "The build did not finish.");
+      }
+
+      // The job carries ids, not the render, so it is fetched once at the end.
+      const { render: result } = await getRender(workspaceId, selected.id);
+      if (!result) throw new Error("The build finished but produced no email.");
+      const built = result;
       const sections = built.design_plan?.sections?.length ?? 0;
       setBuildOutcome({
         status: "done",

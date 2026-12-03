@@ -3,6 +3,7 @@
 
 import { reportHandled } from "@/lib/report";
 import { classify, describe, withRetry } from "@/lib/retry";
+import { JOB_TIMEOUT_MS, pollDelay } from "@/lib/poll";
 import { shrinkForUpload } from "@/lib/shrink";
 
 export const API_BASE =
@@ -993,6 +994,13 @@ export const getRender = (workspaceId: string, messageId: string) =>
     `/workspaces/${workspaceId}/messages/${messageId}/render`,
   );
 
+/** The synchronous render. Kept for scripts and for the fixed-layout path.
+ *
+ *  Not what the Build button uses any more: the composer takes two to seven
+ *  minutes, and a request held open that long is cut by Railway's proxy
+ *  before it finishes. The connection dies with no response headers, so the
+ *  browser reports a CORS failure on an endpoint whose CORS is correct —
+ *  which is what "Build the email" was failing with. Use `buildMessage`. */
 export const renderMessage = (
   workspaceId: string,
   messageId: string,
@@ -1005,6 +1013,81 @@ export const renderMessage = (
       body: JSON.stringify({ layout: layout ?? null }),
     },
   );
+
+/* -------------------------------------------------------------------- jobs
+ *
+ * Work the browser waits for without holding a connection open.
+ */
+
+export type JobState = "queued" | "running" | "done" | "failed";
+
+export type Job = {
+  id: string;
+  kind: string;
+  state: JobState;
+  settled: boolean;
+  /** True for a job still "running" long after anything could be. */
+  stalled: boolean;
+  request: Record<string, unknown>;
+  result: Record<string, unknown>;
+  error: string | null;
+  created_at: string | null;
+  finished_at: string | null;
+};
+
+/** Start a build and get a job back immediately.
+ *
+ *  `requestKey` makes a resend free rather than dangerous: a double-click, or
+ *  a retry after a dropped connection, arrives with the same key and gets the
+ *  same job instead of a second seven-minute model call. It travels in the
+ *  body, which is where the API reads it, and the flag on the third argument
+ *  is what tells the client the POST is safe to retry at all. */
+export const buildMessage = (
+  workspaceId: string,
+  messageId: string,
+  options: { layout?: string; requestKey: string },
+) =>
+  request<Job>(
+    `/workspaces/${workspaceId}/messages/${messageId}/build`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        layout: options.layout ?? null,
+        request_key: options.requestKey,
+      }),
+    },
+    { requestKey: options.requestKey },
+  );
+
+export const getJob = (workspaceId: string, jobId: string) =>
+  request<Job>(`/workspaces/${workspaceId}/jobs/${jobId}`);
+
+/** Wait for a job to settle, reporting each state change.
+ *
+ *  Resolves with the finished job whether it succeeded or failed — a failed
+ *  build is an answer, not an exception. It throws only when the job cannot
+ *  be read at all, which the caller shows as "cannot reach the API".
+ */
+export async function waitForJob(
+  workspaceId: string,
+  jobId: string,
+  onState?: (job: Job) => void,
+  options: { timeoutMs?: number } = {},
+): Promise<Job> {
+  // Ten minutes: longer than the slowest build observed, and short enough
+  // that a stuck job eventually says so instead of spinning forever.
+  const deadline = Date.now() + (options.timeoutMs ?? JOB_TIMEOUT_MS);
+
+  for (let attempt = 0; ; attempt += 1) {
+    const job = await getJob(workspaceId, jobId);
+    onState?.(job);
+    if (job.settled) return job;
+    if (job.stalled || Date.now() > deadline) {
+      return { ...job, state: "failed", settled: true, error: job.error ?? "This build stopped responding." };
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollDelay(attempt)));
+  }
+}
 
 /* --------------------------------------------------------------- validation
  *
