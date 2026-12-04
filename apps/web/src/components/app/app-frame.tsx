@@ -2,10 +2,11 @@
 
 import { LogOut } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, type ReactNode } from "react";
 
 import { logout } from "@/lib/api";
+import { takePendingInvite } from "@/lib/pending-invite";
 import { useSession } from "@/lib/session";
 import { Sidebar } from "@/components/app/sidebar";
 import { SignInScreen } from "@/components/app/sign-in-screen";
@@ -26,6 +27,16 @@ import { UnreachableScreen } from "@/components/app/unreachable-screen";
 export function AppFrame({ children }: { children: ReactNode }) {
   const { me, loading, unreachable, refresh } = useSession();
   const pathname = usePathname();
+  const router = useRouter();
+
+  // Somebody who opened an invitation before signing in is sent back to it
+  // the moment they are signed in. Without this they would land on Home with
+  // the invitation still unaccepted, and have to go and find the email again.
+  useEffect(() => {
+    if (!me || pathname.startsWith("/account")) return;
+    const token = takePendingInvite();
+    if (token) router.replace(`/account/invite?token=${encodeURIComponent(token)}`);
+  }, [me, pathname, router]);
 
   // Public pages, returned before the session is even consulted. /progress is
   // meant for people who have no account and never will — a supervisor, an

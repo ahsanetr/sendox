@@ -463,3 +463,24 @@ def test_forgetting_an_override_leaves_the_others_and_no_empty_group() -> None:
     derive._forget(overrides, "announcement")
     derive._forget(overrides, "colors.never_set")
     assert overrides == {}
+
+
+# ------------------------------------------------- bars follow the button
+
+
+def test_a_brands_bars_take_its_buttons_colour_even_when_it_is_pale() -> None:
+    """ColourPop: pink buttons, a pink announcement bar, and we gave it black bars."""
+    assert derive._band_from_button("#ff849e") == "#ff849e"
+    assert derive._band_from_button("#283455") == "#283455"
+
+
+def test_a_pale_neutral_button_is_not_a_brand_colour() -> None:
+    assert derive._band_from_button("#eeeeee") is None
+    assert derive._band_from_button(None) is None
+
+
+def test_the_quiet_surface_is_the_tint_used_most_not_the_palest() -> None:
+    """The list is ordered by use; the palest may be one error message's wash."""
+    colours = ["#1a1a1a", "#f5ede0", "#fee7e7"]
+
+    assert derive._tile(colours, "#1a1a1a") == "#f5ede0"

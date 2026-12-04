@@ -257,6 +257,49 @@ def import_shopify_store(self: Any, tenant_id: str, store_id: str) -> dict[str, 
         raise self.retry(exc=exc, countdown=30) from exc
 
 
+async def _after_crawl(settings: Any, session: Any, tenant: Any, profile: Any) -> None:
+    """What a crawl owes the designer: both logos, and the brand's pictures.
+
+    Neither may fail the crawl. The pages are read and stored by this point,
+    and a shop whose image host is slow has still told us everything it wrote.
+    """
+    import httpx
+
+    from sendox_api.services import assets, brand_identity
+
+    try:
+        await brand_identity.ensure_logo_variants(
+            settings, session, profile, settings.tracking_origin.rstrip("/")
+        )
+    except (httpx.HTTPError, OSError, ValueError) as exc:
+        log.warning("crawl.logo_variants_failed", tenant=str(tenant), error=str(exc)[:200])
+
+    try:
+        counts = await assets.build_pool(settings, session, tenant)
+        log.info("crawl.pictures", tenant=str(tenant), **counts)
+    except (httpx.HTTPError, OSError, ValueError) as exc:
+        log.warning("crawl.pictures_failed", tenant=str(tenant), error=str(exc)[:200])
+
+
+@celery_app.task(name="sendox.collect_pictures", bind=True, max_retries=1)
+def collect_pictures(self: Any, tenant_id: str) -> dict[str, Any]:
+    """Build the picture pool on its own, for a workspace crawled before it existed."""
+    import asyncio
+    import uuid as _uuid
+
+    from sendox_api.db import tenant_session
+    from sendox_api.services import assets
+
+    settings = get_settings()
+    tenant = _uuid.UUID(tenant_id)
+
+    async def run() -> dict[str, Any]:
+        with tenant_session(settings, tenant) as session:
+            return {"status": "ok", **await assets.build_pool(settings, session, tenant)}
+
+    return asyncio.run(run())
+
+
 @celery_app.task(name="sendox.index_brand_knowledge", bind=True, max_retries=2)
 def index_brand_knowledge(self: Any, tenant_id: str, store_id: str) -> dict[str, Any]:
     """Crawl a storefront and index what it says into the workspace's knowledge base.
@@ -271,6 +314,7 @@ def index_brand_knowledge(self: Any, tenant_id: str, store_id: str) -> dict[str,
     from sendox_api.clients import chroma
     from sendox_api.clients.storefront import StorefrontCrawler
     from sendox_api.db import tenant_session
+    from sendox_api.design import derive
     from sendox_api.models import ShopifyStore
     from sendox_api.services import brand_identity, brand_knowledge, brand_profile
 
@@ -304,6 +348,8 @@ def index_brand_knowledge(self: Any, tenant_id: str, store_id: str) -> dict[str,
         # shown the page rather than a fragment of it.
         with tenant_session(settings, tenant) as session:
             brand_profile.record_pages(session, tenant, _uuid.UUID(store_id), report.pages)
+            forgotten = brand_profile.forget_pages(session, tenant, report)
+            brand_profile.record_site_facts(session, tenant, report)
             # A page the merchant has marked as unrepresentative is still stored
             # and still visible to them, but must not reach the knowledge base.
             excluded = {
@@ -317,10 +363,21 @@ def index_brand_knowledge(self: Any, tenant_id: str, store_id: str) -> dict[str,
         # the merchant has not set, so a correction survives a re-crawl.
         identity = await brand_identity.discover(crawler.origin)
         with tenant_session(settings, tenant) as session:
-            brand_profile.record_identity(session, tenant, identity)
+            profile = brand_profile.record_identity(session, tenant, identity)
+            await _after_crawl(settings, session, tenant, profile)
+            # The kit is derived from what was just read, so it is derived
+            # again now. Left to the merchant's "re-read" button, a crawl that
+            # found the logo would not show it anywhere until they pressed
+            # it. Their own changes are a separate layer and are not touched.
+            derive.load(session, tenant, refresh=True)
 
         indexable = [page for page in report.pages if page.url not in excluded]
         chunks = brand_knowledge.chunks_from_pages(tenant, indexable)
+        # Cleared first: pages that are gone, and pages about to be rewritten,
+        # so a page that got shorter does not keep its old ending.
+        await chroma.adelete_sources(
+            settings, tenant, [*forgotten, *(page.url for page in report.pages)]
+        )
         written = await chroma.aupsert_chunks(settings, tenant, chunks)
         stats = brand_knowledge.stats_for(indexable, chunks)
 
@@ -335,6 +392,7 @@ def index_brand_knowledge(self: Any, tenant_id: str, store_id: str) -> dict[str,
             "robots_blocked": report.robots_blocked,
             "pages_stored": len(report.pages),
             "pages_excluded": len(excluded),
+            "coverage": report.coverage,
             **stats.as_dict(),
         }
 
@@ -579,6 +637,7 @@ def run_sandbox_pipeline(self: Any, tenant_id: str) -> dict[str, Any]:
     from sendox_api.clients import chroma
     from sendox_api.clients.storefront import StorefrontCrawler
     from sendox_api.db import tenant_session
+    from sendox_api.design import derive
     from sendox_api.models import Message, Tenant
     from sendox_api.services import (
         brand_analysis,
@@ -640,10 +699,17 @@ def run_sandbox_pipeline(self: Any, tenant_id: str) -> dict[str, Any]:
         identity = await brand_identity.discover(origin)
         with tenant_session(settings, tenant) as session:
             brand_profile.record_pages(session, tenant, None, report.pages)
-            brand_profile.record_identity(session, tenant, identity)
+            forgotten = brand_profile.forget_pages(session, tenant, report)
+            brand_profile.record_site_facts(session, tenant, report)
+            profile = brand_profile.record_identity(session, tenant, identity)
+            await _after_crawl(settings, session, tenant, profile)
+            derive.load(session, tenant, refresh=True)
         done.append("pages")
 
         chunks = brand_knowledge.chunks_from_pages(tenant, report.pages)
+        await chroma.adelete_sources(
+            settings, tenant, [*forgotten, *(page.url for page in report.pages)]
+        )
         await chroma.aupsert_chunks(settings, tenant, chunks)
 
         # 3. What the agent concludes about voice and audience.

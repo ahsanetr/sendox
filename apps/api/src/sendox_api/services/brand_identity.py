@@ -51,6 +51,11 @@ import structlog
 # selectolax 1.0 deprecated the modest backend; lexbor follows HTML5 properly.
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
+from sendox_api.clients import site_regions
+from sendox_api.services import site_colors, site_fonts
+from sendox_api.services.site_colors import Roles
+from sendox_api.services.site_fonts import Font
+
 log = structlog.get_logger(__name__)
 
 USER_AGENT = "SendoxBot/0.1 (+https://sendox.online/bot)"
@@ -59,8 +64,21 @@ REQUEST_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 # Enough to hold a theme's main stylesheet without letting one pathological
 # asset stall an ingest.
 MAX_CSS_BYTES = 900_000
+# The home page itself. It was read through the stylesheet limit, and half
+# the shops tested are bigger than that: a storefront with a mega-menu and a
+# few carousels is over a megabyte of HTML. What got cut was the end of the
+# page — the footer, its logo and social links, and the structured data a
+# theme prints last — and nothing said so.
+MAX_HTML_BYTES = 4_000_000
 MAX_IMAGE_BYTES = 3_000_000
-MAX_STYLESHEETS = 3
+# A theme splits its CSS over many files, and the one that states the fonts
+# is rarely among the first: on Magic Spoon it is the seventh link on the
+# page, behind a carousel library and the checkout's own styles. Three was
+# enough for colours and found no fonts at all.
+MAX_STYLESHEETS = 8
+
+# Stylesheets that are on every Shopify page and say nothing about the brand.
+NOT_THE_THEME = ("portable-wallets", "accelerated-checkout", "/checkouts/", "shopify_pay")
 MAX_LOGO_CANDIDATES = 8
 
 # Distinct colours, after quantising to 16 levels a channel, that still read
@@ -96,10 +114,52 @@ class Identity:
     # Where each answer came from, so the operator UI can say "we read this
     # off your theme" rather than presenting a guess as a fact.
     sources: dict[str, str] = field(default_factory=dict)
+    # The typefaces the theme states, as `{"heading": Font, "body": Font}`,
+    # already resolved to something an email can be set in.
+    fonts: dict[str, Font] = field(default_factory=dict)
+    color_roles: Roles = field(default_factory=Roles)
+    # The header's logo is vector code written into the page rather than an
+    # image file, so there is no address for an email to load it from.
+    logo_is_inline_svg: bool = False
+    # Whether every logo candidate could actually be downloaded and looked
+    # at. A shop that throttles the image request has not told us it has no
+    # logo, and treating the two alike wiped a correct logo from an earlier
+    # crawl whenever a later one was rate-limited.
+    logo_checked: bool = False
+    # Whether the home page was read at all. Without it, "no logo found"
+    # cannot be told from "could not look", and only the first is a reason to
+    # drop a logo a previous crawl got wrong.
+    read: bool = False
 
     @property
     def empty(self) -> bool:
         return not self.colors and not self.logo_on_light and not self.logo_on_dark
+
+
+def as_raster(url: str) -> str | None:
+    """The same logo as a PNG, where the host can make one. None where it cannot.
+
+    A logo saved as an SVG is the norm on newer themes, and an inbox will not
+    show it: Gmail and Outlook both refuse SVG in an image tag, so storing the
+    address as found puts a broken image at the top of every email. Shopify's
+    image service converts on request — `format=png` on the same address —
+    which turns the vector file into something an email can load, at a width
+    of our choosing. Anyone else's server gives us no such handle.
+    """
+    parsed = urlparse(url)
+    if not parsed.path.lower().endswith(".svg"):
+        return url
+    on_shopify = "/cdn/shop/" in parsed.path or parsed.netloc.endswith("cdn.shopify.com")
+    if not on_shopify:
+        return None
+    kept = [
+        part
+        for part in parsed.query.split("&")
+        if part and not part.startswith(("width=", "format=", "height=", "crop="))
+    ]
+    # Twice the widest a logo is ever shown, so it stays sharp on a phone.
+    query = "&".join([*kept, "width=600", "format=png"])
+    return parsed._replace(query=query).geturl()
 
 
 # ----------------------------------------------------------------- colours
@@ -174,18 +234,90 @@ def colours_from_settings(payload: object) -> list[str]:
 # -------------------------------------------------------------------- logo
 
 
-def logo_candidates(html: str, base_url: str) -> list[str]:
-    """Image URLs that might be the brand's mark, best guess first.
+# Where on the page a logo is believed. A storefront's header and footer are
+# found by the wrappers Shopify itself puts around them, which are there on
+# any theme; the semantic tags are the fallback for everything else.
+_HEADER_REGION = (
+    ".shopify-section-group-header-group",
+    "[id^='shopify-section-header']",
+    "header",
+    ".header",
+)
+_FOOTER_REGION = (".shopify-section-group-footer-group", "footer")
 
-    Tiered rather than flat, because "an image in the header" catches a
-    mega-menu full of product photography, and `og:image` is a social share
-    card that is usually a lifestyle shot. Bosant's real mark is found by
-    none of the obvious attributes — its class is `is-loading` and its alt is
-    the brand name — and only by the anchor wrapping it (`data-logo-link`)
-    and the word in its filename.
+# More images than this classed as a logo, outside the header, and they are
+# other companies' logos rather than this one's.
+MAX_OWN_LOGOS = 2
+
+
+def has_inline_svg_logo(html: str, base_url: str) -> bool:
+    """Whether the header's logo is an `<svg>` written into the page.
+
+    Many themes do this: it is sharp at any size and needs no request. It
+    also means there is no image file, and an email — which cannot run a
+    page's CSS and whose clients mostly refuse SVG — has nothing to show.
+    Knowing that is the difference between telling a merchant "we found no
+    logo" and telling them why, and what to paste in instead.
     """
     tree = HTMLParser(html)
-    tiers: list[list[str]] = [[] for _ in range(5)]
+    host = urlparse(base_url).netloc.lower()
+    for anchor in tree.css("a[href]"):
+        href = (anchor.attributes.get("href") or "").strip()
+        parsed = urlparse(href)
+        is_home = href in ("/", "") or (
+            parsed.netloc.lower() == host and parsed.path.strip("/") == ""
+        )
+        if not is_home or anchor.css_first("svg") is None:
+            continue
+        # An icon link home (a house, an arrow) is not a logo; a logo says so
+        # or is the only thing in its link.
+        words = " ".join(
+            filter(
+                None,
+                (
+                    anchor.attributes.get("aria-label"),
+                    anchor.attributes.get("class"),
+                    anchor.attributes.get("title"),
+                    anchor.html or "",
+                ),
+            )
+        ).lower()
+        if "logo" in words and anchor.css_first("img") is None:
+            return True
+    return False
+
+
+def _brand_words(brand: str, base_url: str) -> list[str]:
+    """The words an image must carry to be this brand's rather than someone else's."""
+    host = urlparse(base_url).netloc.lower().removeprefix("www.").split(".")[0]
+    words = [word for word in re.split(r"[^a-z0-9]+", brand.lower()) if len(word) >= 3]
+    if len(host) >= 3:
+        words.append(host)
+    return list(dict.fromkeys(words))
+
+
+def logo_candidates(
+    html: str,
+    base_url: str,
+    *,
+    declared: str | None = None,
+    brand: str = "",
+) -> list[str]:
+    """Image URLs that might be the brand's mark, best guess first.
+
+    **Where an image sits matters more than what it is called.** The first
+    version of this accepted any image on the page with "logo" in its
+    filename, and on a shop with an "as seen in" strip that is every press
+    logo on it: Hears came back as `designboom-vector-logo.png`, a magazine's
+    mark, at the top of every email. A logo is the brand's own only in three
+    places — where the shop declares it, in its header, or in its footer —
+    and anywhere else it has to carry the brand's name to be believed.
+
+    `declared` is the logo the shop names in its structured data, which is
+    the setting the merchant filled in and so outranks everything inferred.
+    """
+    tree = HTMLParser(html)
+    tiers: list[list[str]] = [[] for _ in range(7)]
 
     def add(tier: int, url: str | None) -> None:
         if not url:
@@ -201,7 +333,59 @@ def logo_candidates(html: str, base_url: str) -> list[str]:
         attrs: dict[str, str | None] = node.attributes  # type: ignore[attr-defined]
         return attrs.get("src") or attrs.get("data-src") or attrs.get("srcset")
 
-    # 1. Wrapped in something that says, in markup, "this is the logo".
+    def says_logo(node: object, *, names: tuple[str, ...]) -> bool:
+        attrs: dict[str, str | None] = node.attributes  # type: ignore[attr-defined]
+        return "logo" in " ".join(filter(None, (attrs.get(name) for name in names))).lower()
+
+    def merchandise(node: object) -> bool:
+        """Whether the image is a product's picture rather than the shop's own.
+
+        A header holds a mega-menu, and a mega-menu holds product cards. On
+        ColourPop one of them was a brush whose alt text ends "...white handle
+        with ColourPop logo", which made a product photograph the logo of a
+        cosmetics brand. An image inside anything called a product, a card or
+        a menu's contents is not the mark, whatever its description says.
+        """
+        current = getattr(node, "parent", None)
+        for _ in range(8):
+            if current is None:
+                return False
+            attrs = getattr(current, "attributes", {}) or {}
+            words = f"{current.tag} {attrs.get('class') or ''} {attrs.get('id') or ''}".lower()
+            if any(part in words for part in ("product", "mega", "megamenu", "card", "swiper")):
+                return True
+            current = getattr(current, "parent", None)
+        return False
+
+    def region(selectors: tuple[str, ...]) -> list[object]:
+        # The first selector that matches, not all of them: on Shopify the
+        # header group contains the `header` tag.
+        for selector in selectors:
+            nodes = tree.css(selector)
+            if nodes:
+                return list(nodes)
+        return []
+
+    # 0. What the shop itself declares as its logo.
+    add(0, declared)
+
+    header, footer = region(_HEADER_REGION), region(_FOOTER_REGION)
+
+    # 1. In the header, and marked as the logo — by its own class, by what
+    #    wraps it, or by linking home. Themes put the class on the wrapper as
+    #    often as on the image, so both are read.
+    for part in header:
+        for selector in (
+            "img[class*='logo']",
+            "[data-logo-link] img",
+            "[class*='logo'] img",
+            "a[href='/'] img[src*='logo'], a[href='/'] img[data-src*='logo']",
+        ):
+            for node in part.css(selector):  # type: ignore[attr-defined]
+                add(1, src_of(node))
+
+    # 2. Marked as the logo in markup, wherever it is. A class or an id is the
+    #    theme's statement about the element; a filename is only its name.
     for selector in (
         "[data-logo-link] img",
         'a[class*="logo"] img',
@@ -209,38 +393,68 @@ def logo_candidates(html: str, base_url: str) -> list[str]:
         '[class*="header__logo"] img',
     ):
         for node in tree.css(selector):
-            add(0, src_of(node))
+            add(2, src_of(node))
 
-    # 2. The word itself, in any attribute including the filename.
+    # The same statement made on the image itself — but only when few images
+    # make it. A brand has one logo, perhaps two; a page where five images
+    # are classed `logo` has a strip of other companies' logos on it ("as
+    # seen in", "our partners"), and the theme calls every one of them a
+    # logo. Taking the first of those is how a magazine's mark got here.
+    marked = [
+        src_of(node) for node in tree.css("img[class*='logo'], img[id*='logo']") if src_of(node)
+    ]
+    already = {url for bucket in tiers for url in bucket}
+    others = {
+        urljoin(base_url, (url or "").strip().split(",")[0].split(" ")[0]) for url in marked
+    } - already
+    if len(others) <= MAX_OWN_LOGOS:
+        for url in marked:
+            add(2, url)
+
+    # 3. Anything else in the header whose file is called a logo, or which
+    #    links home. The file's name and id, not its alt text: an alt is a
+    #    sentence describing a picture, and a picture of a product can
+    #    mention the logo printed on it.
+    for part in header:
+        for node in part.css("img"):  # type: ignore[attr-defined]
+            if merchandise(node):
+                continue
+            if says_logo(node, names=("src", "data-src", "id")):
+                add(3, src_of(node))
+        for node in part.css('a[href="/"] img'):  # type: ignore[attr-defined]
+            if not merchandise(node):
+                add(3, src_of(node))
+
+    # 4. The footer's copy of it.
+    for part in footer:
+        for node in part.css("img"):  # type: ignore[attr-defined]
+            if says_logo(node, names=("class", "alt", "src", "data-src", "id")):
+                add(4, src_of(node))
+
+    # 5. Elsewhere on the page, only if it also carries the brand's name. An
+    #    image called `logo` in the middle of a page is somebody's logo; the
+    #    name is what says whose.
+    words = _brand_words(brand, base_url)
     for node in tree.css("img"):
         attrs = node.attributes
-        haystack = " ".join(
-            filter(
-                None,
-                (
-                    attrs.get("class"),
-                    attrs.get("alt"),
-                    attrs.get("id"),
-                    attrs.get("src"),
-                    attrs.get("data-src"),
-                ),
-            )
-        ).lower()
-        if "logo" in haystack:
-            add(1, src_of(node))
+        # The file's own name and its alt text, and not its whole address:
+        # every image on hears.com has "hears" in its URL, which made a
+        # magazine's logo look like it carried the brand's name.
+        source = attrs.get("src") or attrs.get("data-src") or ""
+        filename = urlparse(source.split(",")[0].split(" ")[0]).path.rsplit("/", 1)[-1]
+        haystack = f"{attrs.get('alt') or ''} {filename}".lower()
+        if merchandise(node):
+            continue
+        if "logo" in haystack and any(word in haystack for word in words):
+            add(5, src_of(node))
 
-    # 3. The image a header links home with.
-    for node in tree.css('header a[href="/"] img, .header a[href="/"] img'):
-        add(2, src_of(node))
-
-    # 4. The touch icon — square and cropped, but genuinely the brand's mark.
+    # 6. The touch icon — square and cropped, but genuinely the brand's mark.
     for node in tree.css('link[rel*="apple-touch-icon"], link[rel*="icon"]'):
-        add(3, node.attributes.get("href"))
+        add(6, node.attributes.get("href"))
 
-    # 5. A share card. Last, and only reached if nothing above survived the
-    #    photograph check, because it is a photograph more often than not.
-    for node in tree.css('meta[property="og:image"], meta[name="og:image"]'):
-        add(4, node.attributes.get("content"))
+    # A share card is deliberately not a candidate any more. It is a
+    # photograph far more often than a mark, and the photograph check that
+    # was meant to catch that let a flat-coloured banner through.
 
     return [url for tier in tiers for url in tier][:MAX_LOGO_CANDIDATES]
 
@@ -382,6 +596,8 @@ async def _stylesheets(client: httpx.AsyncClient, html: str, base_url: str) -> s
         host = urlparse(absolute).netloc
         # A theme's own CSS, or the CDN it is served from. Someone else's
         # font service has no brand colours in it.
+        if any(part in absolute for part in NOT_THE_THEME) or absolute in hrefs:
+            continue
         if host == origin or "shopify" in host:
             hrefs.append(absolute)
         if len(hrefs) >= MAX_STYLESHEETS:
@@ -422,14 +638,28 @@ async def discover(origin: str) -> Identity:
         follow_redirects=True,
         headers={"User-Agent": USER_AGENT},
     ) as client:
-        body = await _get(client, origin, MAX_CSS_BYTES)
+        body = await _get(client, origin, MAX_HTML_BYTES)
         if body is None:
             log.info("brand_identity.unreachable", origin=origin)
             return identity
         html = body.decode("utf-8", "replace")
+        identity.read = True
+        facts = site_regions.read_home(html, origin)
 
         # --- colours
         css = await _stylesheets(client, html, origin)
+
+        # --- fonts, from the same stylesheets
+        identity.fonts = site_fonts.read(css)
+        if identity.fonts:
+            identity.sources["fonts"] = "theme stylesheet"
+        else:
+            # No stylesheet says which font is for what, but the page may
+            # still load one — and a font a shop goes to the trouble of
+            # loading is the one it is set in.
+            identity.fonts = site_fonts.from_font_links(html)
+            if identity.fonts:
+                identity.sources["fonts"] = "the web font your site loads"
         colours = colours_from_css(css)
         if colours:
             identity.sources["colors"] = "theme CSS custom properties"
@@ -457,15 +687,51 @@ async def discover(origin: str) -> Identity:
                 colours.append(themed)
                 identity.sources.setdefault("colors", "meta theme-color")
 
+        # The swatches a merchant picks from: colours the stylesheet uses,
+        # roles first. The merchant's own theme settings still lead where the
+        # shop serves them; the declared-anywhere list is only the fallback
+        # for a stylesheet that uses no variables at all.
+        used = site_colors.palette(css)
+        if identity.sources.get("colors") == "theme settings_data.json":
+            colours = colours + [c for c in used if c not in colours]
+        elif used:
+            colours = used
         identity.colors = colours[:12]
+        # What each colour is for, where the stylesheet says. The list above
+        # is every colour declared, apps' included; this is the part of it
+        # the theme is explicit about.
+        identity.color_roles = site_colors.read(css)
+        if not identity.color_roles.empty:
+            identity.sources["color_roles"] = "what your theme uses each colour for"
 
         # --- logo
-        for url in logo_candidates(html, origin):
+        declared = facts.logo_url or None
+        identity.logo_is_inline_svg = has_inline_svg_logo(html, origin)
+        tried: set[str] = set()
+        unreachable = 0
+        for found in logo_candidates(html, origin, declared=declared, brand=facts.name):
+            # A vector file is swapped for the PNG its host can make of it, or
+            # passed over: an address an inbox cannot show is not a logo we
+            # have, it is one we know about.
+            raster = as_raster(found)
+            if raster is None:
+                identity.logo_is_inline_svg = True
+                continue
+            # The same file at three widths is one logo, asked for once.
+            if raster in tried:
+                continue
+            tried.add(raster)
+            url = raster
             data = await _get(client, url, MAX_IMAGE_BYTES)
             if not data:
+                # Not "this is not a logo" — "we could not look". The two
+                # must not be confused: see `logo_checked`.
+                unreachable += 1
                 continue
-            if url.lower().endswith(".svg") or data[:200].lstrip().startswith(b"<svg"):
-                surface = classify_svg(data.decode("utf-8", "replace"))
+            if data[:200].lstrip().startswith((b"<svg", b"<?xml")):
+                # Asked for a PNG and given the vector anyway.
+                identity.logo_is_inline_svg = True
+                continue
             elif looks_like_a_mark(data):
                 surface = classify_image(data)
             else:
@@ -473,12 +739,18 @@ async def discover(origin: str) -> Identity:
                 continue
             if surface == "light" and identity.logo_on_light is None:
                 identity.logo_on_light = url
-                identity.sources["logo_on_light"] = "storefront header"
+                identity.sources["logo_on_light"] = (
+                    "the logo your shop declares" if found == declared else "storefront header"
+                )
             elif surface == "dark" and identity.logo_on_dark is None:
                 identity.logo_on_dark = url
-                identity.sources["logo_on_dark"] = "storefront header"
+                identity.sources["logo_on_dark"] = (
+                    "the logo your shop declares" if found == declared else "storefront header"
+                )
             if identity.logo_on_light and identity.logo_on_dark:
                 break
+
+        identity.logo_checked = unreachable == 0
 
     log.info(
         "brand_identity.discovered",
@@ -601,3 +873,68 @@ async def ensure_dark_logo(
     session.flush()  # type: ignore[attr-defined]
     log.info("brand_identity.dark_logo_made", url=url)
     return url
+
+
+# A near-black rather than black: on a white header a pure black mark is
+# harsher than anything the brand drew.
+INK = (17, 17, 17)
+
+
+async def ensure_logo_variants(
+    settings: object, session: object, profile: object, origin: str
+) -> dict[str, str]:
+    """Make whichever of the two logos is missing, from the one that was found.
+
+    A brand publishes one mark and, if we are lucky, both versions of it. An
+    email needs both: a dark one for the white header and a light one for the
+    footer's band. With only one, the other slot showed the brand's name set
+    in type — correct, and visibly not the brand's logo.
+
+    Only for a mark in a single colour, where recolouring gives the version
+    the brand would have drawn. A logo with an emblem in it comes back from a
+    recolour looking like a printing error, and is left alone.
+
+    Returns the slots it filled, as `{"logo_on_dark": url}`.
+    """
+    from sendox_api.services import assets
+
+    light = getattr(profile, "logo_url", None)
+    dark = getattr(profile, "logo_on_dark_url", None)
+    if bool(light) == bool(dark):
+        return {}
+
+    have, slot, colour, suffix = (
+        (light, "logo_on_dark", (255, 255, 255), "dark")
+        if light
+        else (dark, "logo_on_light", INK, "light")
+    )
+    async with httpx.AsyncClient(
+        timeout=REQUEST_TIMEOUT, follow_redirects=True, headers={"User-Agent": USER_AGENT}
+    ) as client:
+        data = await _get(client, str(have), MAX_IMAGE_BYTES)
+    if data is None or not is_monochrome(data):
+        log.info("brand_identity.logo_variant_skipped", slot=slot, fetched=data is not None)
+        return {}
+    made = recolour(data, colour)
+    if made is None:
+        return {}
+
+    digest = hashlib.sha256(data).hexdigest()[:24]
+    url = assets.store_derived(
+        settings,  # type: ignore[arg-type]
+        profile.tenant_id,  # type: ignore[attr-defined]
+        f"logo-{digest}-{suffix}.png",
+        made,
+        origin,
+        content_type="image/png",
+    )
+    if slot == "logo_on_dark":
+        profile.logo_on_dark_url = url  # type: ignore[attr-defined]
+    else:
+        profile.logo_url = url  # type: ignore[attr-defined]
+    sources = dict(getattr(profile, "identity_sources", None) or {})
+    sources[slot] = "recoloured from your logo"
+    profile.identity_sources = sources  # type: ignore[attr-defined]
+    session.flush()  # type: ignore[attr-defined]
+    log.info("brand_identity.logo_variant_made", slot=slot, url=url)
+    return {slot: url}

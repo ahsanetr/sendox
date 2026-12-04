@@ -116,3 +116,48 @@ def test_pages_are_classified_by_their_url() -> None:
     assert classify("https://b.example/blogs/news/winter") == "blog"
     assert classify("https://b.example/collections/outerwear") == "collection"
     assert classify("https://b.example/") == "home"
+
+
+# ---------------------------------------------------- pictures, not furniture
+
+
+def test_pictures_every_page_shares_are_furniture() -> None:
+    """The bug: twelve menu thumbnails, the same twelve on all twenty-one pages."""
+    from sendox_api.clients import storefront
+
+    menu = [f"https://shop.example/cdn/menu-{n}.jpg?width=200" for n in range(12)]
+    pages = {
+        f"https://shop.example/pages/p{n}": [*menu, f"https://shop.example/cdn/hero-{n}.jpg"]
+        for n in range(6)
+    }
+
+    kept = storefront.strip_image_furniture(pages)
+
+    assert kept["https://shop.example/pages/p3"] == ["https://shop.example/cdn/hero-3.jpg"]
+
+
+def test_a_small_site_keeps_its_pictures() -> None:
+    """Three pages cannot say what is shared and what is coincidence."""
+    from sendox_api.clients import storefront
+
+    pages = {f"https://shop.example/p{n}": ["https://shop.example/cdn/a.jpg"] for n in range(3)}
+
+    assert storefront.strip_image_furniture(pages) == pages
+
+
+def test_a_hero_in_a_picture_tag_or_a_video_poster_is_read() -> None:
+    """Scene photography is as often on a `<source>` or a poster as on an `<img>`."""
+    from sendox_api.clients import storefront
+
+    html = """<main>
+      <picture><source srcset="/cdn/hero.jpg?width=800 800w, /cdn/hero.jpg?width=1600 1600w">
+        <img src="data:image/gif;base64,AAAA" alt=""></picture>
+      <video poster="/cdn/film-poster.jpg"></video>
+    </main>"""
+
+    found = storefront.extract_images(html, "https://shop.example/")
+
+    assert found == [
+        "https://shop.example/cdn/hero.jpg?width=1600",
+        "https://shop.example/cdn/film-poster.jpg",
+    ]

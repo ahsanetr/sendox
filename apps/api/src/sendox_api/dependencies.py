@@ -17,7 +17,7 @@ from sendox_api.config import Settings
 from sendox_api.db import global_session, tenant_session, user_session
 from sendox_api.models import MemberRole, Membership, Tenant, User
 from sendox_api.security import InvalidToken, decode_access_token
-from sendox_api.services import workspaces
+from sendox_api.services import session_revocation, workspaces
 from sendox_api.services.errors import InsufficientRole, NotAMember
 
 UNAUTHENTICATED = HTTPException(
@@ -96,6 +96,11 @@ def current_user(
         claims = decode_access_token(settings, token)
     except InvalidToken as exc:
         raise UNAUTHENTICATED from exc
+
+    # A well-signed, unexpired token that its owner signed out of. Checked
+    # after the signature, so a forged token never costs a lookup.
+    if session_revocation.is_revoked(settings, token):
+        raise UNAUTHENTICATED
 
     with global_session(settings) as session:
         user = session.get(User, claims.user_id)

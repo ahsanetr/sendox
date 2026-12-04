@@ -1,9 +1,11 @@
 "use client";
 
 import {
+  BookOpen,
   AlertTriangle,
   CheckCircle2,
   ImageIcon,
+  Images,
   LayoutList,
   Loader2,
   MousePointerClick,
@@ -32,9 +34,11 @@ import {
   saveBrandKit,
   type BrandKit,
   type BrandKitLayers,
+  type ColourSource,
   type KitButton,
   type KitPalette,
   type KitType,
+  type SiteFacts,
 } from "@/lib/api";
 import {
   FONTS,
@@ -53,8 +57,19 @@ import {
 import { useSession } from "@/lib/session";
 import { Button, Pill } from "@/components/app/primitives";
 
-import { Choices, ColorField, Field, Group, INPUT, Toggle } from "./controls";
+import {
+  Choices,
+  ColorField,
+  Field,
+  Group,
+  INPUT,
+  Toggle,
+  type ColourOrigin,
+} from "./controls";
+import { LogoGuide, TypeGuide } from "./brand-book";
+import { BrandVoice } from "./brand-voice";
 import { KitPreview } from "./kit-preview";
+import { PicturesTab } from "./pictures-tab";
 
 /** The brand guidelines: how every email this workspace sends will look.
  *
@@ -74,14 +89,16 @@ import { KitPreview } from "./kit-preview";
  */
 
 const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
+  { id: "brand", label: "Brand & voice", icon: BookOpen },
   { id: "logo", label: "Logo", icon: ImageIcon },
   { id: "colours", label: "Colours", icon: Palette },
   { id: "fonts", label: "Fonts & headings", icon: Type },
   { id: "buttons", label: "Buttons", icon: MousePointerClick },
+  { id: "pictures", label: "Images", icon: Images },
   { id: "extras", label: "Footer & extras", icon: LayoutList },
 ];
 
-type TabId = "logo" | "colours" | "fonts" | "buttons" | "extras";
+type TabId = "brand" | "logo" | "colours" | "fonts" | "buttons" | "pictures" | "extras";
 
 const SIZES = {
   small: { hero_size: "34px", hero_size_mobile: "28px", heading_size: "26px" },
@@ -130,6 +147,7 @@ export function BrandGuidelines() {
   const [layers, setLayers] = useState<BrandKitLayers | null>(null);
   const [draft, setDraft] = useState<BrandKit | null>(null);
   const [siteColours, setSiteColours] = useState<string[]>([]);
+  const [site, setSite] = useState<SiteFacts>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"saving" | "reading" | null>(null);
   const [saved, setSaved] = useState(false);
@@ -161,6 +179,7 @@ export function BrandGuidelines() {
           .map((raw) => normaliseHex(raw))
           .filter((hex): hex is string => hex !== null);
         setSiteColours([...new Set(found)].slice(0, 12));
+        setSite(profile.site_facts ?? {});
       }
     })();
     return () => {
@@ -360,12 +379,21 @@ export function BrandGuidelines() {
             className="rise mt-4 flex flex-col gap-4"
             key={tab}
           >
+            {tab === "brand" && <BrandVoice />}
             {tab === "logo" && (
-              <LogoTab draft={draft} edit={edit} undo={undo} yours={yours} />
+              <LogoTab
+                draft={draft}
+                edit={edit}
+                undo={undo}
+                yours={yours}
+                inlineSvg={site.logo_is_inline_svg === true}
+              />
             )}
+            {tab === "logo" && <LogoGuide kit={draft} name={draft.name} />}
             {tab === "colours" && (
               <ColoursTab
                 colors={draft.colors}
+                sources={layers.colour_sources ?? {}}
                 suggestions={siteColours}
                 editColors={editColors}
                 setPrimary={setPrimary}
@@ -376,8 +404,15 @@ export function BrandGuidelines() {
               />
             )}
             {tab === "fonts" && (
-              <FontsTab type={draft.type} editType={editType} undo={undo} yours={yours} />
+              <FontsTab
+                type={draft.type}
+                editType={editType}
+                undo={undo}
+                yours={yours}
+                wanted={site.fonts?.body?.wanted || site.fonts?.heading?.wanted || ""}
+              />
             )}
+            {tab === "fonts" && <TypeGuide kit={draft} />}
             {tab === "buttons" && (
               <ButtonsTab
                 draft={draft}
@@ -385,6 +420,7 @@ export function BrandGuidelines() {
                 goToColours={() => setTab("colours")}
               />
             )}
+            {tab === "pictures" && <PicturesTab />}
             {tab === "extras" && (
               <ExtrasTab draft={draft} edit={edit} undo={undo} yours={yours} />
             )}
@@ -529,10 +565,26 @@ function LogoTab({
   edit,
   undo,
   yours,
-}: TabProps & { draft: BrandKit; edit: (patch: Partial<BrandKit>) => void }) {
+  inlineSvg,
+}: TabProps & {
+  draft: BrandKit;
+  edit: (patch: Partial<BrandKit>) => void;
+  inlineSvg: boolean;
+}) {
   const width = px(draft.logo_width, 120);
   return (
     <>
+      {/* Said only when it explains an empty slot. "We found no logo" leaves
+          a merchant wondering what is wrong with their site; this says
+          nothing is, and what to do. */}
+      {inlineSvg && !draft.logo_url && (
+        <div className="rounded-xl border border-border bg-attention-soft px-4 py-3 text-sm leading-relaxed text-attention-soft-foreground">
+          <span className="font-medium">Your logo could not be copied from your site.</span>{" "}
+          It is drawn there as code rather than saved as an image, and emails can only
+          show image files. Paste a link to a PNG of your logo below — until then your
+          brand name is shown as text.
+        </div>
+      )}
       <Group
         title="Your logo"
         hint="It sits at the top of every email on a light background, and at the bottom on your brand colour. Most brands need a second, light version for the bottom."
@@ -693,8 +745,52 @@ function LogoTile({
 
 // ------------------------------------------------------------------ colours
 
+/** Turn the API's account of a colour into a line a merchant can read.
+ *
+ *  The selector or variable is shown, technical as it is, because it is the
+ *  one thing that lets somebody check the claim: search the theme for it and
+ *  the colour is there. A confidence number is not shown — "sure" and "worth
+ *  checking" are what the number is for. */
+function originOf(source: ColourSource | undefined): ColourOrigin | undefined {
+  if (!source) return undefined;
+  if (source.status === "default") {
+    return {
+      tone: "ours",
+      label: "Sendox's default",
+      detail:
+        "Your site does not state this colour anywhere Sendox can read, so this is a safe default. Change it if it is not right.",
+    };
+  }
+  if (source.status === "inferred") {
+    return {
+      tone: "worked",
+      label: "Worked out for you",
+      detail: `Not read from your site directly — worked out from ${source.source}.`,
+    };
+  }
+  const times = source.occurrences ?? 0;
+  const used = times > 1 ? `, used ${times} times` : "";
+  const from =
+    source.method === "rule"
+      ? `the rule for ${source.source} in your theme's stylesheet`
+      : `the theme setting ${source.source}`;
+  if ((source.confidence ?? 1) < 0.5) {
+    return {
+      tone: "unsure",
+      label: "From your site — worth checking",
+      detail: `Read from ${from}${used}. Your stylesheet also points at other colours for this, so Sendox is not sure it picked the right one.`,
+    };
+  }
+  return {
+    tone: "site",
+    label: "Read from your site",
+    detail: `Read from ${from}${used}.`,
+  };
+}
+
 function ColoursTab({
   colors,
+  sources,
   suggestions,
   editColors,
   setPrimary,
@@ -704,6 +800,7 @@ function ColoursTab({
   yours,
 }: TabProps & {
   colors: KitPalette;
+  sources: Partial<Record<keyof KitPalette, ColourSource>>;
   suggestions: string[];
   editColors: (patch: Partial<KitPalette>) => void;
   setPrimary: (hex: string) => void;
@@ -726,6 +823,7 @@ function ColoursTab({
       suggestions={suggestions}
       yours={resets.some((path) => yours(path))}
       onReset={() => undo(...resets)}
+      origin={originOf(sources[key])}
     />
   );
   const onPrimaryPaths = [
@@ -898,7 +996,13 @@ function FontsTab({
   editType,
   undo,
   yours,
-}: TabProps & { type: KitType; editType: (patch: Partial<KitType>) => void }) {
+  wanted,
+}: TabProps & {
+  type: KitType;
+  editType: (patch: Partial<KitType>) => void;
+  /** The brand's own typeface, when it is one no inbox can load. */
+  wanted: string;
+}) {
   // A family set before this screen existed, or by hand, is kept on offer
   // rather than silently replaced by the nearest thing in the list.
   const bodyOptions = useMemo<FontChoice[]>(() => {
@@ -956,6 +1060,16 @@ function FontsTab({
           ? `${type.family} is on every device, so everyone sees exactly this.`
           : `Outlook and some Gmail inboxes cannot load web fonts. People there will see ${fallbackName} instead, which is chosen to look as close as possible.`}
       </div>
+
+      {wanted && (
+        <div className="rounded-xl border border-border bg-surface-sunken px-4 py-3 text-sm leading-relaxed">
+          <span className="font-medium">Your site uses its own typeface, {wanted}.</span>{" "}
+          <span className="text-muted-foreground">
+            Emails cannot load a custom font, so Sendox chose {type.family} — the next font
+            your own site falls back to.
+          </span>
+        </div>
+      )}
 
       <Group
         title="Body font"

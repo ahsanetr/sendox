@@ -23,11 +23,29 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sendox_api.models import BrandProfile
-from sendox_api.services import brand_analysis
+from sendox_api.services import brand_analysis, brand_profile
 
 # Where a value came from. Carried on every composed field.
 MERCHANT = "merchant"
 ANALYSIS = "analysis"
+# Read off the storefront as written: not the merchant's answer to a question,
+# and not a conclusion either. It is what their site says today.
+STOREFRONT = "storefront"
+
+# A promotion that was on the storefront when it was last read. Passed on
+# so that an email asked to be about it knows its terms — and labelled, so
+# that an email about anything else does not offer it.
+PROMOTION = "promotion"
+
+_MARKERS = {
+    MERCHANT: "stated by the brand",
+    ANALYSIS: "observed from their data",
+    STOREFRONT: "shown on their site as a standing offer",
+    PROMOTION: (
+        "a promotion on their site when it was last read; it may have ended — mention it "
+        "only if the brief is about this promotion, and never as a standing offer"
+    ),
+}
 
 
 def _sourced(value: Any, source: str) -> dict[str, Any] | None:
@@ -79,6 +97,36 @@ def compose(session: Session, tenant_id: uuid.UUID) -> dict[str, Any]:
         if sourced is not None:
             fields[key] = sourced
 
+    # Three of those the merchant may have corrected. Their list replaces the
+    # observed one outright rather than adding to it: somebody who deleted a
+    # selling point did so because it is wrong, and an email must not use it.
+    # An empty correction removes the field, for the same reason.
+    corrections = (profile.corrections or {}) if profile else {}
+    for key in brand_profile.CORRECTABLE:
+        if key not in corrections:
+            continue
+        sourced = _sourced(corrections[key], MERCHANT)
+        if sourced is None:
+            fields.pop(key, None)
+        else:
+            fields[key] = sourced
+
+    # What the shop announces above its own header — a free-shipping
+    # threshold, a returns window. Stated to every visitor, so an email may
+    # repeat it; but it is whatever the site says this week, which is why it
+    # carries its own source and is not folded into the brand's USPs.
+    site = (profile.site_facts or {}) if profile else {}
+    for key, value in (
+        ("site_announcements", site.get("announcements")),
+        ("category_names", site.get("navigation")),
+    ):
+        sourced = _sourced(value, STOREFRONT)
+        if sourced is not None:
+            fields[key] = sourced
+    promotions = _sourced(site.get("promotions"), PROMOTION)
+    if promotions is not None:
+        fields["site_promotions"] = promotions
+
     # Rules the agent must obey rather than consider. Only the merchant sets
     # these: an inferred prohibition is a guess, and a guess about what a brand
     # refuses to say is not something to act on.
@@ -112,9 +160,7 @@ def as_prompt_block(context: dict[str, Any]) -> str:
 
     for key, entry in context.get("fields", {}).items():
         label = key.replace("_", " ").capitalize()
-        marker = (
-            "stated by the brand" if entry["source"] == MERCHANT else "observed from their data"
-        )
+        marker = _MARKERS.get(entry["source"], "observed from their data")
         value = entry["value"]
         rendered = ", ".join(map(str, value)) if isinstance(value, list) else value
         lines.append(f"**{label}** ({marker}): {rendered}")

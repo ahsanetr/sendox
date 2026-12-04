@@ -199,6 +199,38 @@ def _first_variant_price(product: dict[str, object]) -> tuple[float | None, str]
     return None, ""
 
 
+def sale_note(product: dict[str, object]) -> str:
+    """ "On sale: 77.00 (was 90.00)." — or nothing, if it is not reduced.
+
+    Written into the description because that is the one place both readers
+    look: the writing agent is shown it, and the claim checker counts it as
+    evidence. Without it "the sale on X" can never be written truthfully —
+    the only price on file is the reduced one, with nothing to say it is
+    reduced — and the checker would be right to block the word "sale".
+    """
+    variants = product.get("variants")
+    if not isinstance(variants, list):
+        return ""
+    for variant in variants:
+        if not isinstance(variant, dict):
+            continue
+        try:
+            now = float(str(variant.get("price") or 0))
+            was = float(str(variant.get("compare_at_price") or 0))
+        except ValueError:
+            continue
+        if was > now > 0:
+            saving = round((was - now) / was * 100)
+            return f"On sale: {now:.2f} (was {was:.2f}, {saving}% off)."
+    return ""
+
+
+def _description(product: dict[str, object]) -> str | None:
+    note = sale_note(product)
+    body = _plain(product.get("body_html"))
+    return " ".join(part for part in (note, body) if part) or None
+
+
 def _first_image(product: dict[str, object]) -> str | None:
     images = product.get("images")
     if isinstance(images, list):
@@ -248,6 +280,10 @@ def store_products(session: Session, tenant_id: uuid.UUID, url: str, catalogue: 
         if row is not None:
             row.title = title[:500]
             row.handle = f"{url}/products/{handle}" if handle else None
+            # Rewritten, not kept: a sale that has ended must stop being
+            # stated the next time the product is read.
+            row.description = _description(item)
+            row.product_type = str(item.get("product_type") or "").strip() or None
             row.price = price
             row.currency = currency or None
             row.image_url = product_images.square(_first_image(item))
@@ -261,7 +297,7 @@ def store_products(session: Session, tenant_id: uuid.UUID, url: str, catalogue: 
                 shopify_product_id=public_id,
                 title=title[:500],
                 handle=f"{url}/products/{handle}" if handle else None,
-                description=_plain(item.get("body_html")),
+                description=_description(item),
                 product_type=(str(item.get("product_type") or "").strip() or None),
                 vendor=(str(item.get("vendor") or "").strip() or None),
                 status="active",

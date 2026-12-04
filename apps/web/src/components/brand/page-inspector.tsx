@@ -30,6 +30,19 @@ const KIND_LABEL: Record<string, string> = {
   home: "Home",
 };
 
+/** What the page is for, which says more than what its address looks like:
+ *  two "Page"s can be the About page and a size chart. */
+const ROLE_LABEL: Record<string, string> = {
+  about: "About",
+  faq: "FAQ",
+  shipping: "Shipping",
+  returns: "Returns",
+  contact: "Contact",
+  size_guide: "Size guide",
+  sustainability: "Sustainability",
+  reviews: "Reviews",
+};
+
 export function PageInspector() {
   const { activeWorkspace } = useSession();
   const workspaceId = activeWorkspace?.id ?? null;
@@ -137,7 +150,7 @@ export function PageInspector() {
                 <div className="flex flex-wrap items-center gap-2">
                   <h4 className="truncate text-sm font-medium">{page.title || page.url}</h4>
                   <Pill tone={page.included ? "neutral" : "attention"}>
-                    {KIND_LABEL[page.kind] ?? page.kind}
+                    {(page.role && ROLE_LABEL[page.role]) ?? KIND_LABEL[page.kind] ?? page.kind}
                   </Pill>
                   {!page.included && <Pill tone="attention">Excluded</Pill>}
                 </div>

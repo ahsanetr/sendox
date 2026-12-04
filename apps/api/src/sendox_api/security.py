@@ -14,7 +14,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import jwt
 from pwdlib import PasswordHash
@@ -87,6 +87,10 @@ def create_access_token(settings: Settings, user_id: UUID) -> tuple[str, datetim
             "iat": int(now.timestamp()),
             "exp": int(expires_at.timestamp()),
             "iss": "sendox",
+            # Its own id, so that two sign-ins in the same second are two
+            # sessions. Without it they were byte-for-byte the same token,
+            # and signing out of one signed out the other.
+            "jti": uuid4().hex,
         },
         settings.jwt_secret,
         algorithm=JWT_ALGORITHM,

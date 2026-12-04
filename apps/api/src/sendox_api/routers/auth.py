@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, Cookie, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field
 
 from sendox_api import email as mail
@@ -15,10 +15,12 @@ from sendox_api.models import Tenant, User
 from sendox_api.security import (
     ACCESS_TOKEN_TTL,
     MIN_PASSWORD_LENGTH,
+    InvalidToken,
     TokenPurpose,
     create_access_token,
+    decode_access_token,
 )
-from sendox_api.services import auth, workspaces
+from sendox_api.services import auth, session_revocation, workspaces
 from sendox_api.services.errors import (
     AccountInactive,
     EmailAlreadyRegistered,
@@ -223,8 +225,42 @@ async def login(request: LoginRequest, response: Response, settings: SettingsDep
 
 
 @router.post("/logout", summary="Sign out")
-async def logout(response: Response, settings: SettingsDep) -> dict[str, str]:
-    response.delete_cookie(settings.session_cookie_name, path="/")
+async def logout(
+    response: Response,
+    settings: SettingsDep,
+    authorization: Annotated[str | None, Header()] = None,
+    sendox_session: Annotated[str | None, Cookie()] = None,
+) -> dict[str, str]:
+    """End the session on the server, not only in this browser.
+
+    Clearing the cookie signs out one browser. The token is also written to
+    the signed-out list, so a copy of it — in another tab's memory, a script,
+    the sign-in response somebody saved — stops working too.
+
+    Never an error. Signing out with no session, an expired one or a
+    malformed one leaves the caller signed out, which is what they asked for.
+    """
+    token = sendox_session
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip() or token
+    if token:
+        try:
+            claims = decode_access_token(settings, token)
+        except InvalidToken:
+            pass
+        else:
+            session_revocation.revoke(settings, token, claims.expires_at)
+
+    # With the attributes it was set with. A browser matches a cookie to
+    # delete on its name, path and domain, and some refuse to let a cookie
+    # without `Secure` replace one that has it.
+    response.delete_cookie(
+        settings.session_cookie_name,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=settings.is_production,
+    )
     return {"status": "signed out"}
 
 

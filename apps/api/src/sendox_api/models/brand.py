@@ -17,6 +17,7 @@ all that survives is a 400-character fragment returned by a similarity search.
 import enum
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
@@ -80,6 +81,21 @@ class BrandProfile(UUIDPrimaryKey, TenantScoped, Timestamps, Base):
     # Where each of the above came from, so the UI can distinguish "read off
     # your theme" from "guessed" from "you typed this".
     identity_sources: Mapped[dict[str, str]] = mapped_column(JSONB, nullable=False, default=dict)
+    # What the last crawl read off the home page outside its body text — the
+    # announcement bar, the menu, social accounts — and which of the pages a
+    # brand is expected to have were found. Replaced whole by each crawl: it
+    # is a record of what was read, and nobody's decision lives in it.
+    site_facts: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+
+    # The merchant's own version of a list Sendox only observed: their selling
+    # points, their writing habits, their vocabulary. Keyed by the analysis
+    # field it replaces. A key that is absent means "use what was observed";
+    # a key holding an empty list means "none of these are right", which is a
+    # different answer and has to survive. Kept apart from the analysis so
+    # that analysing again never undoes a correction.
+    corrections: Mapped[dict[str, list[str]]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
 
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -118,6 +134,10 @@ class BrandPage(UUIDPrimaryKey, TenantScoped, Timestamps, Base):
     title: Mapped[str] = mapped_column(String(512), nullable=False, default="")
     # product | page | blog | collection | home — the crawler's classification.
     kind: Mapped[str] = mapped_column(String(32), nullable=False, default="page")
+    # What the page is for — about, shipping, returns, faq… — where `kind` is
+    # only what its address looks like. Null for a page read before the crawl
+    # was planned.
+    role: Mapped[str | None] = mapped_column(String(32), nullable=True)
     text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     word_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # Image URLs found on the page, in document order.

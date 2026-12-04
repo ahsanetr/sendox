@@ -24,12 +24,35 @@ import structlog
 # selectolax 1.0 deprecated the modest backend; lexbor follows HTML5 properly.
 from selectolax.lexbor import LexborHTMLParser
 
+from sendox_api.clients import crawl_plan, site_regions
+from sendox_api.clients.crawl_plan import Candidate, Target
+from sendox_api.clients.site_regions import SiteFacts
+
 log = structlog.get_logger(__name__)
 
 USER_AGENT = "SendoxBot/0.1 (+https://sendox.app/bot; brand voice indexing)"
 REQUEST_TIMEOUT = 20.0
 CRAWL_DELAY_SECONDS = 1.0
-MAX_PAGES = 120
+# A ceiling, not a target. The plan's own budgets add up to about fifty; this
+# only matters if somebody raises them.
+MAX_PAGES = 60
+
+# How much of a sitemap is read while looking for candidates. A large shop
+# lists tens of thousands of products across dozens of files, and the plan
+# will choose twenty of them — so reading every file would spend most of the
+# crawl's requests on a list it then throws away.
+MAX_SITEMAPS = 10
+MAX_SITEMAP_URLS = 3000
+
+# "Slow down", in the three ways a shop says it. 430 is Shopify's own.
+THROTTLED = (429, 430, 503)
+# How long to wait when the shop does not say, and the longest we will wait
+# when it does. A shop asking for five minutes is asking us to go away.
+THROTTLE_PAUSE_SECONDS = 8.0
+MAX_THROTTLE_PAUSE_SECONDS = 30.0
+# After this many refusals in a row the shop means it, and carrying on would
+# be exactly the behaviour its limit exists to stop.
+MAX_CONSECUTIVE_THROTTLES = 3
 
 # Chrome, navigation, legal boilerplate — present on every page and therefore
 # useless for telling one brand's voice from another's.
@@ -60,6 +83,9 @@ class Page:
     text: str
     kind: str  # product | page | blog | collection | home
     images: tuple[str, ...] = ()
+    # What the page is for — about, shipping, returns, faq… — where `kind` is
+    # only what its address looks like. See `crawl_plan`.
+    role: str = ""
 
     @property
     def word_count(self) -> int:
@@ -71,6 +97,23 @@ class CrawlReport:
     pages: list[Page] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     robots_blocked: int = 0
+    # What the home page states outside its body text: the announcement bar,
+    # the menu, social accounts. None when the home page could not be read.
+    facts: SiteFacts | None = None
+    # The pages that were actually read, with the role each was read as.
+    read: list[Target] = field(default_factory=list)
+    # Addresses the shop answered "not here" for. Different from a page that
+    # timed out or was refused: these are gone, and what was learned from
+    # them should go too.
+    gone: list[str] = field(default_factory=list)
+    # The crawl stopped early because the shop asked it to. What it did not
+    # reach is unknown, and must not be mistaken for missing.
+    cut_short: bool = False
+
+    @property
+    def coverage(self) -> dict[str, list[str]]:
+        """Which pages a brand is expected to have were found, and which not."""
+        return crawl_plan.coverage(self.read)
 
     @property
     def words(self) -> int:
@@ -82,6 +125,7 @@ def classify(url: str) -> str:
     for marker, kind in (
         ("/products/", "product"),
         ("/pages/", "page"),
+        ("/policies/", "page"),
         ("/blogs/", "blog"),
         ("/collections/", "collection"),
     ):
@@ -95,6 +139,12 @@ def classify(url: str) -> str:
 # with duplicates of the same photograph, so the query is dropped when deciding
 # whether an image has been seen before.
 MAX_IMAGES_PER_PAGE = 12
+# How many are read off a page before the ones every page shares are removed.
+# The limit of twelve used to be applied here, in the order the page lists
+# them — and a page lists its menu first. On a shop with a picture menu the
+# twelve were the menu's thumbnails, the same twelve on every page, and not
+# one photograph from the page itself was kept.
+MAX_IMAGES_READ = 80
 TRACKING_PIXEL_HINTS = ("/cdn/shop/t/", "pixel", "spacer", "1x1", "blank.")
 
 
@@ -113,12 +163,16 @@ def _absolutise(src: str, page_url: str) -> str | None:
     return absolute if absolute.startswith(("http://", "https://")) else None
 
 
-def extract_images(html: str, page_url: str) -> list[str]:
+def extract_images(html: str, page_url: str, limit: int = MAX_IMAGES_READ) -> list[str]:
     """Image URLs on a page, in document order, deduplicated by path.
 
     Lazy-loading themes leave the real image in `data-src` or the largest entry
     of a `srcset` while `src` holds a placeholder, so all three are read and the
     first that resolves wins.
+
+    A hero is as often a `<picture>` with its files on `<source>` tags, or a
+    video with a poster frame, as it is an `<img>` — and those are the scene
+    photographs a brand leads with, so they are read too.
     """
     tree = LexborHTMLParser(html)
     for selector in STRIP_SELECTORS:
@@ -127,10 +181,11 @@ def extract_images(html: str, page_url: str) -> list[str]:
 
     found: list[str] = []
     seen_paths: set[str] = set()
-    for node in tree.css("img"):
+    for node in tree.css("img, picture source, video[poster]"):
         candidates = [
             node.attributes.get("data-src"),
-            node.attributes.get("src"),
+            node.attributes.get("src") if node.tag == "img" else None,
+            node.attributes.get("poster") if node.tag == "video" else None,
         ]
         srcset = node.attributes.get("srcset") or node.attributes.get("data-srcset")
         if srcset:
@@ -152,9 +207,38 @@ def extract_images(html: str, page_url: str) -> list[str]:
             found.append(url)
             break
 
-        if len(found) >= MAX_IMAGES_PER_PAGE:
+        if len(found) >= limit:
             break
     return found
+
+
+def strip_image_furniture(images_by_url: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Drop the pictures every page shares, then keep each page's first few.
+
+    The same idea as the text pass, for the same reason. A menu's thumbnails,
+    a payment strip and a newsletter banner are on every page, so a picture
+    seen on half of them is furniture and says nothing about any one page.
+    What is left is what that page is actually showing: its hero, its banner,
+    its product.
+    """
+    pages = [url for url, images in images_by_url.items() if images]
+    if len(pages) < MIN_PAGES_FOR_BOILERPLATE:
+        return {url: images[:MAX_IMAGES_PER_PAGE] for url, images in images_by_url.items()}
+
+    seen: dict[str, int] = {}
+    for url in pages:
+        for path in {urlparse(image).path for image in images_by_url[url]}:
+            seen[path] = seen.get(path, 0) + 1
+    threshold = max(3, int(len(pages) * BOILERPLATE_RATIO))
+    furniture = {path for path, count in seen.items() if count >= threshold}
+
+    log.info("storefront.image_furniture_removed", images=len(furniture), pages=len(pages))
+    return {
+        url: [image for image in images if urlparse(image).path not in furniture][
+            :MAX_IMAGES_PER_PAGE
+        ]
+        for url, images in images_by_url.items()
+    }
 
 
 def extract_text(html: str) -> tuple[str, list[str]]:
@@ -178,6 +262,103 @@ def extract_text(html: str) -> tuple[str, list[str]]:
 
     lines = [re.sub(r"\s+", " ", line).strip() for line in raw.split("\n")]
     return title, [line for line in lines if line]
+
+
+MAX_STRUCTURED_LINES = 40
+
+
+def structured_lines(html: str) -> list[str]:
+    """What a page states as data rather than as text, written out as sentences.
+
+    A product page publishes its star rating for search engines, and an FAQ
+    its questions and answers — often the only place the answers exist as
+    text, since the page draws them with a script when a question is opened.
+    None of it was read: the crawler took the visible text and discarded the
+    `<script>` tags, structured data included.
+
+    Returned as lines to add to the page's text, so the knowledge base and
+    the claim checker see them through the path they already use. A rating
+    quoted in an email is then a rating the shop itself publishes.
+    """
+    import json
+
+    tree = LexborHTMLParser(html)
+    items: list[dict[str, object]] = []
+
+    def collect(value: object) -> None:
+        if isinstance(value, list):
+            for entry in value:
+                collect(entry)
+        elif isinstance(value, dict):
+            items.append(value)
+            collect(value.get("@graph"))
+
+    for node in tree.css('script[type="application/ld+json"]'):
+        try:
+            collect(json.loads(node.text() or ""))
+        except (ValueError, TypeError):
+            continue
+
+    def kinds(item: dict[str, object]) -> set[str]:
+        raw = item.get("@type")
+        return (
+            {raw}
+            if isinstance(raw, str)
+            else {str(v) for v in raw or []}
+            if isinstance(raw, list)
+            else set()
+        )
+
+    def plain(value: object) -> str:
+        """Text out of what is often HTML, and often HTML that has been escaped.
+
+        A theme prints an answer's markup into JSON by escaping it, so the
+        value arrives as `&lt;p&gt;Yes&lt;/p&gt;` — and sometimes escaped
+        twice. Unescaped until it stops changing, then stripped of tags.
+        """
+        from html import unescape
+
+        text = str(value or "")
+        for _ in range(3):
+            unescaped = unescape(text)
+            if unescaped == text:
+                break
+            text = unescaped
+        text = re.sub(r"<[^>]+>", " ", text)
+        return re.sub(r"\s+", " ", text).strip()
+
+    lines: list[str] = []
+    for item in items:
+        types = kinds(item)
+        if types & {"Product", "ProductGroup"}:
+            rating = item.get("aggregateRating")
+            if isinstance(rating, dict):
+                try:
+                    value = float(str(rating.get("ratingValue")))
+                    best = float(str(rating.get("bestRating") or 5))
+                except ValueError:
+                    continue
+                count = str(rating.get("reviewCount") or rating.get("ratingCount") or "").strip()
+                if 0 < value <= best:
+                    name = plain(item.get("name"))
+                    reviews = (
+                        f", from {count} reviews" if count.isdigit() and int(count) > 0 else ""
+                    )
+                    lines.append(
+                        f"Customer rating{' for ' + name if name else ''}: "
+                        f"{value:g} out of {best:g}{reviews}."
+                    )
+        if "FAQPage" in types:
+            entries = item.get("mainEntity")
+            for entry in entries if isinstance(entries, list) else []:
+                if not isinstance(entry, dict):
+                    continue
+                answer = entry.get("acceptedAnswer")
+                question = plain(entry.get("name"))
+                text = plain(answer.get("text") if isinstance(answer, dict) else "")
+                if question and text:
+                    lines.append(f"Q: {question} A: {text[:600]}")
+    return list(dict.fromkeys(lines))[:MAX_STRUCTURED_LINES]
 
 
 def strip_boilerplate(pages: list[tuple[str, str, list[str]]]) -> list[tuple[str, str, str]]:
@@ -280,17 +461,24 @@ class StorefrontCrawler:
         )
         return unlocked
 
-    async def discover(self, client: httpx.AsyncClient) -> list[str]:
-        """Find pages through sitemap.xml, which Shopify keeps current for us.
+    async def discover(self, client: httpx.AsyncClient) -> list[Candidate]:
+        """Pages the sitemap lists, with when each last changed.
 
-        Preferred over following links: it is complete, it is authoritative, and
-        it costs a handful of requests instead of a spider.
+        Shopify keeps the sitemap current for us, which makes it complete and
+        authoritative — but it is a list of everything, in no useful order.
+        What it returns here are candidates; `crawl_plan` chooses among them.
         """
-        urls: list[str] = []
+        found: dict[str, Candidate] = {}
         queue = [f"{self.origin}/sitemap.xml"]
         seen_sitemaps: set[str] = set()
 
-        while queue and len(urls) < self.max_pages:
+        while queue and len(seen_sitemaps) < MAX_SITEMAPS and len(found) < MAX_SITEMAP_URLS:
+            # Product lists last. A large shop splits its catalogue over many
+            # files, and read in the order the index gives them they use the
+            # whole allowance before the pages, collections and articles —
+            # one small file each — are reached. On the first real shop this
+            # read, the articles file was seventh of seven and never opened.
+            queue.sort(key=lambda url: "sitemap_products" in urlparse(url).path)
             sitemap = queue.pop(0)
             if sitemap in seen_sitemaps:
                 continue
@@ -303,9 +491,16 @@ class StorefrontCrawler:
             if response.status_code != 200:
                 continue
 
-            locations = re.findall(r"<loc>\s*([^<]+?)\s*</loc>", response.text)
-            for raw in locations:
-                location = raw.replace("&amp;", "&").strip()
+            # One entry at a time, so a `lastmod` is read with the `loc` it
+            # belongs to. Shopify nests `<image:loc>` inside product entries;
+            # the pattern asks for a bare `<loc>` and so never sees those.
+            for entry in re.findall(
+                r"<(?:url|sitemap)\b[^>]*>(.*?)</(?:url|sitemap)>", response.text, re.S
+            ):
+                loc = re.search(r"<loc>\s*([^<]+?)\s*</loc>", entry)
+                if loc is None:
+                    continue
+                location = loc.group(1).replace("&amp;", "&").strip()
                 if not self._same_origin(location):
                     continue
                 # Shopify's child sitemaps look like
@@ -315,11 +510,58 @@ class StorefrontCrawler:
                 # crawler parsed raw XML as HTML instead of finding products.
                 if urlparse(location).path.endswith(".xml"):
                     queue.append(location)
-                elif location not in urls:
-                    urls.append(location)
+                elif location not in found:
+                    lastmod = re.search(r"<lastmod>\s*([^<]+?)\s*</lastmod>", entry)
+                    found[location] = Candidate(
+                        url=location,
+                        source=crawl_plan.FROM_SITEMAP,
+                        lastmod=lastmod.group(1) if lastmod else "",
+                    )
+
             await asyncio.sleep(self.delay)
 
-        return urls[: self.max_pages]
+        return list(found.values())[:MAX_SITEMAP_URLS]
+
+    async def _home(self, client: httpx.AsyncClient) -> str | None:
+        """The home page's HTML, or None if it cannot be read as a shop.
+
+        A storefront behind a password answers every address with its login
+        page, and reading that as the home page would record "Enter store
+        using password" as the brand's headline.
+        """
+        url = f"{self.origin}/"
+        if not self._allowed(url):
+            return None
+        try:
+            response = await client.get(url)
+        except httpx.HTTPError:
+            return None
+        if response.status_code != 200 or urlparse(str(response.url)).path.startswith("/password"):
+            return None
+        return response.text
+
+    async def _fetch(self, client: httpx.AsyncClient, url: str) -> httpx.Response:
+        """One page, waiting once if the shop asks us to slow down.
+
+        A refusal used to be recorded as a skipped page and the crawl moved
+        straight on to the next request, which is the one thing a rate limit
+        asks a client not to do. Now it waits as long as it was told to —
+        within reason — and asks once more.
+        """
+        response = await client.get(url)
+        if response.status_code not in THROTTLED:
+            return response
+
+        try:
+            asked = float(response.headers.get("retry-after", ""))
+        except ValueError:
+            asked = THROTTLE_PAUSE_SECONDS
+        # No delay configured means a test against a loopback server, where
+        # waiting eight seconds would prove nothing.
+        pause = min(max(asked, 0.0), MAX_THROTTLE_PAUSE_SECONDS) if self.delay else 0.0
+        log.info("storefront.throttled", url=url, status=response.status_code, pause=pause)
+        await asyncio.sleep(pause)
+        return await client.get(url)
 
     async def crawl(self) -> CrawlReport:
         report = CrawlReport()
@@ -332,48 +574,124 @@ class StorefrontCrawler:
             await self._load_robots(client)
             await self._unlock(client)
 
-            collected: list[tuple[str, str, list[str]]] = []
-            # Kept beside `collected` rather than inside it because the
-            # boilerplate pass works on text alone and should not have to carry
-            # anything it does not read.
-            images_by_url: dict[str, list[str]] = {}
+            # The home page first, for two reasons: its header and footer hold
+            # facts the text crawl is about to throw away, and its links are
+            # the brand's own list of which pages matter.
+            home_url = crawl_plan.canonical(f"{self.origin}/")
+            home_html = await self._home(client)
+            candidates: list[Candidate] = []
+            if home_html is not None:
+                report.facts = site_regions.read_home(home_html, self.origin)
+                candidates.append(Candidate(url=home_url, source=crawl_plan.FROM_HOME))
+                candidates += [
+                    Candidate(url=link.url, source=crawl_plan.FROM_HOME, label=link.label)
+                    for link in site_regions.links(home_html, self.origin)
+                ]
+                await asyncio.sleep(self.delay)
 
-            urls = await self.discover(client)
-            if not urls:
+            listed = await self.discover(client)
+            candidates += listed
+            if home_html is None and not listed:
                 report.skipped.append(
                     "no sitemap found — the storefront may be password-protected "
                     "or not yet published"
                 )
                 return report
 
-            for url in urls:
+            # Shopify serves these on every store and lists them nowhere.
+            candidates += [
+                Candidate(url=f"{self.origin}{path}", source=crawl_plan.FROM_SHOPIFY)
+                for path, _ in crawl_plan.SHOPIFY_PATHS
+            ]
+
+            targets = crawl_plan.plan(candidates, max_pages=self.max_pages)
+
+            collected: list[tuple[str, str, list[str]]] = []
+            # Kept beside `collected` rather than inside it because the
+            # boilerplate pass works on text alone and should not have to carry
+            # anything it does not read.
+            images_by_url: dict[str, list[str]] = {}
+            target_by_url: dict[str, Target] = {}
+            data_by_url: dict[str, list[str]] = {}
+            seen_data: set[str] = set()
+
+            throttled_in_a_row = 0
+
+            for target in targets:
+                url = target.url
+                if throttled_in_a_row >= MAX_CONSECUTIVE_THROTTLES:
+                    # The pages that matter most were read first, so stopping
+                    # here loses the tail of the catalogue and not About.
+                    left = len(targets) - targets.index(target)
+                    report.skipped.append(
+                        f"the shop asked us to slow down, so the last {left} pages "
+                        "were left for the next crawl"
+                    )
+                    report.cut_short = True
+                    break
                 if not self._allowed(url):
                     report.robots_blocked += 1
                     continue
-                try:
-                    response = await client.get(url)
-                except httpx.HTTPError as exc:
-                    report.skipped.append(f"{url}: {type(exc).__name__}")
-                    continue
 
-                if response.status_code != 200:
-                    report.skipped.append(f"{url}: HTTP {response.status_code}")
-                    continue
+                if url == home_url and home_html is not None:
+                    # Already in hand; a second request would only prove the
+                    # shop still answers.
+                    html = home_html
+                else:
+                    try:
+                        response = await self._fetch(client, url)
+                    except httpx.HTTPError as exc:
+                        report.skipped.append(f"{url}: {type(exc).__name__}")
+                        continue
+                    # Serialised and spaced: a storefront is a shop, not a
+                    # test target.
+                    await asyncio.sleep(self.delay)
+                    throttled = response.status_code in THROTTLED
+                    throttled_in_a_row = throttled_in_a_row + 1 if throttled else 0
+                    if response.status_code != 200:
+                        # A standard address the shop has not filled in is not
+                        # a failure of the crawl, and listing it as one would
+                        # bury the skips that are.
+                        if target.source != crawl_plan.FROM_SHOPIFY:
+                            report.skipped.append(f"{url}: HTTP {response.status_code}")
+                        if response.status_code in (404, 410):
+                            report.gone.append(url)
+                        continue
+                    html = response.text
 
-                title, lines = extract_text(response.text)
+                title, lines = extract_text(html)
                 collected.append((url, title, lines))
-                images_by_url[url] = extract_images(response.text, url)
-
-                # Serialised and spaced: a storefront is a shop, not a test target.
-                await asyncio.sleep(self.delay)
+                # Each stated once, on the first page that has it. A shop
+                # prints the same seven questions under every product, and
+                # seven copies would be read as furniture and all removed.
+                fresh = [line for line in structured_lines(html) if line not in seen_data]
+                seen_data.update(fresh)
+                data_by_url[url] = fresh
+                images_by_url[url] = extract_images(html, url)
+                target_by_url[url] = target
 
         # Furniture can only be spotted once every page is in hand, so the length
         # check waits until after it is removed: before stripping, a page that is
         # nothing but chrome still looks substantial.
-        for url, title, text in strip_boilerplate(collected):
+        images_by_url = strip_image_furniture(images_by_url)
+
+        for url, title, body in strip_boilerplate(collected):
+            # Added after the furniture pass, which would otherwise have its
+            # say about lines it was never meant for. Only what the visible
+            # text does not already say: an answer printed on the page and
+            # again in its structured data is one answer.
+            said = re.sub(r"\s+", " ", body).lower()
+            extra = [
+                line
+                for line in data_by_url.get(url, [])
+                if re.sub(r"\s+", " ", line.split(" A: ", 1)[-1][:80]).lower() not in said
+            ]
+            text = " ".join([body, *extra]).strip()
             if len(text.split()) < 25:
                 report.skipped.append(f"{url}: no content beyond site furniture")
                 continue
+            target = target_by_url[url]
+            report.read.append(target)
             report.pages.append(
                 Page(
                     url=url,
@@ -381,6 +699,7 @@ class StorefrontCrawler:
                     text=text,
                     kind=classify(url),
                     images=tuple(images_by_url.get(url, ())),
+                    role=target.role,
                 )
             )
 
@@ -391,5 +710,7 @@ class StorefrontCrawler:
             words=report.words,
             images=sum(len(page.images) for page in report.pages),
             blocked=report.robots_blocked,
+            roles=sorted({page.role for page in report.pages}),
+            missing=report.coverage["missing"],
         )
         return report

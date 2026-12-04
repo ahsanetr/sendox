@@ -180,6 +180,25 @@ def drop(settings: Settings, tenant_id: UUID) -> None:
         return
 
 
+def delete_sources(settings: Settings, tenant_id: UUID, urls: list[str]) -> None:
+    """Remove every chunk that came from these pages.
+
+    Called for pages that are gone, and for pages about to be written again:
+    a chunk's id is its page and its position, so a page that got shorter
+    used to leave its old tail behind — text the shop had deleted, still
+    retrievable, and attributed to a page that no longer says it.
+    """
+    if not urls:
+        return
+    collection = existing_collection(settings, tenant_id)
+    if collection is None:
+        return
+    # `Any`, because Chroma types the operator as a literal that a dict
+    # built here cannot be narrowed to, and the shape is the documented one.
+    where: Any = {"source_url": {"$in": list(urls)}}
+    collection.delete(where=where)
+
+
 def heartbeat(settings: Settings) -> int:
     value: int = get_client(settings).heartbeat()
     return value
@@ -196,6 +215,10 @@ def heartbeat(settings: Settings) -> int:
 
 async def aupsert_chunks(settings: Settings, tenant_id: UUID, chunks: list[BrandChunk]) -> int:
     return await asyncio.to_thread(upsert_chunks, settings, tenant_id, chunks)
+
+
+async def adelete_sources(settings: Settings, tenant_id: UUID, urls: list[str]) -> None:
+    await asyncio.to_thread(delete_sources, settings, tenant_id, urls)
 
 
 async def aquery(

@@ -251,3 +251,67 @@ def test_the_schema_the_model_is_asked_for_is_valid_json() -> None:
     start, end = block.find("{"), block.rfind("}")
 
     json.loads(block[start : end + 1])
+
+
+# ------------------------------------------------- the merchant's corrections
+
+
+def test_a_corrected_list_replaces_the_observed_one(client: TestClient, settings: Settings) -> None:
+    """Somebody who deleted a selling point did so because it is wrong."""
+    owner = register_and_verify(client, prefix="an", workspace_name="Corrected Co")
+    workspace = first_workspace(client, owner)["id"]
+    tenant = uuid.UUID(workspace)
+    _store_analysis(
+        settings,
+        tenant,
+        {"usps": ["Free shipping", "Made in Norway"], "vocabulary": ["cosy", "soft"]},
+    )
+
+    saved = client.put(
+        f"/workspaces/{workspace}/brand/profile",
+        headers=owner.auth,
+        json={"corrections": {"usps": ["  Made in Norway ", "Made in Norway", ""]}},
+    )
+    assert saved.status_code == 200
+
+    with tenant_session(settings, tenant) as session:
+        fields = brand_context.compose(session, tenant)["fields"]
+
+    assert fields["usps"] == {"value": ["Made in Norway"], "source": brand_context.MERCHANT}
+    # Left alone, so still what was observed.
+    assert fields["vocabulary"]["source"] == brand_context.ANALYSIS
+
+
+def test_a_correction_survives_analysing_again_and_can_be_taken_back(
+    client: TestClient, settings: Settings
+) -> None:
+    owner = register_and_verify(client, prefix="an", workspace_name="Stubborn Co")
+    workspace = first_workspace(client, owner)["id"]
+    tenant = uuid.UUID(workspace)
+    url = f"/workspaces/{workspace}/brand/profile"
+    _store_analysis(settings, tenant, {"voice_markers": ["Shouts a lot"]})
+
+    # "None of these are right" is an answer, and is not the same as no answer.
+    client.put(url, headers=owner.auth, json={"corrections": {"voice_markers": []}})
+    _store_analysis(settings, tenant, {"voice_markers": ["Still shouts"]})
+    with tenant_session(settings, tenant) as session:
+        assert "voice_markers" not in brand_context.compose(session, tenant)["fields"]
+    assert client.get(url, headers=owner.auth).json()["corrections"] == {"voice_markers": []}
+
+    client.put(url, headers=owner.auth, json={"corrections": {"voice_markers": None}})
+    with tenant_session(settings, tenant) as session:
+        fields = brand_context.compose(session, tenant)["fields"]
+    assert fields["voice_markers"]["value"] == ["Still shouts"]
+
+
+def test_only_the_three_observed_lists_can_be_corrected(client: TestClient) -> None:
+    owner = register_and_verify(client, prefix="an", workspace_name="Strict Co")
+    workspace = first_workspace(client, owner)["id"]
+
+    refused = client.put(
+        f"/workspaces/{workspace}/brand/profile",
+        headers=owner.auth,
+        json={"corrections": {"sells": ["Anything"]}},
+    )
+
+    assert refused.status_code == 422

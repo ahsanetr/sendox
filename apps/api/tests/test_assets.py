@@ -204,3 +204,71 @@ def test_a_picture_that_already_carries_white_type_is_left_alone() -> None:
 )
 def test_a_filename_becomes_something_sayable(url: str, expected: str) -> None:
     assert expected in assets.name_from(url)
+
+
+# --------------------------------------------- what kind of picture it is
+
+
+def test_a_picture_is_what_it_was_seen_to_be() -> None:
+    """What the describer saw outranks where the picture was found."""
+    from types import SimpleNamespace
+
+    banner = SimpleNamespace(source="page", meta={"shot": "graphic"})
+
+    assert assets.shot_of(banner) == "graphic"
+
+
+def test_an_unseen_picture_is_guessed_from_where_it_was_found() -> None:
+    from types import SimpleNamespace
+
+    assert assets.shot_of(SimpleNamespace(source="page", meta={})) == "scene"
+    assert assets.shot_of(SimpleNamespace(source="merchant", meta=None)) == "scene"
+    assert assets.shot_of(SimpleNamespace(source="product", meta={})) == "product"
+    # A value nobody defined is not believed.
+    assert assets.shot_of(SimpleNamespace(source="product", meta={"shot": "nonsense"})) == "product"
+
+
+def test_a_hero_is_offered_scenes_that_were_actually_seen_first() -> None:
+    """An undescribed menu banner is a guess, and must not lead the list."""
+    from types import SimpleNamespace
+
+    from sendox_api.design import composer
+
+    def picture(name: str, source: str, subject: str, shot: str | None, pinned: bool = False):  # type: ignore[no-untyped-def]
+        meta: dict[str, object] = {"pinned": pinned}
+        if shot:
+            meta["shot"] = shot
+        return SimpleNamespace(
+            name=name, source=source, subject=subject, meta=meta, product_id=None,
+            orientation="landscape", width=1600, height=900, text_color="light",
+        )  # fmt: skip
+
+    pool = [
+        picture("Menu banner", "page", "", None),
+        picture("Lipsticks on blue", "product", "Four lipsticks, plain blue background", "product"),
+        picture("Model by a window", "product", "Woman applying eyeshadow by a window", "scene"),
+        picture("Campaign shot", "merchant", "", None, pinned=True),
+    ]
+    images = {row.name: f"https://cdn.example/{index}.jpg" for index, row in enumerate(pool)}
+    facts = {row.name: row for row in pool}
+
+    order = composer._worth_showing(images, facts)
+
+    # The merchant's own choice, then the scene somebody looked at; the
+    # unseen banner comes after the product shot that was described.
+    assert order == ["Campaign shot", "Model by a window", "Lipsticks on blue", "Menu banner"]
+
+
+def test_the_designer_is_told_what_each_kind_of_picture_is_for() -> None:
+    from types import SimpleNamespace
+
+    from sendox_api.design import composer
+
+    row = SimpleNamespace(
+        name="Lipsticks", source="product", subject="Four lipsticks", meta={"shot": "product"},
+        product_id="1", orientation="square", width=1200, height=1200, text_color="dark",
+    )  # fmt: skip
+    block = composer.images_block({"Lipsticks": "https://cdn.example/1.jpg"}, [row])
+
+    assert "product shot — for a product block, not behind a headline" in block
+    assert "an email with none is the wrong design" in block

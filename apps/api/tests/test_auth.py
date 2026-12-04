@@ -244,3 +244,65 @@ def test_development_only_tokens_are_absent_in_production(
     assert response.status_code == 201
     assert response.json()["dev_verification_token"] is None
     assert response.json()["dev_hint"] is None
+
+
+# ------------------------------------------------------------------ signing out
+
+
+def test_signing_out_ends_the_session_on_the_server(client: TestClient) -> None:
+    """The bug: logout cleared the cookie and the token went on working for a week."""
+    account = register_and_verify(client, prefix="signout")
+    assert client.get("/auth/me", headers=account.auth).status_code == 200
+
+    assert client.post("/auth/logout", headers=account.auth).status_code == 200
+
+    # The same token, presented again — as a copy of it would be.
+    assert client.get("/auth/me", headers=account.auth).status_code == 401
+
+
+def test_signing_out_of_one_session_leaves_another_signed_in(client: TestClient) -> None:
+    """Signing out on a shared computer must not sign the phone out too."""
+    account = register_and_verify(client, prefix="twosessions")
+    second = client.post(
+        "/auth/login", json={"email": account.email, "password": account.password}
+    ).json()["access_token"]
+    assert second != account.token
+
+    client.post("/auth/logout", headers=account.auth)
+
+    assert client.get("/auth/me", headers=account.auth).status_code == 401
+    assert client.get("/auth/me", headers={"Authorization": f"Bearer {second}"}).status_code == 200
+
+
+def test_signing_out_with_no_session_is_not_an_error(client: TestClient) -> None:
+    client.cookies.clear()
+    assert client.post("/auth/logout").status_code == 200
+    assert (
+        client.post("/auth/logout", headers={"Authorization": "Bearer not-a-token"}).status_code
+        == 200
+    )
+
+
+def test_the_cookie_is_cleared_with_the_attributes_it_was_set_with(client: TestClient) -> None:
+    response = client.post("/auth/logout")
+    cleared = response.headers["set-cookie"].lower()
+
+    assert "max-age=0" in cleared
+    assert "httponly" in cleared
+    assert "samesite=lax" in cleared
+
+
+def test_a_signed_out_list_that_cannot_be_reached_does_not_lock_everyone_out() -> None:
+    """A Redis outage must not be an authentication outage."""
+    from datetime import UTC, datetime, timedelta
+
+    from sendox_api.config import Settings
+    from sendox_api.services import session_revocation
+
+    nowhere = Settings(env="test", log_level="WARNING", redis_url="redis://127.0.0.1:1/0")
+
+    assert session_revocation.is_revoked(nowhere, "any-token") is False
+    assert (
+        session_revocation.revoke(nowhere, "any-token", datetime.now(UTC) + timedelta(hours=1))
+        is False
+    )

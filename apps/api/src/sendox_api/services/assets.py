@@ -414,18 +414,54 @@ def candidates(session: Session) -> list[tuple[str, str, str | None, str]]:
         seen.add(clean)
         out.append((clean, source, product_id, name))
 
+    # The brand's own scene photography first: what it put on its home page
+    # and its collection banners. These are the pictures a hero wants, and
+    # under a ceiling they must not be the ones that are cut.
+    scene_roles = ("home", "collection", "about")
+    pages = list(session.scalars(select(BrandPage)))
+    pages.sort(key=lambda page: 0 if (page.role or page.kind) in scene_roles else 1)
+    for page in pages:
+        if (page.role or page.kind) == "product":
+            continue
+        for url in page.images or []:
+            add(url, "page", None, "")
+
     for product in session.scalars(select(Product)):
-        for index, url in enumerate(product.media or []):
+        for index, url in enumerate((product.media or [])[:MAX_PER_PRODUCT]):
             # "Salvie sengesett" for the first, "Salvie sengesett 2" after —
             # distinct enough to name, obvious enough to mean something.
             suffix = "" if index == 0 else f" {index + 1}"
             add(url, "product", product.shopify_product_id, f"{product.title}{suffix}")
 
-    for page in session.scalars(select(BrandPage)):
-        for url in page.images or []:
-            add(url, "page", None, "")
+    return out[:MAX_CANDIDATES]
 
-    return out
+
+async def build_pool(settings: Settings, session: Session, tenant_id: uuid.UUID) -> dict[str, int]:
+    """Collect this workspace's pictures and describe the best of them.
+
+    This is the step that was written and never called. Without it the
+    designer is told the brand has no pictures, rules out every block that
+    needs one, and produces a letter — for a cosmetics brand with four
+    thousand product photographs.
+    """
+    counts = await collect(session, tenant_id, candidates(session))
+    described = await tag(settings, session, tenant_id, limit=DESCRIBED_ON_BUILD)
+    return {**counts, "described": described.get("tagged", 0)}
+
+
+async def add_by_url(session: Session, tenant_id: uuid.UUID, url: str) -> BrandAsset | None:
+    """A picture the merchant pointed at, by its address. Pinned, since they chose it.
+
+    The address is kept and the file is not copied: a Shopify CDN link is
+    stable, versioned, and resized on request, which is everything a copy of
+    ours would have to reimplement.
+    """
+    await collect(session, tenant_id, [(url.strip(), "merchant", None, name_from(url))])
+    row = session.scalars(select(BrandAsset).where(BrandAsset.url == url.strip())).first()
+    if row is not None and row.rejected is None:
+        row.meta = {**(row.meta or {}), "pinned": True}
+        session.flush()
+    return row
 
 
 # ------------------------------------------------- making a hero readable
@@ -555,10 +591,52 @@ TAG_SYSTEM = (
     "against a blank background, say so — that is the most useful thing a "
     "designer can know about it.\n"
     "\n"
+    "Also say what kind of picture it is, because that decides where an email "
+    "can use it:\n"
+    "- scene: people, a room, the product being used or worn, a styled setting\n"
+    "- product: the product on its own against a plain or studio background\n"
+    "- detail: a close-up of a texture, an ingredient, a part of the product\n"
+    "- graphic: artwork with its own lettering — a banner, a badge, a chart\n"
+    "\n"
     "Return JSON only: "
     '{"subject": "what is in the picture, under 15 words", '
-    '"mood": "two or three words for how it feels"}'
+    '"mood": "two or three words for how it feels", '
+    '"shot": "scene | product | detail | graphic"}'
 )
+
+# The kinds of picture, by where an email can put them. The convention is the
+# one a designer follows without thinking: a hero is a scene, a product block
+# is a product shot, and artwork that already has words on it gets no more.
+SHOTS = ("scene", "product", "detail", "graphic")
+
+# Why a merchant's own "do not use" is recorded in the column the filters
+# use: the designer is never shown a rejected picture, whoever rejected it.
+EXCLUDED = "excluded by you"
+
+# How many pictures one crawl may bring in, and how many of them are described
+# straight away. A shop has thousands; an email uses three. The rest of a
+# large catalogue is not worth the requests, and a product a brief names later
+# brings its own pictures with it.
+MAX_CANDIDATES = 120
+MAX_PER_PRODUCT = 3
+DESCRIBED_ON_BUILD = 24
+
+
+def shot_of(asset: object) -> str:
+    """What kind of picture this is: what was seen, or failing that, a guess.
+
+    The guess is from where the picture was found. A photograph on the home
+    page or a collection banner was chosen by the brand to set a scene; the
+    first picture on a product is the product.
+    """
+    seen = (getattr(asset, "meta", None) or {}).get("shot")
+    if seen in SHOTS:
+        return str(seen)
+    return "scene" if getattr(asset, "source", "") in ("page", "merchant") else "product"
+
+
+def is_pinned(asset: object) -> bool:
+    return bool((getattr(asset, "meta", None) or {}).get("pinned"))
 
 
 def thumbnail(data: bytes) -> tuple[bytes, str] | None:
@@ -587,7 +665,11 @@ def untagged(session: Session, limit: int = DEFAULT_BATCH) -> list[BrandAsset]:
         session.scalars(
             select(BrandAsset)
             .where(BrandAsset.rejected.is_(None), BrandAsset.tagged_at.is_(None))
-            .order_by(BrandAsset.width.desc())
+            # Pictures from pages before pictures from products. What a
+            # product's photograph shows is half-known already; a banner from
+            # the home page could be a room or a slogan, and until it is
+            # looked at the designer cannot be told which.
+            .order_by((BrandAsset.source == "product").asc(), BrandAsset.width.desc())
             .limit(limit)
         )
     )
@@ -670,6 +752,11 @@ async def tag(
 
             row.subject = str(parsed.get("subject") or "")[:300] or None
             row.mood = str(parsed.get("mood") or "")[:120] or None
+            shot = str(parsed.get("shot") or "").strip().lower()
+            if shot in SHOTS:
+                # Reassigned, not mutated: a change inside a JSON value is
+                # invisible to the session and would never be saved.
+                row.meta = {**(row.meta or {}), "shot": shot}
             row.tagged_at = datetime.now(UTC)
             seen[row.sha256] = row
             counts["tagged"] += 1

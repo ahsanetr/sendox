@@ -52,7 +52,7 @@ from sendox_api.design.plan import DesignPlan, TooClose, TooFewReferences
 from sendox_api.design.references import REFERENCES
 from sendox_api.design.spec import EmailSpec, Section
 from sendox_api.models import PromptLog
-from sendox_api.services import generation, prompt_assembly, prompts, retrieval
+from sendox_api.services import assets, generation, prompt_assembly, prompts, retrieval
 
 log = structlog.get_logger(__name__)
 
@@ -278,6 +278,14 @@ SHOWN_IMAGES = 50
 PER_PRODUCT = 2
 
 
+_SHOT_NOTE = {
+    "scene": "scene — suits a hero or a lifestyle band",
+    "product": "product shot — for a product block, not behind a headline",
+    "detail": "close-up — a supporting image, not a hero",
+    "graphic": "graphic with its own lettering — never put type over it",
+}
+
+
 def _worth_showing(images: dict[str, str], facts: dict[str, Any]) -> list[str]:
     """The pictures most worth offering, best first.
 
@@ -287,11 +295,20 @@ def _worth_showing(images: dict[str, str], facts: dict[str, Any]) -> list[str]:
     pyjamas cannot crowd out every room in the catalogue.
     """
 
-    def rank(name: str) -> tuple[int, int, int]:
+    def rank(name: str) -> tuple[int, int, int, int, int]:
         row = facts.get(name)
         if row is None:
-            return (1, 1, 0)
+            return (1, 1, 1, 1, 0)
         return (
+            # What the merchant marked as theirs to lead with, then scenes:
+            # a hero is chosen from the top of this list, and a hero wants a
+            # room or a person, not the product on a white background.
+            0 if assets.is_pinned(row) else 1,
+            # Only a scene somebody has looked at. An undescribed picture
+            # from a page is guessed to be one, and the guess is wrong for
+            # every menu banner with a sale slogan printed on it — which is
+            # exactly the picture that must not end up behind a headline.
+            0 if assets.shot_of(row) == "scene" and (row.subject or "").strip() else 1,
             0 if (row.subject or "").strip() else 1,
             0 if row.orientation in ("landscape", "square") and row.width >= 900 else 1,
             -int(row.width or 0),
@@ -335,6 +352,15 @@ def images_block(images: dict[str, str], pool: list[Any] | None = None) -> str:
         "Name one of these exactly, in `image.source`. Never describe a picture "
         "you would like — if it is not on this list the brand does not have it.",
         "",
+        "How pictures are used, which is how every brand's emails use them:",
+        "- A hero or a lifestyle band takes a **scene**: people, a room, the product in use.",
+        "- A **product shot** belongs in a product block, which already shows it. Do not",
+        "  put a headline over a product on a plain background.",
+        "- A **graphic** already has lettering on it. Show it on its own or not at all.",
+        "- When this list has pictures, an email with none is the wrong design, unless the",
+        "  brief asks for a plain letter. A brand that photographs its products expects",
+        "  to see them.",
+        "",
     ]
     for name in _worth_showing(images, facts):
         row = facts.get(name)
@@ -345,7 +371,9 @@ def images_block(images: dict[str, str], pool: list[Any] | None = None) -> str:
         # hero, which is a good one; "portrait" on its own reads as a
         # warning and would rule out every room this brand has photographed.
         ratio = (row.height / row.width) if row.width else 1.0
-        notes = [row.orientation]
+        notes = [_SHOT_NOTE[assets.shot_of(row)], row.orientation]
+        if assets.is_pinned(row):
+            notes.insert(0, "chosen by the brand")
         if ratio > 1.9:
             notes.append("very tall — a hero built on it is a long way to scroll")
         elif row.width >= 900:

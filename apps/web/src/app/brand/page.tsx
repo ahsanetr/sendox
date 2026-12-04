@@ -4,6 +4,7 @@ import { ShopifyPanel } from "@/components/shopify-panel";
 import { BrandAnalysis } from "@/components/brand/brand-analysis";
 import { OnboardingWizard } from "@/components/brand/onboarding-wizard";
 import { PageInspector } from "@/components/brand/page-inspector";
+import { SiteFindings } from "@/components/brand/site-findings";
 import { PageHeader } from "@/components/app/page-header";
 import { Section } from "@/components/app/primitives";
 
@@ -43,6 +44,14 @@ export default function BrandPage() {
         description="Read from your catalogue and storefront copy, not from your answers. Where the two disagree, that is shown rather than smoothed over."
       >
         <BrandAnalysis />
+      </Section>
+
+      <Section
+        tone="teal"
+        title="What Sendox found on your site"
+        description="Facts read from your header, footer and help pages — and the pages it looked for and could not find. Emails may repeat what is here, so it is worth a glance."
+      >
+        <SiteFindings />
       </Section>
 
       <Section

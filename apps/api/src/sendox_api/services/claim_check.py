@@ -424,6 +424,26 @@ class Evidence:
         return values
 
 
+# How long a promotion read off a storefront is believed. Most run for a
+# weekend or a week; past this, the site has to be read again.
+PROMOTION_FRESH_DAYS = 5
+
+
+def _recently(read_at: object) -> bool:
+    """Whether a crawl is recent enough for its promotions to still count."""
+    from datetime import UTC, datetime, timedelta
+
+    if not isinstance(read_at, str):
+        return False
+    try:
+        when = datetime.fromisoformat(read_at)
+    except ValueError:
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return datetime.now(UTC) - when <= timedelta(days=PROMOTION_FRESH_DAYS)
+
+
 def gather(session: Session) -> Evidence:
     """Everything the workspace holds that a claim could be true against."""
     evidence = Evidence()
@@ -449,6 +469,20 @@ def gather(session: Session) -> Evidence:
         for answer in (profile.what_you_sell, profile.audience, profile.voice_notes):
             if answer and answer.strip():
                 evidence.add("your own brand answers", answer)
+        # The bar above the header is deleted from every page's text as site
+        # furniture, so without this an email repeating the shop's own
+        # free-shipping offer would be blocked as a claim nothing supports.
+        facts = profile.site_facts or {}
+        for line in facts.get("announcements") or []:
+            if isinstance(line, str) and line.strip():
+                evidence.add("the announcement bar on your site", line)
+        # A promotion backs a claim only while it is plausibly still running.
+        # After that, an email repeating it is promising a discount nobody
+        # can see on the site any more, and that has to be stopped here.
+        if _recently(facts.get("read_at")):
+            for line in facts.get("promotions") or []:
+                if isinstance(line, str) and line.strip():
+                    evidence.add("a promotion on your site in the last few days", line)
 
     return evidence
 

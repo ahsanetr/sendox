@@ -13,7 +13,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from sendox_api.clients.storefront import Page
+from sendox_api.clients.storefront import CrawlReport, Page
 from sendox_api.models import BrandPage, BrandProfile, BrandTone
 from sendox_api.services.brand_identity import Identity
 
@@ -38,6 +38,11 @@ def ensure_profile(session: Session, tenant_id: uuid.UUID) -> BrandProfile:
     return profile
 
 
+# The observed lists a merchant may replace with their own.
+CORRECTABLE = ("usps", "voice_markers", "vocabulary")
+MAX_CORRECTION_ITEMS = 20
+
+
 def update_profile(
     session: Session,
     tenant_id: uuid.UUID,
@@ -49,6 +54,7 @@ def update_profile(
     voice_notes: str | None = None,
     logo_url: str | None = None,
     brand_colors: list[str] | None = None,
+    corrections: dict[str, list[str] | None] | None = None,
 ) -> BrandProfile:
     """Apply the answers given, leaving the rest alone.
 
@@ -73,6 +79,21 @@ def update_profile(
         profile.logo_url = logo_url.strip() or None
     if brand_colors is not None:
         profile.brand_colors = brand_colors
+    if corrections is not None:
+        # Per key, like everything else here: a list replaces that key, and
+        # None takes the correction away so the observed list is used again.
+        merged = dict(profile.corrections or {})
+        for key, items in corrections.items():
+            if key not in CORRECTABLE:
+                continue
+            if items is None:
+                merged.pop(key, None)
+            else:
+                cleaned = [" ".join(item.split()) for item in items]
+                merged[key] = list(dict.fromkeys(item for item in cleaned if item))[
+                    :MAX_CORRECTION_ITEMS
+                ]
+        profile.corrections = merged
 
     # Stamped the first time the answers that steer generation are all present,
     # and never cleared afterwards: `completed_at` records that onboarding
@@ -118,6 +139,7 @@ def record_pages(
         row.store_id = store_id
         row.title = page.title[:512]
         row.kind = page.kind
+        row.role = page.role or None
         row.text = page.text
         row.word_count = page.word_count
         row.images = list(page.images)
@@ -125,6 +147,110 @@ def record_pages(
 
     session.flush()
     return len(pages)
+
+
+# The pages whose addresses are worth keeping beside the facts, because a
+# footer or an email may want to link to them.
+LINKABLE_ROLES = ("contact", "shipping", "returns", "faq", "about")
+
+# Stripped from a page title to leave the page's own name: "Shipping | Northwind
+# Supply" is a link called "Shipping". En dash, em dash, pipe, hyphen, middle dot.
+_TITLE_SEPARATORS = (" – ", " — ", " | ", " - ", " · ")  # noqa: RUF001
+
+
+def _link_label(label: str, title: str) -> str:
+    """What to call a link to this page, in the brand's own words.
+
+    The words the brand used to link to it are best. Failing that, its title
+    without the shop's name on the end — which is at least in the right
+    language, where a label of ours would be English on a Norwegian shop.
+    """
+    if label.strip():
+        return label.strip()[:60]
+    name = title
+    for separator in _TITLE_SEPARATORS:
+        name = name.split(separator)[0]
+    return name.strip()[:60]
+
+
+def record_site_facts(session: Session, tenant_id: uuid.UUID, report: CrawlReport) -> BrandProfile:
+    """Store what the crawl read outside the pages' body text.
+
+    Replaced whole each time. Unlike the logo and the colours, nothing here is
+    something a merchant edits in place — the announcement bar is whatever
+    their site says today — so there is no correction for a re-crawl to
+    preserve, and merging would only keep a promotion that has since ended.
+    """
+    profile = ensure_profile(session, tenant_id)
+    titles = {page.url: page.title for page in report.pages}
+
+    pages: dict[str, dict[str, str]] = {}
+    for target in report.read:
+        if target.role in LINKABLE_ROLES and target.role not in pages:
+            pages[target.role] = {
+                "url": target.url,
+                "label": _link_label(target.label, titles.get(target.url, "")),
+                "found": target.source,
+            }
+
+    roles: dict[str, int] = {}
+    for target in report.read:
+        roles[target.role] = roles.get(target.role, 0) + 1
+
+    profile.site_facts = {
+        **(report.facts.as_dict() if report.facts else {}),
+        "pages": pages,
+        "read": roles,
+        "coverage": report.coverage,
+        "read_at": datetime.now(UTC).isoformat(),
+    }
+    session.flush()
+    log.info(
+        "brand_profile.site_facts_recorded",
+        tenant=str(tenant_id),
+        announcements=len(report.facts.announcements if report.facts else []),
+        missing=report.coverage["missing"],
+    )
+    return profile
+
+
+# How long a page may go unread before it is dropped. A page falls out of
+# the crawl's plan without disappearing from the shop — it was the twenty-first
+# product — so one missed crawl proves nothing. Several weeks of them does:
+# whatever it said is by now a claim nobody has checked.
+STALE_AFTER_DAYS = 45
+
+
+def forget_pages(session: Session, tenant_id: uuid.UUID, report: CrawlReport) -> list[str]:
+    """Remove pages the shop no longer has. Returns their addresses.
+
+    Pages used to be added and updated and never removed, so a campaign page
+    taken down in January was still evidence for a claim in June, and still
+    in the knowledge base the writing agent searches.
+
+    Two cases, both needing proof rather than absence:
+
+    * the shop answered 404 or 410 for it — it is gone;
+    * no crawl has read it for `STALE_AFTER_DAYS`, and this crawl ran to the
+      end. A crawl the shop cut short says nothing about what it did not
+      reach, so it removes nothing on those grounds.
+
+    The caller removes the same addresses from the vector store.
+    """
+    from datetime import timedelta
+
+    rows = {page.url: page for page in session.scalars(select(BrandPage)).all()}
+    doomed = {url for url in report.gone if url in rows}
+    if not report.cut_short and report.pages:
+        cutoff = datetime.now(UTC) - timedelta(days=STALE_AFTER_DAYS)
+        doomed |= {url for url, page in rows.items() if page.crawled_at < cutoff}
+
+    for url in doomed:
+        session.delete(rows[url])
+    session.flush()
+    if doomed:
+        log.info("brand_profile.pages_forgotten", tenant=str(tenant_id), pages=len(doomed))
+    return sorted(doomed)
 
 
 def set_page_excluded(
@@ -164,10 +290,33 @@ def record_identity(
     if identity.logo_on_light and (profile.logo_url is None or owned("logo_on_light")):
         profile.logo_url = identity.logo_on_light
         sources["logo_on_light"] = identity.sources.get("logo_on_light", "storefront")
+    elif identity.read and identity.logo_checked and owned("logo_on_light"):
+        # We looked, properly, and there is no mark for a light surface. The
+        # one on file is ours from an earlier crawl, so it is not evidence of
+        # anything — and the earlier crawl is how a magazine's logo from an
+        # "as seen in" strip ended up at the top of a brand's emails. The
+        # brand's name set in type is a better header than a wrong mark.
+        profile.logo_url = None
+        sources.pop("logo_on_light", None)
 
     if identity.logo_on_dark and (profile.logo_on_dark_url is None or owned("logo_on_dark")):
         profile.logo_on_dark_url = identity.logo_on_dark
         sources["logo_on_dark"] = identity.sources.get("logo_on_dark", "storefront")
+    elif identity.read and identity.logo_checked and owned("logo_on_dark"):
+        profile.logo_on_dark_url = None
+        sources.pop("logo_on_dark", None)
+
+    # Fonts live beside the other things read off the site. Reassigned rather
+    # than mutated: SQLAlchemy does not see a change made inside a JSON value.
+    if identity.read:
+        facts = dict(profile.site_facts or {})
+        facts["fonts"] = {purpose: font.as_dict() for purpose, font in identity.fonts.items()}
+        facts["logo_is_inline_svg"] = identity.logo_is_inline_svg
+        facts["color_roles"] = identity.color_roles.as_dict()
+        # Why each role was given its colour: the variable or selector it was
+        # read from, how often it is used, how sure that makes us.
+        facts["color_evidence"] = identity.color_roles.evidence_dict()
+        profile.site_facts = facts
 
     profile.identity_sources = sources
     session.flush()

@@ -143,14 +143,32 @@ def copy_as_prompt_block(copy: Copy, message: Message) -> str:
 # ------------------------------------------------------------- product lookup
 
 
-def catalogue_block(session: Session) -> str:
+def _focus(message: Message) -> str:
+    """What this email is about, for choosing which products to show.
+
+    The goal, and everything the copy says it drew on — which includes the
+    titles of the products it named, so those are always on the list.
+    """
+    return " ".join(
+        [message.goal or "", *(message.sources or []), *(message.subject_variants or [])]
+    )
+
+
+def catalogue_block(session: Session, focus: str = "") -> str:
     """The products the agent may put in blocks, with what a block needs.
 
     Image presence is stated. A product with no image is a poor choice for a
     layout built around one, and the agent cannot see that unless it is told.
     """
-    products = list(session.scalars(select(Product).order_by(Product.title).limit(MAX_PRODUCTS)))
-    total = session.scalar(select(func.count()).select_from(Product)) or 0
+    # The products closest to what this email is about, not the first dozen
+    # alphabetically. A design can only place a product it is shown, so a
+    # list that leaves out the product the copy names produces an email about
+    # it with no picture of it.
+    from sendox_api.services import product_lookup
+
+    everything = list(session.scalars(select(Product).order_by(Product.title)))
+    products = product_lookup.most_relevant(everything, focus, MAX_PRODUCTS)
+    total = len(everything)
     if not products:
         return (
             "# Catalogue\n\nEmpty. No products have been imported, so choose a "
@@ -380,7 +398,7 @@ async def choose_layout(
         # not broken.
         library=_library_block(settings),
         layouts=email_layouts.as_prompt_block(),
-        product_context=catalogue_block(session),
+        product_context=catalogue_block(session, _focus(message)),
         copy=copy_as_prompt_block(copy, message),
         schema=prompts.EMAIL_LAYOUT_SCHEMA,
     )
@@ -677,7 +695,7 @@ async def render_composed(
         kit,
         library_rows=library_rows,
         brand_context=brand_context.as_prompt_block(brand_context.compose(session, tenant_id)),
-        product_context=catalogue_block(session),
+        product_context=catalogue_block(session, _focus(message)),
         product_ids=titles,
         images=images,
         asset_pool=pool,

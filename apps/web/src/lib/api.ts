@@ -521,7 +521,46 @@ export type BrandProfile = {
   voice_notes: string | null;
   logo_url: string | null;
   brand_colors: string[];
+  /** What the last crawl read off the storefront outside its pages' text.
+   *  Empty until a crawl has run, so every field is optional. */
+  site_facts: SiteFacts;
+  /** The merchant's own version of a list Sendox observed. A key that is
+   *  absent means Sendox's reading is in use. Optional: an older API omits it. */
+  corrections?: Partial<Record<BrandCorrectable, string[]>>;
   completed_at: string | null;
+};
+
+export type BrandCorrectable = "usps" | "voice_markers" | "vocabulary";
+
+/** A page the crawl found that an email or a footer may link to. */
+export type SitePageLink = { url: string; label: string; found: string };
+
+export type SiteFacts = {
+  name?: string;
+  description?: string;
+  headline?: string;
+  announcements?: string[];
+  /** Announcements that are a promotion: true when read, perhaps not now. */
+  promotions?: string[];
+  navigation?: string[];
+  socials?: Record<string, string>;
+  logo_url?: string;
+  /** Where each of the above was read from, in words. */
+  sources?: Record<string, string>;
+  pages?: Record<string, SitePageLink>;
+  /** How many pages were read, by what each is for. */
+  read?: Record<string, number>;
+  coverage?: { found: string[]; missing: string[] };
+  read_at?: string;
+  /** The typefaces the theme states, resolved to ones an email can use.
+   *  `wanted` is the brand's own face when that could not be used. */
+  fonts?: Record<
+    string,
+    { family: string; fallback: string; google_href: string | null; wanted: string }
+  >;
+  /** The site's logo is vector code in the page, so there was no image file
+   *  to copy. */
+  logo_is_inline_svg?: boolean;
 };
 
 /** Every field optional: the wizard saves one step at a time, and a field left
@@ -538,11 +577,17 @@ export type BrandProfilePatch = Partial<
   >
 > & { brand_colors?: string[] };
 
+/** A list replaces Sendox's reading; null puts the reading back. */
+export type BrandCorrections = Partial<Record<BrandCorrectable, string[] | null>>;
+
 export type BrandPage = {
   id: string;
   url: string;
   title: string;
   kind: string;
+  /** What the page is for (about, shipping, returns…). Null for a page read
+   *  before the crawl was planned. */
+  role: string | null;
   word_count: number;
   images: string[];
   included: boolean;
@@ -560,7 +605,7 @@ export const getBrandProfile = (workspaceId: string) =>
 
 export const saveBrandProfile = (
   workspaceId: string,
-  patch: BrandProfilePatch,
+  patch: BrandProfilePatch & { corrections?: BrandCorrections },
 ) =>
   request<{ complete: boolean; completed_at: string | null }>(
     `/workspaces/${workspaceId}/brand/profile`,
@@ -653,10 +698,29 @@ export type BrandKitOverrides = Partial<
 };
 
 /** The merged kit, and the two layers it was merged from. */
+/** Where one derived colour came from.
+ *
+ *  `observed` was read off the storefront, and `source` is the variable or
+ *  selector it was read from. `inferred` was worked out from something that
+ *  was, and `source` says from what. `default` is Sendox's own, because the
+ *  storefront said nothing. */
+export type ColourSource = {
+  status: "observed" | "inferred" | "default";
+  source: string;
+  method?: "variable" | "rule";
+  occurrences?: number;
+  /** 0 to 1. Low means the stylesheet disagreed with itself. */
+  confidence?: number;
+  hex?: string;
+};
+
 export type BrandKitLayers = {
   kit: BrandKit;
   derived: BrandKit;
   overrides: BrandKitOverrides;
+  /** Keyed by palette token. Describes the derived layer, not the
+   *  merchant's changes on top of it. */
+  colour_sources?: Partial<Record<keyof KitPalette, ColourSource>>;
 };
 
 export const getBrandKit = (workspaceId: string) =>
@@ -678,6 +742,65 @@ export const refreshBrandKit = (workspaceId: string) =>
   request<BrandKitLayers>(`/workspaces/${workspaceId}/brand/kit/refresh`, {
     method: "POST",
   });
+
+// ------------------------------------------------------------ brand pictures
+
+/** Where an email can put a picture. A hero takes a scene; a product block
+ *  takes a product shot; a graphic has its own lettering and gets no more. */
+export type PictureShot = "scene" | "product" | "detail" | "graphic";
+
+export type BrandPicture = {
+  id: string;
+  /** Where the picture lives — the shop's own CDN. Sendox keeps the link. */
+  url: string;
+  name: string;
+  source: string;
+  shot: PictureShot;
+  subject: string | null;
+  mood: string | null;
+  width: number;
+  height: number;
+  orientation: string;
+  pinned: boolean;
+  excluded: boolean;
+};
+
+export type BrandPictures = {
+  pictures: BrandPicture[];
+  counts: {
+    usable: number;
+    scenes: number;
+    products: number;
+    described: number;
+    excluded: number;
+  };
+};
+
+export const getBrandPictures = (workspaceId: string) =>
+  request<BrandPictures>(`/workspaces/${workspaceId}/brand/pictures`);
+
+export const addBrandPicture = (workspaceId: string, url: string) =>
+  request<{ picture: BrandPicture }>(`/workspaces/${workspaceId}/brand/pictures`, {
+    method: "POST",
+    body: JSON.stringify({ url }),
+  });
+
+export const updateBrandPicture = (
+  workspaceId: string,
+  pictureId: string,
+  patch: Partial<Pick<BrandPicture, "pinned" | "excluded" | "shot">> & { subject?: string },
+) =>
+  request<{ picture: BrandPicture }>(
+    `/workspaces/${workspaceId}/brand/pictures/${pictureId}`,
+    { method: "PATCH", body: JSON.stringify(patch) },
+  );
+
+/** Queued: collecting downloads and measures up to a hundred images. */
+export const refreshBrandPictures = (workspaceId: string) =>
+  request<{ status: string; task_id: string }>(
+    `/workspaces/${workspaceId}/brand/pictures/refresh`,
+    { method: "POST" },
+  );
 
 export const getBrandPages = (workspaceId: string) =>
   request<BrandPages>(`/workspaces/${workspaceId}/brand/pages`);

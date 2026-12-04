@@ -114,6 +114,7 @@ export function ColorField({
   suggestions,
   yours,
   onReset,
+  origin,
 }: {
   label: string;
   where: string;
@@ -122,6 +123,8 @@ export function ColorField({
   suggestions: string[];
   yours: boolean;
   onReset: () => void;
+  /** Where the value Sendox filled in came from. */
+  origin?: ColourOrigin;
 }) {
   const [open, setOpen] = useState(false);
   // What is being typed, which is allowed to be half a colour. The kit only
@@ -150,6 +153,13 @@ export function ColorField({
           <span className="min-w-0">
             <span className="block text-sm font-medium">{label}</span>
             <span className="block truncate text-xs text-muted-foreground">{where}</span>
+            {/* Shown until the merchant changes the colour: after that it is
+                theirs, and where ours came from stops being the point. */}
+            {origin && !yours && (
+              <span className={`mt-0.5 block truncate text-xs ${ORIGIN_TONE[origin.tone]}`}>
+                {origin.label}
+              </span>
+            )}
           </span>
         </button>
         <Origin yours={yours} onReset={onReset} what={label.toLowerCase()} />
@@ -166,6 +176,11 @@ export function ColorField({
 
       {open && (
         <div id={panel} className="fade-in border-t border-border bg-surface-sunken/50 px-3 py-3">
+          {origin && !yours && origin.detail && (
+            <p className="mb-3 rounded-md bg-card px-2.5 py-2 text-xs leading-relaxed text-subtle-foreground">
+              {origin.detail}
+            </p>
+          )}
           {suggestions.length > 0 && (
             <div className="mb-3">
               <p className="mb-1.5 text-xs font-medium text-subtle-foreground">
@@ -243,6 +258,23 @@ export function ColorField({
     </div>
   );
 }
+
+/** Where a filled-in colour came from, in words a merchant can act on. */
+export type ColourOrigin = {
+  /** `site`: read off the storefront. `unsure`: read, but the storefront
+   *  disagreed with itself. `worked`: derived from another colour.
+   *  `ours`: the storefront said nothing. */
+  tone: "site" | "unsure" | "worked" | "ours";
+  label: string;
+  detail?: string;
+};
+
+const ORIGIN_TONE: Record<ColourOrigin["tone"], string> = {
+  site: "text-teal",
+  unsure: "text-attention",
+  worked: "text-muted-foreground",
+  ours: "text-muted-foreground",
+};
 
 function tickOn(hex: string): string {
   const n = parseInt(hex.slice(1), 16);

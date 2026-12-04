@@ -129,3 +129,36 @@ def test_stats_report_the_local_embedding_model(store: Settings, tenant_a: uuid.
     assert stats["dimensions"] == 384
     assert stats["distance"] == "cosine"
     assert "local" in stats["embedding_model"]
+
+
+def test_a_pages_chunks_can_be_removed_without_touching_another_pages(
+    store: Settings, tenant_a: uuid.UUID
+) -> None:
+    """A page that is gone, or got shorter, must not leave its old text behind."""
+
+    def chunk(url: str, index: int, text: str) -> chroma.BrandChunk:
+        return chroma.BrandChunk(id=f"{url}#{index}", text=text, metadata={"source_url": url})
+
+    about, sale = "https://shop.example/pages/about", "https://shop.example/pages/summer-sale"
+    chroma.upsert_chunks(
+        store,
+        tenant_a,
+        [
+            chunk(about, 0, "We make a small range of outdoor clothing."),
+            chunk(sale, 0, "Everything is forty percent off this week."),
+            chunk(sale, 1, "The summer sale ends on Sunday."),
+        ],
+    )
+
+    chroma.delete_sources(store, tenant_a, [sale])
+
+    assert chroma.stats(store, tenant_a)["chunks"] == 1
+    remaining = chroma.query(store, tenant_a, "summer sale discount", top_k=5)
+    assert [match.id for match in remaining] == [f"{about}#0"]
+
+
+def test_removing_pages_from_a_knowledge_base_that_does_not_exist_is_a_no_op(
+    store: Settings, tenant_a: uuid.UUID
+) -> None:
+    chroma.delete_sources(store, tenant_a, ["https://shop.example/pages/about"])
+    chroma.delete_sources(store, tenant_a, [])

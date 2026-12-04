@@ -8,7 +8,7 @@ the store it crawls, and lives under `/shopify/stores/{id}/index`.
 """
 
 import uuid
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import structlog
 from fastapi import APIRouter, HTTPException, status
@@ -45,6 +45,15 @@ class ProfileIn(BaseModel):
     voice_notes: str | None = Field(default=None, max_length=4000)
     logo_url: str | None = Field(default=None, max_length=2048)
     brand_colors: list[str] | None = Field(default=None, max_length=8)
+    # The merchant's own version of a list Sendox observed. A list replaces
+    # it; null puts Sendox's reading back.
+    corrections: (
+        dict[
+            Literal["usps", "voice_markers", "vocabulary"],
+            list[Annotated[str, Field(max_length=300)]] | None,
+        ]
+        | None
+    ) = None
 
 
 class ExclusionIn(BaseModel):
@@ -78,6 +87,8 @@ async def read_profile(workspace: Workspace, settings: SettingsDep) -> dict[str,
                 "voice_notes": None,
                 "logo_url": None,
                 "brand_colors": [],
+                "site_facts": {},
+                "corrections": {},
                 "completed_at": None,
             }
         return {
@@ -90,6 +101,10 @@ async def read_profile(workspace: Workspace, settings: SettingsDep) -> dict[str,
             "voice_notes": profile.voice_notes,
             "logo_url": profile.logo_url,
             "brand_colors": profile.brand_colors,
+            # What the last crawl read off the storefront outside its pages'
+            # text, and which expected pages it did not find.
+            "site_facts": profile.site_facts or {},
+            "corrections": profile.corrections or {},
             "completed_at": profile.completed_at.isoformat() if profile.completed_at else None,
         }
 
@@ -131,6 +146,7 @@ async def list_pages(workspace: Workspace, settings: SettingsDep) -> dict[str, A
                 "url": page.url,
                 "title": page.title,
                 "kind": page.kind,
+                "role": page.role,
                 "word_count": page.word_count,
                 "images": page.images,
                 "included": page.is_included,
@@ -170,6 +186,7 @@ async def read_page(page_id: str, workspace: Workspace, settings: SettingsDep) -
             "url": page.url,
             "title": page.title,
             "kind": page.kind,
+            "role": page.role,
             "word_count": page.word_count,
             "images": page.images,
             "included": page.is_included,
@@ -297,7 +314,15 @@ async def read_kit(workspace: Workspace, settings: SettingsDep) -> dict[str, Any
     with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
         kit = derive.load(session, workspace.tenant_id)
         derived, overrides = derive.layers(session, workspace.tenant_id)
-    return {"kit": kit.model_dump(), "derived": derived, "overrides": overrides}
+        colour_sources = derive.provenance(session)
+    return {
+        "kit": kit.model_dump(),
+        "derived": derived,
+        "overrides": overrides,
+        # Where each derived colour came from: read off the site, worked out
+        # from something that was, or ours because the site said nothing.
+        "colour_sources": colour_sources,
+    }
 
 
 @router.post("/kit/refresh", summary="Re-derive from current brand knowledge")
@@ -307,7 +332,12 @@ async def refresh_kit(workspace: Workspace, settings: SettingsDep) -> dict[str, 
     with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
         kit = derive.load(session, workspace.tenant_id, refresh=True)
         derived, overrides = derive.layers(session, workspace.tenant_id)
-        return {"kit": kit.model_dump(), "derived": derived, "overrides": overrides}
+        return {
+            "kit": kit.model_dump(),
+            "derived": derived,
+            "overrides": overrides,
+            "colour_sources": derive.provenance(session),
+        }
 
 
 @router.patch("/kit", summary="Override part of the brand kit")
@@ -322,10 +352,155 @@ async def patch_kit(
             )
             body = kit.model_dump()
             derived, overrides = derive.layers(session, workspace.tenant_id)
+            colour_sources = derive.provenance(session)
     except ValidationError as exc:
         # Rejected now rather than at the next render, when whoever typed it
         # is no longer looking at the form. The last line is the reason; the
         # first is only the model's name.
         reason = str(exc).strip().splitlines()[-1].strip()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail=reason) from exc
-    return {"kit": body, "derived": derived, "overrides": overrides}
+    return {
+        "kit": body,
+        "derived": derived,
+        "overrides": overrides,
+        "colour_sources": colour_sources,
+    }
+
+
+# ------------------------------------------------------------------ pictures
+
+
+class PictureIn(BaseModel):
+    """A picture the merchant points at, by its address."""
+
+    url: str = Field(min_length=10, max_length=2048, pattern=r"^https?://")
+
+
+class PicturePatch(BaseModel):
+    """What a merchant may say about a picture. Anything left out is left alone."""
+
+    pinned: bool | None = None
+    excluded: bool | None = None
+    shot: str | None = Field(default=None, pattern="^(scene|product|detail|graphic)$")
+    subject: str | None = Field(default=None, max_length=300)
+
+
+def _picture(row: Any) -> dict[str, Any]:
+    from sendox_api.services import assets
+
+    return {
+        "id": str(row.id),
+        "url": row.url,
+        "name": row.name,
+        "source": row.source,
+        "shot": assets.shot_of(row),
+        "subject": row.subject,
+        "mood": row.mood,
+        "width": row.width,
+        "height": row.height,
+        "orientation": row.orientation,
+        "pinned": assets.is_pinned(row),
+        "excluded": row.rejected == assets.EXCLUDED,
+    }
+
+
+@router.get("/pictures", summary="The pictures an email may use")
+async def list_pictures(workspace: Workspace, settings: SettingsDep) -> dict[str, Any]:
+    """Every picture the designer can choose from, and the ones set aside.
+
+    Pictures the filters rejected on their own — icons, duplicates, things too
+    small for an email column — are not listed. They were never candidates,
+    and showing two hundred payment-method icons would bury the forty
+    photographs the page is for.
+    """
+    from sqlalchemy import or_, select
+
+    from sendox_api.models import BrandAsset
+    from sendox_api.services import assets
+
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        rows = session.scalars(
+            select(BrandAsset)
+            .where(or_(BrandAsset.rejected.is_(None), BrandAsset.rejected == assets.EXCLUDED))
+            .order_by(BrandAsset.width.desc())
+        ).all()
+        pictures = [_picture(row) for row in rows]
+
+    # Pinned, then scenes, then the rest: the order the designer is shown.
+    order = {"scene": 0, "detail": 1, "product": 2, "graphic": 3}
+    pictures.sort(key=lambda p: (p["excluded"], not p["pinned"], order.get(p["shot"], 9)))
+    usable = [p for p in pictures if not p["excluded"]]
+    return {
+        "pictures": pictures,
+        "counts": {
+            "usable": len(usable),
+            "scenes": sum(1 for p in usable if p["shot"] == "scene"),
+            "products": sum(1 for p in usable if p["shot"] == "product"),
+            "described": sum(1 for p in usable if p["subject"]),
+            "excluded": len(pictures) - len(usable),
+        },
+    }
+
+
+@router.post("/pictures", summary="Add a picture by its address")
+async def add_picture(
+    payload: PictureIn, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    _require_editor(workspace, "adding a picture")
+    from sendox_api.services import assets
+
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        row = await assets.add_by_url(session, workspace.tenant_id, payload.url)
+        if row is None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="That address could not be read as a picture. Check the link opens an "
+                "image, and that it is at least 400 pixels wide.",
+            )
+        if row.rejected is not None and row.rejected != assets.EXCLUDED:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"That picture cannot be used in an email: {row.rejected}.",
+            )
+        return {"picture": _picture(row)}
+
+
+@router.patch("/pictures/{picture_id}", summary="Pin, set aside or describe a picture")
+async def update_picture(
+    picture_id: uuid.UUID, payload: PicturePatch, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    _require_editor(workspace, "changing a picture")
+    from sendox_api.models import BrandAsset
+    from sendox_api.services import assets
+
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        row = session.get(BrandAsset, picture_id)
+        if row is None or (row.rejected is not None and row.rejected != assets.EXCLUDED):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such picture")
+
+        meta = dict(row.meta or {})
+        if payload.pinned is not None:
+            meta["pinned"] = payload.pinned
+        if payload.shot is not None:
+            meta["shot"] = payload.shot
+        row.meta = meta
+        if payload.excluded is not None:
+            row.rejected = assets.EXCLUDED if payload.excluded else None
+            if payload.excluded:
+                # A picture cannot be both the one to lead with and the one
+                # never to use.
+                row.meta = {**meta, "pinned": False}
+        if payload.subject is not None:
+            row.subject = payload.subject.strip() or None
+        session.flush()
+        return {"picture": _picture(row)}
+
+
+@router.post("/pictures/refresh", summary="Look for this brand's pictures again")
+async def refresh_pictures(workspace: Workspace, settings: SettingsDep) -> dict[str, Any]:
+    """Queued, because it downloads and measures up to a hundred images."""
+    _require_editor(workspace, "collecting pictures")
+    from sendox_api.tasks import collect_pictures
+
+    task = collect_pictures.delay(str(workspace.tenant_id))
+    return {"status": "queued", "task_id": task.id}

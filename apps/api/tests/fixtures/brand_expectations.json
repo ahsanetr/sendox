@@ -1,0 +1,64 @@
+{
+  "_about": [
+    "What Sendox should read off each test shop's home page, written down by a person.",
+    "Checked by `scripts/brand_eval.py run` and by tests/test_brand_eval.py against saved",
+    "copies of the pages in var/brand-eval/ (not in git — `brand_eval.py snapshot <url>` makes them).",
+    "",
+    "Only fields somebody has actually confirmed are listed. A field left out is not checked,",
+    "which is different from being expected to be empty: use null for that.",
+    "",
+    "When detection changes, every shop here is re-checked at once. That is the point: a fix",
+    "for one theme that breaks another shows up as a failure here, not as a surprise later.",
+    "",
+    "An expectation must come from looking at the live shop, not from reading its CSS.",
+    "ColourPop's button was first written down here as black, because that is what the reader",
+    "returned; the shop's primary button is pink, and this file agreed with the bug for a day."
+  ],
+  "hears.com": {
+    "name": "Hears",
+    "logo": "Hears_logo_22a3dfdc-491c-48f5-abee-e027eb44a2a1.png",
+    "logo_is_code": false,
+    "font_body": "Helvetica",
+    "font_heading": "Helvetica",
+    "color_button_bg": "#262626",
+    "color_sale": "#f83a3a",
+    "color_accent": null
+  },
+  "colourpop.com": {
+    "name": "ColourPop",
+    "logo": "colourpop-logo.svg",
+    "logo_is_code": false,
+    "color_button_bg": "#ff849e",
+    "color_button_text": "#ffffff",
+    "color_sale": "#ff1d7c",
+    "color_text": "#000000"
+  },
+  "magicspoon.com": {
+    "name": "Magic Spoon",
+    "logo_is_code": true,
+    "font_body": "Poppins",
+    "font_heading": "Poppins",
+    "color_button_bg": "#3f0791",
+    "color_button_text": "#ffffff"
+  },
+  "bosant.no": {
+    "name": "Bosant",
+    "logo": "logo_uten_bakgrunn_Bosant_8.png",
+    "color_button_bg": "#1a1a1a",
+    "color_accent": "#9b9f87"
+  },
+  "louvera.no": {
+    "logo": "LOUVERA_1.webp",
+    "color_accent": "#2f655e"
+  },
+  "brooklinen.com": {
+    "name": "Brooklinen",
+    "color_button_bg": "#283455"
+  },
+  "gymshark.com": {
+    "name": "Gymshark",
+    "color_button_bg": "#0d1012",
+    "color_sale": "#dc0428",
+    "color_accent": "#004eba"
+  }
+}

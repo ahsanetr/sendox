@@ -49,6 +49,7 @@ from sendox_api.services import (
     brand_context,
     generation,
     personalisation,
+    product_lookup,
     prompt_assembly,
     prompts,
     retrieval,
@@ -81,7 +82,9 @@ class Brief:
         if self.product_titles:
             lines += [
                 "",
-                "Feature these products specifically: " + ", ".join(self.product_titles),
+                "These products were found on the shop for this brief, closest match "
+                "first. Feature the ones the goal is about; you need not use them all: "
+                + ", ".join(self.product_titles),
             ]
         return "\n".join(lines)
 
@@ -116,8 +119,13 @@ def product_block(session: Session, brief: Brief) -> str:
             "link: there is nothing here to be right about."
         )
 
+    # Named products first, then the ones closest to what the brief says.
+    # The rest used to be the first dozen alphabetically, so a brief about
+    # eyeshadow was handed whatever the shop sells beginning with "A".
     named = [p for p in products if p.title in set(brief.product_titles)]
-    rest = [p for p in products if p not in named]
+    rest = product_lookup.most_relevant(
+        [p for p in products if p not in named], brief.goal, MAX_PRODUCTS
+    )
     chosen = (named + rest)[:MAX_PRODUCTS]
 
     lines = [
@@ -133,7 +141,9 @@ def product_block(session: Session, brief: Brief) -> str:
             + (f" · {product.product_type}" if product.product_type else "")
         )
         if product.description:
-            lines.append(f"  {product.description[:300].strip()}")
+            lines.append(f"  {product.description[:400].strip()}")
+        if product.handle:
+            lines.append(f"  Link: {product.handle}")
     if len(products) > len(chosen):
         lines += ["", f"({len(chosen)} of {len(products)} products shown.)"]
     return "\n".join(lines)
@@ -190,6 +200,13 @@ async def write(
     above this retries, and a `failed` row that looks like an email is worse
     than no row.
     """
+    # The products the brief is about, looked up on the shop before anything
+    # is written. Without this the agent can only be right about whichever
+    # sixty products the shop happened to list first.
+    looked_up = await product_lookup.ensure_for_brief(session, tenant_id, brief.goal)
+    if looked_up:
+        brief.product_titles = list(dict.fromkeys([*brief.product_titles, *looked_up[:6]]))
+
     context = brand_context.compose(session, tenant_id)
     query = retrieval_query(brief, context)
     retrieved = await retrieval.retrieve(settings, tenant_id, query)

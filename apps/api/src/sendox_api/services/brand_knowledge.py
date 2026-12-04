@@ -89,7 +89,8 @@ def chunks_from_pages(tenant_id: uuid.UUID, pages: list[Page]) -> list[BrandChun
 
     Ids are derived from the page URL and the chunk's position, so re-crawling
     overwrites the same rows rather than accumulating copies of the site (M7
-    FE-5). A page that shrinks leaves orphans, which `prune_ids` handles.
+    FE-5). A page that shrinks would leave its old tail behind, so the caller
+    clears a page's chunks before writing them — see `chroma.delete_sources`.
     """
     built: list[BrandChunk] = []
 

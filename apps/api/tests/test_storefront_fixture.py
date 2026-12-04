@@ -160,6 +160,10 @@ def test_the_fixture_looks_like_a_real_shopify_page() -> None:
     assert "cart-drawer" in home
     assert "announcement-bar" in home
     assert re.search(r"<nav>.*</nav>", home, re.S)
+    # The wrappers Shopify itself adds around a theme's header and footer,
+    # which is what lets the crawler find those regions on any theme.
+    assert "shopify-section-group-header-group" in home
+    assert "shopify-section-group-footer-group" in home
 
 
 async def test_images_are_extracted_without_duplicates_or_placeholders(crawled) -> None:  # type: ignore[no-untyped-def]
@@ -188,3 +192,203 @@ async def test_pages_without_images_report_none(crawled) -> None:  # type: ignor
 
     assert bare, "the fixture should still contain pages with no imagery"
     assert all(page.images == () for page in bare)
+
+
+# ------------------------------------------------------------ the guided crawl
+
+
+async def test_each_page_is_read_as_what_it_is_for(crawled) -> None:  # type: ignore[no-untyped-def]
+    """Two `/pages/…` addresses, two different purposes."""
+    roles = {page.url.rsplit("/", 1)[-1]: page.role for page in crawled.pages}
+
+    assert roles["about"] == "about"
+    # Named for both; returns is the more specific of the two.
+    assert roles["shipping-and-returns"] == "returns"
+    assert roles["ridgeline-parka"] == "product"
+    assert roles["why-our-range-is-small"] == "blog"
+
+
+async def test_the_pages_that_matter_are_read_before_the_catalogue(crawled) -> None:  # type: ignore[no-untyped-def]
+    """A crawl cut short must already hold About and the policies."""
+    order = [target.role for target in crawled.read]
+
+    assert order[0] == "home"
+    assert order.index("about") < order.index("product")
+    assert order.index("returns") < order.index("product")
+
+
+async def test_the_home_page_is_fetched_once(storefront: str) -> None:
+    """It is read for its facts and again as a page — from the same response."""
+    seen: list[str] = []
+    original = _Handler.do_GET
+
+    def counting(self: _Handler) -> None:
+        seen.append(self.path)
+        original(self)
+
+    _Handler.do_GET = counting  # type: ignore[method-assign]
+    try:
+        await StorefrontCrawler(storefront, delay=0).crawl()
+    finally:
+        _Handler.do_GET = original  # type: ignore[method-assign]
+
+    assert seen.count("/") == 1
+
+
+async def test_the_shops_machinery_is_not_crawled(storefront: str) -> None:
+    """The home page links to the cart, the login and the legal pages."""
+    seen: list[str] = []
+    original = _Handler.do_GET
+
+    def recording(self: _Handler) -> None:
+        seen.append(self.path)
+        original(self)
+
+    _Handler.do_GET = recording  # type: ignore[method-assign]
+    try:
+        report = await StorefrontCrawler(storefront, delay=0).crawl()
+    finally:
+        _Handler.do_GET = original  # type: ignore[method-assign]
+
+    for path in (
+        "/cart",
+        "/account/login",
+        "/policies/privacy-policy",
+        "/policies/terms-of-service",
+    ):
+        assert path not in seen
+    # Shopify's own policy addresses are tried, and this shop has not written
+    # them. That is not a failed crawl and must not be reported as one.
+    assert "/policies/refund-policy" in seen
+    assert not any("/policies/" in line for line in report.skipped)
+
+
+async def test_the_header_and_footer_are_read_as_facts(crawled) -> None:  # type: ignore[no-untyped-def]
+    """The text crawl deletes them. These are what it was throwing away."""
+    facts = crawled.facts
+
+    assert facts.announcements == ["Free shipping on orders over 150 USD"]
+    assert facts.navigation[:3] == ["Jackets", "Gloves", "Our story"]
+    assert facts.name == "Northwind Supply"
+    assert facts.sources["name"] == "structured data"
+    assert facts.logo_url.endswith("/cdn/shop/files/northwind-mark.png")
+    assert facts.headline.startswith("Gear that has already been tested")
+    # One from structured data, one from a footer link with its tracking
+    # query removed — and the share button is not an account.
+    assert facts.socials["tiktok"] == "https://www.tiktok.com/@northwindsupply"
+    assert facts.socials["instagram"] == "https://www.instagram.com/northwindsupply/"
+    assert "facebook" not in facts.socials
+
+
+async def test_what_was_not_found_is_said(crawled) -> None:  # type: ignore[no-untyped-def]
+    """Silence would look the same as "this brand has no FAQ"."""
+    coverage = crawled.coverage
+
+    assert "about" in coverage["found"]
+    # One page, named for both, answers for both.
+    assert "shipping" in coverage["found"]
+    assert "returns" in coverage["found"]
+    assert "faq" in coverage["missing"]
+    assert "contact" in coverage["missing"]
+
+
+async def test_a_shop_that_says_slow_down_is_asked_once_more(storefront: str) -> None:
+    """A refusal used to cost the page. Now it costs a pause."""
+    refused: list[str] = []
+    original = _Handler.do_GET
+
+    def flaky(self: _Handler) -> None:
+        if self.path == "/pages/about" and self.path not in refused:
+            refused.append(self.path)
+            self.send_response(429)
+            self.send_header("Retry-After", "0")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        original(self)
+
+    _Handler.do_GET = flaky  # type: ignore[method-assign]
+    try:
+        report = await StorefrontCrawler(storefront, delay=0).crawl()
+    finally:
+        _Handler.do_GET = original  # type: ignore[method-assign]
+
+    assert refused == ["/pages/about"]
+    assert any(page.role == "about" for page in report.pages)
+
+
+async def test_a_shop_that_keeps_refusing_is_left_alone(storefront: str) -> None:
+    """What was read first is kept; the rest waits for the next crawl."""
+    asked: list[str] = []
+    original = _Handler.do_GET
+
+    def closed(self: _Handler) -> None:
+        if self.path.startswith("/products/"):
+            asked.append(self.path)
+            self.send_response(430)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        original(self)
+
+    _Handler.do_GET = closed  # type: ignore[method-assign]
+    try:
+        report = await StorefrontCrawler(storefront, delay=0).crawl()
+    finally:
+        _Handler.do_GET = original  # type: ignore[method-assign]
+
+    # Three products were each asked for twice, and then it stopped: the other
+    # three were never requested at all.
+    assert len(set(asked)) == 3
+    assert len(asked) == 6
+    assert any("asked us to slow down" in line for line in report.skipped)
+    # About and the policies come before the catalogue, so they were read.
+    roles = {page.role for page in report.pages}
+    assert {"home", "about", "returns"} <= roles
+    assert "product" not in roles
+
+
+async def test_a_page_the_shop_no_longer_has_is_reported_as_gone(storefront: str) -> None:
+    """Gone is different from refused, and only gone may be forgotten."""
+    original = _Handler.do_GET
+
+    def missing(self: _Handler) -> None:
+        if self.path == "/pages/about":
+            self.send_error(404)
+            return
+        original(self)
+
+    _Handler.do_GET = missing  # type: ignore[method-assign]
+    try:
+        report = await StorefrontCrawler(storefront, delay=0).crawl()
+    finally:
+        _Handler.do_GET = original  # type: ignore[method-assign]
+
+    # Shopify's standard policy addresses also answer 404 on a shop that never
+    # wrote them. Nothing is stored under those, so reporting them is harmless;
+    # the page that matters is the one that used to exist.
+    gone = [url.rsplit("/", 1)[-1] for url in report.gone if "/policies/" not in url]
+    assert gone == ["about"]
+    assert report.cut_short is False
+
+
+async def test_a_crawl_the_shop_cut_short_says_so(storefront: str) -> None:
+    original = _Handler.do_GET
+
+    def closed(self: _Handler) -> None:
+        if self.path.startswith("/products/"):
+            self.send_response(429)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        original(self)
+
+    _Handler.do_GET = closed  # type: ignore[method-assign]
+    try:
+        report = await StorefrontCrawler(storefront, delay=0).crawl()
+    finally:
+        _Handler.do_GET = original  # type: ignore[method-assign]
+
+    assert report.cut_short is True
+    # Refused is not gone: not one of the products it was turned away from.
+    assert not any("/products/" in url for url in report.gone)

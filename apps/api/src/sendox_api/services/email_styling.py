@@ -34,13 +34,13 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
-
-from sendox_api.models import BrandProfile, Tenant
 
 MERCHANT = "merchant"
 DEFAULT = "default"
+# From the brand kit: what was read off the storefront, with the merchant's
+# own changes on top. The Guidelines screen says which is which.
+GUIDELINES = "guidelines"
 
 HEX_PATTERN = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 
@@ -166,39 +166,49 @@ def compose(session: Session, tenant_id: uuid.UUID) -> Styling:
     the one case it fails (a storefront that blocks hotlinking) is reported as
     a warning rather than silently producing a broken image.
     """
-    profile = session.scalars(select(BrandProfile)).one_or_none()
-    tenant = session.get(Tenant, tenant_id)
+    # Read from the brand kit — the same guidelines the block designer uses.
+    #
+    # This used to read the profile's first colour and nothing else, so the
+    # three fixed layouts ignored everything on the Guidelines screen: a
+    # merchant could set their button pink, their font to Poppins and their
+    # background to cream, pick a layout by hand, and get charcoal on white
+    # in a system font. A guideline that only some emails follow is not one.
+    #
+    # Imported here because `derive` uses this module's contrast arithmetic.
+    from sendox_api.design import derive
 
-    sources: dict[str, str] = {}
+    kit = derive.load(session, tenant_id)
     warnings: list[str] = []
-
-    primary = DEFAULT_PRIMARY
-    sources["primary"] = DEFAULT
-    raw_colours = list(profile.brand_colors) if profile and profile.brand_colors else []
-    for raw in raw_colours:
-        candidate = normalise_hex(str(raw))
-        if candidate is None:
-            warnings.append(f"ignored {raw!r}: not a hex colour")
-            continue
-        primary = candidate
-        sources["primary"] = MERCHANT
-        break
-
-    logo_url = (profile.logo_url if profile else None) or None
-    sources["logo_url"] = MERCHANT if logo_url else DEFAULT
-    if not logo_url:
+    if not kit.logo_url:
         warnings.append(
-            "no logo on the brand profile, so the email leads with the brand name as text"
+            "no logo in the brand guidelines, so the email leads with the brand name as text"
         )
 
-    primary_text = readable_on(primary)
+    primary = normalise_hex(kit.colors.button_bg) or DEFAULT_PRIMARY
     styling = Styling(
-        brand_name=(tenant.name if tenant else "") or "Your brand",
+        brand_name=kit.name or "Your brand",
         primary=primary,
-        primary_text=primary_text,
-        logo_url=logo_url,
-        sources=sources
-        | dict.fromkeys(("canvas", "card", "text", "muted", "border", "font_stack"), DEFAULT),
+        primary_text=normalise_hex(kit.colors.button_text) or readable_on(primary),
+        canvas=kit.colors.canvas,
+        card=kit.colors.bg,
+        text=kit.colors.text,
+        muted=kit.colors.muted,
+        border=kit.colors.swatch_border,
+        font_stack=kit.type.stack,
+        logo_url=kit.logo_url,
+        sources=dict.fromkeys(
+            (
+                "primary",
+                "logo_url",
+                "canvas",
+                "card",
+                "text",
+                "muted",
+                "border",
+                "font_stack",
+            ),
+            GUIDELINES,
+        ),
         warnings=tuple(warnings),
     )
 
