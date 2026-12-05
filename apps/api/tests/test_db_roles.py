@@ -54,14 +54,55 @@ def test_runtime_url_prefers_the_application_url() -> None:
 
 def test_migrations_and_backups_keep_the_privileged_url() -> None:
     """Alembic creates roles and policies and `pg_dump` must read past them, so
-    neither can use the application role."""
+    neither can use the application role.
+
+    The first version of this test only checked `backup`, despite its name, and
+    missed that `alembic/env.py` called `get_engine` — which had been redirected
+    to the application URL. Every deploy then failed on the next migration with
+    `must be owner of table brand_pages`, and nothing in the suite noticed. So
+    the migration engine is asserted here by the same name the migration uses.
+    """
     settings = Settings(  # type: ignore[arg-type]
         env="test", database_url=PRIVILEGED, app_database_url=APPLICATION
     )
     assert settings.database_url == PRIVILEGED
+
+    from sendox_api.db import migration_engine
     from sendox_api.services.backup import _source_url
 
     assert _source_url(settings) == PRIVILEGED
+    assert "sendox_app" not in str(migration_engine(settings).url)
+    assert migration_engine(settings).url.username == "admin"
+
+
+def test_the_migration_and_runtime_engines_are_different() -> None:
+    """They want opposite things: least privilege to serve, ownership to alter.
+
+    Conflating them is what broke the deploys, so this pins them apart rather
+    than trusting a comment.
+    """
+    from sendox_api.db import get_engine, migration_engine
+
+    settings = Settings(  # type: ignore[arg-type]
+        env="test", database_url=PRIVILEGED, app_database_url=APPLICATION
+    )
+    assert str(get_engine(settings).url) != str(migration_engine(settings).url)
+    assert get_engine(settings).url.username == "sendox_app"
+    assert migration_engine(settings).url.username == "admin"
+
+
+def test_alembic_env_uses_the_migration_engine() -> None:
+    """The actual regression: env.py imported the runtime engine.
+
+    Asserted against the file rather than by importing it, because importing
+    `alembic/env.py` runs the migrations.
+    """
+    from pathlib import Path
+
+    env = Path(__file__).resolve().parents[1] / "alembic" / "env.py"
+    source = env.read_text()
+    assert "migration_engine(settings)" in source
+    assert "engine = get_engine(settings)" not in source
 
 
 def test_sessions_are_built_from_the_runtime_url() -> None:

@@ -51,6 +51,23 @@ def get_engine(settings: Settings) -> Engine:
     return _engine_for(runtime_url(settings))
 
 
+def migration_engine(settings: Settings) -> Engine:
+    """The engine Alembic runs on: the privileged URL, always.
+
+    Separate from `get_engine` because they want opposite things. The runtime
+    wants the least privilege that can serve a request; a migration has to
+    create roles, attach policies and alter tables it does not own.
+
+    This exists because conflating them broke every deploy. `alembic/env.py`
+    called `get_engine`, which was quietly redirected to `APP_DATABASE_URL`
+    when the runtime dropped to `sendox_app` — so the next migration to touch
+    a table failed with `must be owner of table brand_pages` and the deploy
+    stopped. The runtime role must never be able to do this, which is the
+    whole point of it, so the migration needs its own way in.
+    """
+    return _engine_for(settings.database_url)
+
+
 @lru_cache
 def _sessionmaker_for(database_url: str) -> sessionmaker[Session]:
     return sessionmaker(bind=_engine_for(database_url), expire_on_commit=False)

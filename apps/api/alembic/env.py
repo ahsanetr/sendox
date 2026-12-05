@@ -10,7 +10,7 @@ from alembic import context
 from sqlalchemy.engine import Connection
 
 from sendox_api.config import get_settings
-from sendox_api.db import get_engine
+from sendox_api.db import migration_engine
 
 # Imported for the side effect of populating Base.metadata.
 from sendox_api.models import Base
@@ -42,7 +42,9 @@ def _do_run(connection: Connection) -> None:
 
 
 def run_migrations_online() -> None:
-    engine = get_engine(settings)
+    # `migration_engine`, not `get_engine`: the runtime connects as
+    # `sendox_app`, which cannot alter a table it does not own.
+    engine = migration_engine(settings)
     with engine.connect() as connection:
         _do_run(connection)
     engine.dispose()
