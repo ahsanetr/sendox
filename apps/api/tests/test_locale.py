@@ -286,8 +286,9 @@ def test_the_longest_phrase_is_offered_first() -> None:
 
 
 def test_a_stock_word_needing_a_count_is_kept_apart_from_one_that_does_not() -> None:
-    """"Left" is a stock claim beside a number and a direction without one;
-    "sold out" is a claim by itself. One bag of words could not say that."""
+    """A word like `left` is a stock claim beside a number and a direction
+    without one, while `sold out` is a claim by itself. One bag of words could
+    not say that."""
     en = locale.vocabulary_for("en")
 
     assert "left" in en.stock_counted

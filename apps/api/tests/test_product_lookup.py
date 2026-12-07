@@ -180,8 +180,9 @@ def test_a_norwegian_brief_finds_the_product_it_names() -> None:
 
 
 def test_a_norwegian_brief_is_recognised_as_being_about_a_price_cut() -> None:
-    """"Salget på laken" is "the sale on sheets", and the reduced sheets are
-    what it means — which is the whole reason this flag exists."""
+    """A brief saying `salget på laken` is saying "the sale on sheets", and the
+    reduced sheets are what it means — which is the whole reason this flag
+    exists."""
     assert product_lookup.sale_words("nb").search("salget på laken")
     assert product_lookup.sale_words("nb").search("40 % rabatt denne helgen")
     assert not product_lookup.sale_words("nb").search("nye farger i sengetøy")
