@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -200,6 +201,34 @@ class Product(UUIDPrimaryKey, TenantScoped, Timestamps, Base):
     # What distinguishes this row from its siblings — the colour name, where
     # that is what differs. Shown as a swatch rather than as another card.
     family_variant: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    # What colour that colourway actually is, read off its own photograph —
+    # because Shopify gives a variant a colour *name* and never a hex, so a
+    # real brand's colour strip had names and nothing to draw.
+    #
+    # The confidence is why this is three columns rather than one. A
+    # photograph of a made bed answers "Sky" with brown, and a dot in the
+    # wrong colour tells a customer something false about what they are
+    # buying — worse than no dot. Below `swatch.TRUSTED` the strip shows the
+    # name instead. `swatch_source` is "sampled" or "merchant"; a merchant's
+    # own answer is never overwritten by a later crawl.
+    swatch_hex: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    swatch_confidence: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.0, server_default="0"
+    )
+    swatch_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Why it is as sure as it is, in words the Guidelines screen can show.
+    swatch_note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+    @property
+    def swatch_trusted(self) -> bool:
+        """Whether this colour may be drawn as a dot.
+
+        A merchant's own answer always may: they are looking at the product.
+        """
+        if self.swatch_source == "merchant":
+            return bool(self.swatch_hex)
+        return bool(self.swatch_hex) and self.swatch_confidence >= 0.55
 
     @property
     def saving(self) -> float | None:

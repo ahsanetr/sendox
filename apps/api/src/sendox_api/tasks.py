@@ -314,6 +314,31 @@ def collect_pictures(self: Any, tenant_id: str) -> dict[str, Any]:
     return asyncio.run(run())
 
 
+@celery_app.task(name="sendox.read_swatch_colours", bind=True, max_retries=1)
+def read_swatch_colours(self: Any, tenant_id: str) -> dict[str, Any]:
+    """Read each colourway's colour off its own photograph.
+
+    In a worker because it downloads one image per colourway. Polite: a
+    second between requests, because these are somebody's product shots on
+    somebody's CDN and nothing here is urgent.
+    """
+    import asyncio
+    import uuid as _uuid
+
+    from sendox_api.db import tenant_session
+    from sendox_api.services import swatch
+
+    settings = get_settings()
+    tenant = _uuid.UUID(tenant_id)
+
+    async def run() -> dict[str, Any]:
+        with tenant_session(settings, tenant) as session:
+            tally = await swatch.read_colours(session, tenant, pace=1.0)
+            return {"status": "ok", **tally}
+
+    return asyncio.run(run())
+
+
 @celery_app.task(name="sendox.index_brand_knowledge", bind=True, max_retries=2)
 def index_brand_knowledge(self: Any, tenant_id: str, store_id: str) -> dict[str, Any]:
     """Crawl a storefront and index what it says into the workspace's knowledge base.
@@ -664,6 +689,7 @@ def run_sandbox_pipeline(self: Any, tenant_id: str) -> dict[str, Any]:
         designer,
         public_brand,
         sandbox,
+        swatch,
         validation,
     )
 
@@ -696,6 +722,14 @@ def run_sandbox_pipeline(self: Any, tenant_id: str) -> dict[str, Any]:
                 language = brand_profile.resolve_locale(session, tenant).language_tag
                 public_brand.store_products(session, tenant, url, catalogue, language=language)
                 done.append("catalogue")
+
+        # 1a. What colour each colourway is, from its own photograph. After
+        #     the catalogue, because it needs the families, and before the
+        #     pictures, because it is the cheaper of the two image passes.
+        with tenant_session(settings, tenant) as session:
+            read = await swatch.read_colours(session, tenant, pace=0.2)
+            if read["read"]:
+                done.append(f"{read['trusted']}/{read['read']} colours")
 
         # 1b. The shop's own groupings, so an email about "all our sheets" has
         #     the shop's sheets page to send a customer to. One request plus

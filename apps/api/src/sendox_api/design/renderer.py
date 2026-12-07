@@ -39,6 +39,11 @@ class Product:
     price: str = ""
     compare_at: str = ""
     swatches: list[tuple[str, str]] = field(default_factory=list)
+    # The colourways this thing comes in, by name. Kept beside the dots
+    # rather than derived from them, because a colour whose hex we are not
+    # sure of still has a name worth saying: a dot in the wrong colour tells
+    # a customer something false, a name tells them the truth.
+    colour_names: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

@@ -20,7 +20,12 @@ from fastapi.testclient import TestClient
 from sendox_api.config import Settings
 from sendox_api.db import get_sessionmaker, tenant_session
 from sendox_api.models import BrandProfile, Collection, Product
-from sendox_api.services import brand_context, brand_resolver, copywriter, designer
+from sendox_api.services import (
+    brand_context,
+    brand_resolver,
+    copywriter,
+    designer,
+)
 from tests.helpers import first_workspace, register_and_verify
 
 pytestmark = pytest.mark.integration
@@ -489,3 +494,131 @@ def test_the_evidence_knows_what_the_catalogue_adds_up_to(
     assert evidence.stocked == 18
     assert evidence.on_sale == 1
     assert evidence.cheapest == 299.0
+
+
+# --------------------------------------------- the colours a strip may draw
+
+
+def test_a_colour_the_merchant_set_is_never_read_again(
+    client: TestClient, settings: Settings
+) -> None:
+    """They are looking at the product; we are looking at a photograph of it.
+    A crawl that overwrote their correction would be worse than having no
+    colour at all."""
+    from sendox_api.services import swatch
+
+    tenant, _ = _workspace(client)
+    _shop(settings, tenant)
+    _colourways(settings, tenant)
+
+    with tenant_session(settings, tenant) as session:
+        # It has a photograph, so the sampler *could* read it. Without one the
+        # row is skipped for want of an image and the test proves nothing.
+        has_photo = session.scalars(
+            sqlalchemy.select(Product).where(Product.family_variant == "Isblå")
+        ).one()
+        has_photo.image_url = "https://cdn.example/isbla.jpg"
+        swatch.correct(session, tenant, title="Formsydd laken - Isblå", hex_value="#87ADC5")
+        session.commit()
+
+    with tenant_session(settings, tenant) as session:
+        row = session.scalars(
+            sqlalchemy.select(Product).where(Product.family_variant == "Isblå")
+        ).first()
+
+        assert row is not None
+        assert row.swatch_hex == "#87adc5"
+        assert row.swatch_source == "merchant"
+        assert row.swatch_confidence == 1.0
+        assert row.swatch_trusted
+        # And the sampler leaves it alone.
+        import asyncio
+
+        tally = asyncio.run(swatch.read_colours(session, tenant))
+
+        assert tally["looked"] == 0, "the merchant's own colour was looked at again"
+        assert row.swatch_hex == "#87adc5"
+
+
+def test_a_colour_that_is_not_a_hex_is_refused(client: TestClient, settings: Settings) -> None:
+    from sendox_api.services import swatch
+
+    tenant, _ = _workspace(client)
+    _shop(settings, tenant)
+    _colourways(settings, tenant)
+
+    with tenant_session(settings, tenant) as session:
+        for wrong in ("isblå", "#fff", "rgb(1,2,3)", "87adc5"):
+            with pytest.raises(ValueError):
+                swatch.correct(session, tenant, title="Formsydd laken - Isblå", hex_value=wrong)
+
+
+def test_dots_are_drawn_only_when_every_colour_is_known(
+    client: TestClient, settings: Settings
+) -> None:
+    """A strip with three dots and five names reads as five colours of which
+    three exist, so it is all of them or none."""
+    from sendox_api.design.kit import BrandKit
+
+    tenant, _ = _workspace(client)
+    _shop(settings, tenant)
+    _colourways(settings, tenant)
+    kit = BrandKit(name="Nordlys")
+
+    with tenant_session(settings, tenant) as session:
+        rows = list(
+            session.scalars(
+                sqlalchemy.select(Product).where(Product.family_key == "Formsydd laken")
+            )
+        )
+        lead = rows[0]
+
+        # Nothing read yet: names, no dots.
+        dots, names = designer._swatches_for(lead, rows, kit)
+        assert dots == []
+        assert len(names) == 8
+
+        # One colour known is still not enough.
+        rows[0].swatch_hex = "#87adc5"
+        rows[0].swatch_confidence = 0.9
+        rows[0].swatch_source = "sampled"
+        session.flush()
+        dots, names = designer._swatches_for(lead, rows, kit)
+        assert dots == [], "a partial strip misrepresents how many colours there are"
+
+        # All of them known: dots.
+        for index, row in enumerate(rows):
+            row.swatch_hex = f"#{index:02x}aabb"
+            row.swatch_confidence = 0.8
+            row.swatch_source = "sampled"
+        session.flush()
+        dots, names = designer._swatches_for(lead, rows, kit)
+        assert len(dots) == len(names) == 8
+
+
+def test_a_colour_nobody_is_sure_of_is_not_drawn(client: TestClient, settings: Settings) -> None:
+    from sendox_api.design.kit import BrandKit
+
+    tenant, _ = _workspace(client)
+    _shop(settings, tenant)
+    _colourways(settings, tenant)
+
+    with tenant_session(settings, tenant) as session:
+        rows = list(
+            session.scalars(
+                sqlalchemy.select(Product).where(Product.family_key == "Formsydd laken")
+            )
+        )
+        for index, row in enumerate(rows):
+            # Distinct, so that drawing them would produce eight dots: one
+            # repeated colour collapses to a single dot and the strip would
+            # be dropped for the wrong reason.
+            row.swatch_hex = f"#80{index:02x}5d"
+            row.swatch_confidence = 0.2  # a photograph of a made bed
+            row.swatch_source = "sampled"
+        session.flush()
+
+        dots, names = designer._swatches_for(rows[0], rows, BrandKit(name="Nordlys"))
+
+    assert dots == []
+    assert len(names) == 8, "the colours are still named"

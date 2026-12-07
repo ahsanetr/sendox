@@ -4,6 +4,7 @@ import {
   BookOpen,
   AlertTriangle,
   CheckCircle2,
+  Droplets,
   ImageIcon,
   Images,
   LayoutList,
@@ -69,6 +70,7 @@ import {
 import { LogoGuide, TypeGuide } from "./brand-book";
 import { BrandVoice } from "./brand-voice";
 import { KitPreview } from "./kit-preview";
+import { ColourwaysTab } from "./colourways-tab";
 import { PicturesTab } from "./pictures-tab";
 
 /** The brand guidelines: how every email this workspace sends will look.
@@ -95,10 +97,19 @@ const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: "fonts", label: "Fonts & headings", icon: Type },
   { id: "buttons", label: "Buttons", icon: MousePointerClick },
   { id: "pictures", label: "Images", icon: Images },
+  { id: "colourways", label: "Product colours", icon: Droplets },
   { id: "extras", label: "Footer & extras", icon: LayoutList },
 ];
 
-type TabId = "brand" | "logo" | "colours" | "fonts" | "buttons" | "pictures" | "extras";
+type TabId =
+  | "brand"
+  | "logo"
+  | "colours"
+  | "fonts"
+  | "buttons"
+  | "pictures"
+  | "colourways"
+  | "extras";
 
 const SIZES = {
   small: { hero_size: "34px", hero_size_mobile: "28px", heading_size: "26px" },
@@ -421,6 +432,7 @@ export function BrandGuidelines() {
               />
             )}
             {tab === "pictures" && <PicturesTab />}
+            {tab === "colourways" && <ColourwaysTab />}
             {tab === "extras" && (
               <ExtrasTab draft={draft} edit={edit} undo={undo} yours={yours} />
             )}

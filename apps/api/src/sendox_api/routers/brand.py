@@ -13,6 +13,7 @@ from typing import Annotated, Any, Literal
 import structlog
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import select
 
 from sendox_api.db import tenant_session
 from sendox_api.dependencies import SettingsDep, Workspace
@@ -494,6 +495,99 @@ async def update_picture(
             row.subject = payload.subject.strip() or None
         session.flush()
         return {"picture": _picture(row)}
+
+
+class SwatchIn(BaseModel):
+    """A colour the merchant is telling us, for a colourway we guessed at."""
+
+    colour: str = Field(..., min_length=1, max_length=200)
+    hex: str = Field(..., min_length=4, max_length=8)
+
+
+@router.get("/swatches", summary="The colours each colourway comes in")
+async def read_swatches(workspace: Workspace, settings: SettingsDep) -> dict[str, Any]:
+    """Grouped by family, because that is how a merchant thinks about them.
+
+    Each colour carries where its hex came from and how sure we are, so the
+    screen can show a dot for the ones we trust and ask about the rest rather
+    than presenting a guess as a fact.
+    """
+    from sendox_api.models import Product
+    from sendox_api.services import catalogue
+
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        rows = [
+            row
+            for row in session.scalars(select(Product).order_by(Product.title))
+            if row.family_key
+        ]
+        families: list[dict[str, Any]] = []
+        for family in catalogue.families(rows):
+            colours: list[dict[str, Any]] = []
+            for member in family.members:
+                if not member.family_variant:
+                    continue
+                colours.append(
+                    {
+                        "colour": member.family_variant,
+                        "product": member.title,
+                        "hex": member.swatch_hex,
+                        "confidence": round(member.swatch_confidence, 3),
+                        "source": member.swatch_source,
+                        "note": member.swatch_note,
+                        "trusted": member.swatch_trusted,
+                        "image_url": member.image_url,
+                    }
+                )
+            if colours:
+                families.append({"family": family.key, "colours": colours})
+        return {
+            "families": families,
+            "counts": {
+                "colours": sum(len(f["colours"]) for f in families),
+                "trusted": sum(1 for f in families for c in f["colours"] if c["trusted"]),
+            },
+        }
+
+
+@router.put("/swatches", summary="Correct the colour of a colourway")
+async def correct_swatch(
+    payload: SwatchIn, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    """The merchant's own answer, which wins and is never re-guessed.
+
+    They are looking at the product; we are looking at a photograph of it.
+    A later crawl leaves this alone.
+    """
+    _require_editor(workspace, "setting a colour")
+    from sendox_api.models import Product
+    from sendox_api.services import swatch
+
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        row = session.scalars(
+            select(Product).where(Product.family_variant == payload.colour)
+        ).first()
+        if row is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, detail=f"no colourway called {payload.colour!r}"
+            )
+        try:
+            changed = swatch.correct(
+                session, workspace.tenant_id, title=row.title, hex_value=payload.hex
+            )
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        return {"colour": payload.colour, "hex": payload.hex.strip().lower(), "rows": changed}
+
+
+@router.post("/swatches/refresh", summary="Read the colours off the photographs again")
+async def refresh_swatches(workspace: Workspace, settings: SettingsDep) -> dict[str, Any]:
+    """Queued: one image per colourway, a second apart."""
+    _require_editor(workspace, "reading colours")
+    from sendox_api.tasks import read_swatch_colours
+
+    task = read_swatch_colours.delay(str(workspace.tenant_id))
+    return {"status": "queued", "task_id": task.id}
 
 
 @router.post("/pictures/refresh", summary="Look for this brand's pictures again")

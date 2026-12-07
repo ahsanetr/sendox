@@ -60,6 +60,7 @@ class Resolved(Protocol):
     price: str
     compare_at: str
     swatches: list[tuple[str, str]]  # (hex, variant url)
+    colour_names: list[str]
 
 
 def esc(value: str | None) -> str:
@@ -239,9 +240,24 @@ def _price(kit: BrandKit, product: Resolved) -> str:
 
 
 def _swatches(kit: BrandKit, product: Resolved) -> str:
-    """Linked colour dots. White gets a border or it vanishes on white."""
+    """Linked colour dots, or the colours' names where a dot would be a guess.
+
+    A colour is read off the photograph of that colourway, and some
+    photographs do not answer: a shot of a made bed came back brown for a
+    colour the shop calls "Sky". Naming the colours instead is the honest
+    version of the same sentence, and it is still information a customer
+    wants — which is better than the empty strip this rendered before, and
+    far better than a dot in a colour the product is not.
+    """
     if not product.swatches:
-        return ""
+        names = [name for name in getattr(product, "colour_names", []) if name]
+        if not names:
+            return ""
+        return (
+            f'<mj-text align="center" font-size="{kit.type.meta_size}"'
+            f' color="{kit.colors.muted}" padding="0 0 10px">'
+            f"{esc(' · '.join(names[:8]))}</mj-text>"
+        )
     # A white dot on a white card is an invisible dot.
     pale = {"#ffffff", "#fff", "#f4f2ee", "#fafafa"}
 

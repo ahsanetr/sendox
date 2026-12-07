@@ -802,6 +802,49 @@ export const refreshBrandPictures = (workspaceId: string) =>
     { method: "POST" },
   );
 
+/* ------------------------------------------------- colourway colours
+ *
+ *  Shopify names a variant's colour and never gives a hex, so each colour is
+ *  read off that colourway's own photograph. Some photographs do not answer —
+ *  a shot of a made bed came back brown for a colour called "Sky" — so each
+ *  carries how sure we are, and the merchant can say what it really is.
+ */
+
+export type ColourwayColour = {
+  colour: string;
+  product: string;
+  hex: string | null;
+  confidence: number;
+  source: "sampled" | "merchant" | null;
+  note: string | null;
+  /** Whether this may be drawn as a dot. Below the bar the email shows the
+   *  colour's name instead, because a dot in the wrong colour tells a
+   *  customer something false. */
+  trusted: boolean;
+  image_url: string | null;
+};
+
+export type ColourwayFamilies = {
+  families: { family: string; colours: ColourwayColour[] }[];
+  counts: { colours: number; trusted: number };
+};
+
+export const getBrandSwatches = (workspaceId: string) =>
+  request<ColourwayFamilies>(`/workspaces/${workspaceId}/brand/swatches`);
+
+export const setBrandSwatch = (workspaceId: string, colour: string, hex: string) =>
+  request<{ colour: string; hex: string; rows: number }>(
+    `/workspaces/${workspaceId}/brand/swatches`,
+    { method: "PUT", body: JSON.stringify({ colour, hex }) },
+  );
+
+/** Queued: one image per colourway, a second apart. */
+export const refreshBrandSwatches = (workspaceId: string) =>
+  request<{ status: string; task_id: string }>(
+    `/workspaces/${workspaceId}/brand/swatches/refresh`,
+    { method: "POST" },
+  );
+
 export const getBrandPages = (workspaceId: string) =>
   request<BrandPages>(`/workspaces/${workspaceId}/brand/pages`);
 

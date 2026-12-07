@@ -662,6 +662,9 @@ def _catalogue_for_composer(
         if not key:
             continue
         titles[product.title] = key
+        swatches, colour_names = _swatches_for(
+            product, siblings.get(product.family_key or "", []), kit
+        )
         resolved[key] = block_renderer.Product(
             title=product.title,
             url=product.handle or "",
@@ -676,31 +679,44 @@ def _catalogue_for_composer(
                 if product.on_sale and product.compare_at_price
                 else ""
             ),
-            swatches=_swatches_for(product, siblings.get(product.family_key or "", []), kit),
+            swatches=swatches,
+            colour_names=colour_names,
         )
     return titles, resolved
 
 
-def _swatches_for(product: Product, family: list[Product], kit: Any) -> list[tuple[str, str]]:
-    """The colourways of this product as (hex, url) pairs, for colour dots.
+def _swatches_for(
+    product: Product, family: list[Product], kit: Any
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """The colourways of this product: the dots to draw, and all their names.
 
-    Only colours the brand kit has a hex for: a dot whose colour we had to
-    guess is a dot that misrepresents a product, and a missing dot costs
-    nothing. The kit's `swatch_map` is the only place the mapping can live —
-    Shopify gives a variant a colour name and never a hex.
+    A dot is drawn only for a colour somebody is sure of — one the merchant
+    stated, or one read off that colourway's own photograph with enough
+    confidence. A photograph of a made bed answered "Sky" with brown, and a
+    dot in the wrong colour tells a customer something false about what they
+    are buying. The names are returned whatever happens, so the strip can say
+    what the colours are called instead of rendering empty.
+
+    The brand kit's `swatch_map` still wins where it has an entry: it is the
+    one place a merchant could already write a colour down.
     """
-    out: list[tuple[str, str]] = []
-    for row in family:
+    dots: list[tuple[str, str]] = []
+    names: list[str] = []
+    for row in family or [product]:
         name = (row.family_variant or "").strip()
-        if not name:
+        if not name or name in names:
             continue
-        hex_value = kit.swatch(name) if hasattr(kit, "swatch") else None
+        names.append(name)
+        stated = kit.swatch(name) if hasattr(kit, "swatch") else None
+        hex_value = stated or (row.swatch_hex if row.swatch_trusted else None)
         if not hex_value:
             continue
         pair = (hex_value, row.handle or product.handle or "")
-        if pair not in out:
-            out.append(pair)
-    return out
+        if pair not in dots:
+            dots.append(pair)
+    # All of them or none: a strip with three dots and five names reads as
+    # five colours of which three exist.
+    return (dots if len(dots) == len(names) else []), names
 
 
 # Blocks that set type over a photograph. Anywhere else an image is just an
