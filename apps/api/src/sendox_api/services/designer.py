@@ -701,8 +701,12 @@ async def render_composed(
     # product row holds one square-cropped card image; the pool holds every
     # photograph the brand has, measured, filtered, and knowing whether
     # white type can sit on it.
-    pool = assets.usable(session, tenant_id)
-    images = {row.name: row.url for row in pool if row.name}
+    #
+    # Ranked for this email by the resolver, so the pictures of what the copy
+    # is about are at the front rather than the widest photographs the brand
+    # happens to own.
+    pool = context.images.rows
+    images = context.images.by_name()
 
     with global_session(settings) as library:
         library_rows = list(templates.catalogue(library))

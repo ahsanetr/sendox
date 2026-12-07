@@ -19,6 +19,7 @@ from sendox_api.design.kit import BrandKit
 from sendox_api.design.plan import DesignPlan, TooClose
 from sendox_api.design.references import REFERENCES
 from sendox_api.design.spec import BY_BLOCK
+from sendox_api.models import BrandAsset
 
 
 def candidate(slug: str, text: str) -> Candidate:
@@ -453,6 +454,46 @@ def test_the_designer_is_told_which_pictures_exist() -> None:
 
 def test_a_brand_with_no_photography_is_told_so() -> None:
     assert "Design without photography" in composer.images_block({})
+
+
+def test_the_pictures_are_offered_in_the_order_the_pool_ranked_them() -> None:
+    """The pool is ranked for this email — pictures of what the copy is about
+    first. Re-sorting it here by width put the brand's widest photograph in
+    front whatever it was of, which is the ranking the pool exists to fix.
+
+    The two pictures below are identical to every rule in `_worth_showing`,
+    so only the order they arrive in can separate them.
+    """
+    ranked = [
+        BrandAsset(
+            url="https://cdn.test/linen.jpg",
+            name="Bed linen",
+            sha256="a",
+            subject="white bed linen",
+            width=1200,
+            height=800,
+            orientation="landscape",
+            meta={"shot": "scene"},
+        ),
+        BrandAsset(
+            url="https://cdn.test/towels.jpg",
+            name="Towels",
+            sha256="b",
+            subject="folded towels",
+            width=2400,
+            height=1600,
+            orientation="landscape",
+            meta={"shot": "scene"},
+        ),
+    ]
+    images = {row.name: row.url for row in ranked}
+
+    text = composer.images_block(images, ranked)
+
+    assert text.index("Bed linen") < text.index("Towels")
+    # And the other way round, so it is the pool's order and not the names.
+    flipped = composer.images_block(images, list(reversed(ranked)))
+    assert flipped.index("Towels") < flipped.index("Bed linen")
 
 
 def test_a_list_of_objects_has_its_object_described() -> None:

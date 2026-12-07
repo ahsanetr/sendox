@@ -36,6 +36,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -286,19 +287,30 @@ _SHOT_NOTE = {
 }
 
 
-def _worth_showing(images: dict[str, str], facts: dict[str, Any]) -> list[str]:
+def _worth_showing(
+    images: dict[str, str], facts: dict[str, Any], order: Sequence[str] = ()
+) -> list[str]:
     """The pictures most worth offering, best first.
 
     Described before undescribed, because a picture whose subject is known
     is one a design can choose on purpose. Wide before tall, because a hero
     is a wide band. And capped per product, so six angles on one pair of
     pyjamas cannot crowd out every room in the catalogue.
-    """
 
-    def rank(name: str) -> tuple[int, int, int, int, int]:
+    `order` is the pool's own ranking — which pictures are of what *this*
+    email is about. It decides between pictures the rules above cannot
+    separate, which is most of them: the bands here are guards (never put
+    type over lettering) and they used to be the whole answer, so a brief
+    about bed linen was offered the widest photograph the brand owned
+    whatever it was of.
+    """
+    position = {name: index for index, name in enumerate(order)}
+    last = len(position)
+
+    def rank(name: str) -> tuple[int, int, int, int, int, int]:
         row = facts.get(name)
         if row is None:
-            return (1, 1, 1, 1, 0)
+            return (1, 1, 1, last, 1, 0)
         return (
             # What the merchant marked as theirs to lead with, then scenes:
             # a hero is chosen from the top of this list, and a hero wants a
@@ -310,6 +322,7 @@ def _worth_showing(images: dict[str, str], facts: dict[str, Any]) -> list[str]:
             # exactly the picture that must not end up behind a headline.
             0 if assets.shot_of(row) == "scene" and (row.subject or "").strip() else 1,
             0 if (row.subject or "").strip() else 1,
+            position.get(name, last),
             0 if row.orientation in ("landscape", "square") and row.width >= 900 else 1,
             -int(row.width or 0),
         )
@@ -346,6 +359,8 @@ def images_block(images: dict[str, str], pool: list[Any] | None = None) -> str:
         return "# Pictures available\n\nNone. Design without photography."
 
     facts: dict[str, Any] = {row.name: row for row in (pool or []) if getattr(row, "name", "")}
+    # The pool arrives ranked for this email; its order is that ranking.
+    order = [row.name for row in (pool or []) if getattr(row, "name", "")]
     lines = [
         "# Pictures available",
         "",
@@ -362,7 +377,7 @@ def images_block(images: dict[str, str], pool: list[Any] | None = None) -> str:
         "  to see them.",
         "",
     ]
-    for name in _worth_showing(images, facts):
+    for name in _worth_showing(images, facts, order):
         row = facts.get(name)
         if row is None:
             lines.append(f"- {name}")

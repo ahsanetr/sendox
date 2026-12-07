@@ -39,7 +39,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sendox_api.models import Product
-from sendox_api.services import brand_context, brand_profile, locale, product_lookup
+from sendox_api.services import (
+    assets,
+    brand_context,
+    brand_profile,
+    image_pool,
+    locale,
+    product_lookup,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -74,6 +81,10 @@ class Handover:
     # colour it was never given, and a run of empty emails usually traces to
     # here rather than to the model.
     missing: list[str]
+    # Which pictures were offered, which could carry a headline, and what was
+    # left out. An email with the wrong photograph in it is usually an email
+    # that was never offered the right one.
+    pictures: dict[str, Any]
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -88,6 +99,7 @@ class Handover:
             "named": self.named,
             "catalogue_size": self.catalogue_size,
             "missing": self.missing,
+            "pictures": self.pictures,
         }
 
 
@@ -104,6 +116,10 @@ class Context:
     named: tuple[str, ...]
     products: tuple[Product, ...]
     catalogue_size: int
+    # The brand's pictures, ranked for this email. Both agents get the same
+    # ones: the copy should know whether there is a photograph of what it is
+    # about, and the design can only place a picture it is offered.
+    images: image_pool.Pool = field(default_factory=image_pool.Pool)
     handovers: list[Handover] = field(default_factory=list)
 
     @property
@@ -124,6 +140,8 @@ class Context:
             absent.append("language")
         if not self.products:
             absent.append("products")
+        if not self.images.images:
+            absent.append("pictures")
         return absent
 
 
@@ -161,14 +179,24 @@ def resolve(
         where.language_tag,
     )
 
+    shown = (pinned + rest)[:limit]
+    pictures = image_pool.rank(
+        assets.usable(session, tenant_id),
+        focus=focus,
+        product_titles=[product.title for product in shown],
+        product_ids=[product.shopify_product_id for product in shown if product.shopify_product_id],
+        language=where.language_tag,
+    )
+
     return Context(
         tenant_id=tenant_id,
         where=where,
         brand=brand,
         focus=focus,
         named=tuple(named),
-        products=tuple((pinned + rest)[:limit]),
+        products=tuple(shown),
         catalogue_size=len(everything),
+        images=pictures,
     )
 
 
@@ -195,6 +223,7 @@ def handed_to(context: Context, agent: str) -> Handover:
         named=list(context.named),
         catalogue_size=context.catalogue_size,
         missing=context.missing(),
+        pictures=image_pool.describe(context.images),
     )
     context.handovers.append(handover)
     log.info("context.handed_to", **handover.as_dict())
