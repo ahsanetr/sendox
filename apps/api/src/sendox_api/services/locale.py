@@ -42,7 +42,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 import structlog
@@ -98,6 +98,510 @@ ALL_SYMBOLS: tuple[str, ...] = tuple(
     sorted({s for c in CURRENCIES.values() for s in c.symbols}, key=len, reverse=True)
 )
 ALL_CODES: tuple[str, ...] = tuple(sorted(CURRENCIES))
+
+
+# The words a claim is written with, per language.
+#
+# A property of the language, not of any shop: "rabatt" is how Norwegian says
+# discount whoever is selling. Adding a market is adding an entry, and nothing
+# here names a brand.
+#
+# `stopwords` are the function words a relevance score must not count as
+# subject matter — a brief reading "lag en e-post for salget på laken" is
+# about laken, and "lag", "en", "for" and "på" say nothing about which
+# product. Without them every Norwegian brief scored every product equally.
+@dataclass(frozen=True)
+class Vocabulary:
+    """The words a claim is made of, split by what each word needs around it.
+
+    The split is the useful part. "Left" is only a stock claim next to a
+    number — "left" alone is a direction — while "sold out" is a claim by
+    itself, and "until" means nothing without the moment it points at. A
+    single bag of words would force the checker either to demand a number
+    everywhere (missing "utsolgt") or to demand nothing (flagging the word
+    "last" in "last year").
+    """
+
+    # Words that sit beside a number or an amount: "20% off", "spar 200 kr".
+    discount: tuple[str, ...]
+    # A stock claim only with a count: "3 left", "siste 5".
+    stock_counted: tuple[str, ...]
+    # A stock claim on its own: "sold out", "utsolgt".
+    stock_state: tuple[str, ...]
+    # Opens a deadline, and needs the moment it points at: "ends", "gjelder til".
+    deadline_lead: tuple[str, ...]
+    # The moment itself, which is not a claim without a lead: "today", "fredag".
+    deadline_point: tuple[str, ...]
+    # A deadline entire in itself: "last chance".
+    deadline_phrase: tuple[str, ...]
+    # Units of elapsing time, for "48 hours left".
+    duration: tuple[str, ...]
+    # What is left of it: "left", "igjen", "kvar".
+    remaining: tuple[str, ...]
+    free: tuple[str, ...]
+    shipping: tuple[str, ...]
+    # Generic sale words, used to notice that a brief is about a promotion.
+    sale: tuple[str, ...]
+    stopwords: frozenset[str]
+
+
+_EN_STOP = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "are",
+        "about",
+        "all",
+        "any",
+        "at",
+        "be",
+        "brief",
+        "by",
+        "campaign",
+        "can",
+        "create",
+        "current",
+        "customer",
+        "customers",
+        "do",
+        "draft",
+        "email",
+        "emails",
+        "get",
+        "for",
+        "from",
+        "has",
+        "have",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "launch",
+        "let",
+        "make",
+        "message",
+        "my",
+        "me",
+        "new",
+        "newsletter",
+        "now",
+        "of",
+        "on",
+        "one",
+        "or",
+        "our",
+        "out",
+        "over",
+        "please",
+        "promote",
+        "promoting",
+        "promotion",
+        "send",
+        "so",
+        "some",
+        "subscribers",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "to",
+        "today",
+        "up",
+        "us",
+        "use",
+        "want",
+        "was",
+        "we",
+        "week",
+        "weekend",
+        "what",
+        "when",
+        "which",
+        "who",
+        "will",
+        "with",
+        "write",
+        "you",
+        "your",
+    ]
+)
+# Norwegian bokmål, which Bosant and Louvera both write in.
+_NB_STOP = frozenset(
+    [
+        "å",
+        "av",
+        "da",
+        "de",
+        "deg",
+        "den",
+        "denne",
+        "der",
+        "dere",
+        "deres",
+        "det",
+        "dette",
+        "din",
+        "disse",
+        "du",
+        "eg",
+        "en",
+        "et",
+        "ett",
+        "eller",
+        "en",
+        "er",
+        "for",
+        "fra",
+        "ha",
+        "har",
+        "hos",
+        "hva",
+        "hvor",
+        "i",
+        "ikke",
+        "inn",
+        "jeg",
+        "kan",
+        "kunde",
+        "kunder",
+        "kundene",
+        "lag",
+        "lage",
+        "lanser",
+        "med",
+        "meg",
+        "men",
+        "melding",
+        "mye",
+        "må",
+        "nyhetsbrev",
+        "nå",
+        "og",
+        "også",
+        "om",
+        "e-post",
+        "epost",
+        "post",
+        "uke",
+        "uken",
+        "uka",
+        "helg",
+        "helgen",
+        "abonnenter",
+        "opp",
+        "oss",
+        "over",
+        "på",
+        "samme",
+        "seg",
+        "send",
+        "sende",
+        "selv",
+        "som",
+        "til",
+        "vi",
+        "vår",
+        "være",
+        "vært",
+    ]
+)
+_SV_STOP = frozenset(
+    [
+        "att",
+        "av",
+        "de",
+        "den",
+        "denna",
+        "det",
+        "dessa",
+        "du",
+        "en",
+        "ett",
+        "för",
+        "från",
+        "har",
+        "hos",
+        "i",
+        "inte",
+        "jag",
+        "kan",
+        "med",
+        "men",
+        "och",
+        "om",
+        "oss",
+        "på",
+        "e-post",
+        "epost",
+        "post",
+        "kund",
+        "kunder",
+        "kunderna",
+        "meddelande",
+        "nyhetsbrev",
+        "nu",
+        "prenumeranter",
+        "prenumeranterna",
+        "skapa",
+        "skicka",
+        "som",
+        "vecka",
+        "veckan",
+        "helg",
+        "helgen",
+        "till",
+        "vi",
+        "vår",
+        "är",
+        "över",
+    ]
+)
+_DA_STOP = frozenset(
+    [
+        "af",
+        "at",
+        "de",
+        "den",
+        "denne",
+        "der",
+        "det",
+        "dette",
+        "du",
+        "en",
+        "et",
+        "for",
+        "fra",
+        "har",
+        "hos",
+        "i",
+        "ikke",
+        "jeg",
+        "kan",
+        "e-mail",
+        "email",
+        "kunde",
+        "kunder",
+        "kunderne",
+        "lav",
+        "med",
+        "nyhedsbrev",
+        "nu",
+        "abonnenter",
+        "abonnenterne",
+        "send",
+        "sende",
+        "uge",
+        "ugen",
+        "weekend",
+        "weekenden",
+        "men",
+        "og",
+        "om",
+        "os",
+        "over",
+        "på",
+        "som",
+        "til",
+        "vi",
+        "vores",
+        "er",
+    ]
+)
+
+VOCABULARY: dict[str, Vocabulary] = {
+    "en": Vocabulary(
+        discount=("off", "discount", "reduction", "save", "saving", "savings", "less", "reduced"),
+        stock_counted=("left", "remaining", "available", "in stock", "last"),
+        stock_state=("in stock", "sold out", "selling out", "out of stock", "back in stock"),
+        deadline_lead=("ends", "end", "ending", "until", "through", "expires", "closes"),
+        deadline_point=(
+            "today",
+            "tonight",
+            "tomorrow",
+            "midnight",
+            "noon",
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+            "week",
+            "weekend",
+            "month",
+        ),
+        deadline_phrase=("last chance", "final hours", "final day", "ends soon"),
+        duration=("hour", "hours", "day", "days"),
+        remaining=("left", "remaining", "to go"),
+        free=("free",),
+        shipping=("shipping", "delivery", "returns", "return", "postage"),
+        sale=("sale", "discount", "deal", "offer", "clearance", "save"),
+        stopwords=_EN_STOP,
+    ),
+    "nb": Vocabulary(
+        discount=("rabatt", "avslag", "spar", "spare", "redusert"),
+        stock_counted=("igjen", "tilgjengelig", "på lager", "siste"),
+        stock_state=("på lager", "utsolgt", "snart utsolgt", "tilbake på lager"),
+        deadline_lead=("slutter", "varer til", "gjelder til", "utløper", "frem til", "fram til"),
+        deadline_point=(
+            "i dag",
+            "i kveld",
+            "i morgen",
+            "midnatt",
+            "mandag",
+            "tirsdag",
+            "onsdag",
+            "torsdag",
+            "fredag",
+            "lørdag",
+            "søndag",
+            "uken",
+            "uka",
+            "helgen",
+            "måneden",
+        ),
+        deadline_phrase=("siste sjanse", "siste dag", "siste timer"),
+        duration=("time", "timer", "dag", "dager", "døgn"),
+        remaining=("igjen", "gjenstår"),
+        free=("gratis", "fri"),
+        shipping=("frakt", "levering", "retur", "returer", "porto"),
+        sale=(
+            "salg",
+            "salget",
+            "tilbud",
+            "tilbudet",
+            "rabatt",
+            "rabatten",
+            "kampanje",
+            "kampanjen",
+            "spar",
+        ),
+        stopwords=_NB_STOP,
+    ),
+    "sv": Vocabulary(
+        discount=("rabatt", "avdrag", "spara", "nedsatt"),
+        stock_counted=("kvar", "tillgänglig", "i lager", "sista"),
+        stock_state=("i lager", "slutsåld", "snart slutsåld", "åter i lager"),
+        deadline_lead=("slutar", "gäller till", "löper ut", "fram till"),
+        deadline_point=(
+            "idag",
+            "i dag",
+            "ikväll",
+            "i kväll",
+            "imorgon",
+            "i morgon",
+            "midnatt",
+            "måndag",
+            "tisdag",
+            "onsdag",
+            "torsdag",
+            "fredag",
+            "lördag",
+            "söndag",
+            "veckan",
+            "helgen",
+            "månaden",
+        ),
+        deadline_phrase=("sista chansen", "sista dagen", "sista timmarna"),
+        duration=("timme", "timmar", "dag", "dagar", "dygn"),
+        remaining=("kvar", "återstår"),
+        free=("gratis", "fri"),
+        shipping=("frakt", "leverans", "retur", "returer"),
+        sale=(
+            "rea",
+            "rean",
+            "erbjudande",
+            "erbjudandet",
+            "rabatt",
+            "rabatten",
+            "kampanj",
+            "kampanjen",
+            "spara",
+        ),
+        stopwords=_SV_STOP,
+    ),
+    "da": Vocabulary(
+        discount=("rabat", "nedsat", "spar"),
+        stock_counted=("tilbage", "tilgængelig", "på lager", "sidste"),
+        stock_state=("på lager", "udsolgt", "snart udsolgt", "tilbage på lager"),
+        deadline_lead=("slutter", "gælder til", "udløber", "frem til"),
+        deadline_point=(
+            "i dag",
+            "i aften",
+            "i morgen",
+            "midnat",
+            "mandag",
+            "tirsdag",
+            "onsdag",
+            "torsdag",
+            "fredag",
+            "lørdag",
+            "søndag",
+            "ugen",
+            "weekenden",
+            "måneden",
+        ),
+        deadline_phrase=("sidste chance", "sidste dag", "sidste timer"),
+        duration=("time", "timer", "dag", "dage", "døgn"),
+        remaining=("tilbage", "resterer"),
+        free=("gratis", "fri"),
+        shipping=("fragt", "levering", "retur", "returnering", "porto"),
+        sale=(
+            "tilbud",
+            "tilbuddet",
+            "udsalg",
+            "udsalget",
+            "rabat",
+            "rabatten",
+            "kampagne",
+            "kampagnen",
+            "spar",
+        ),
+        stopwords=_DA_STOP,
+    ),
+}
+
+VOCABULARY["no"] = VOCABULARY["nb"]
+VOCABULARY["nn"] = VOCABULARY["nb"]
+
+DEFAULT_LANGUAGE = "en"
+
+
+def vocabulary_for(language: str | None) -> Vocabulary:
+    """The claim vocabulary for a language, English where it is unknown."""
+    tag = (language or "").split("-")[0].lower()
+    return VOCABULARY.get(tag, VOCABULARY[DEFAULT_LANGUAGE])
+
+
+def every_vocabulary() -> Vocabulary:
+    """Every language's words at once.
+
+    What a fact checker uses when the brand's language is not known. Missing a
+    claim is the dangerous failure — an unchecked discount reaches a customer —
+    so an unknown language matches more rather than less.
+
+    Built by walking the fields rather than listing them, so adding a field
+    above cannot leave a hole here that only shows up as a missed claim.
+    """
+    unique = list({id(v): v for v in VOCABULARY.values()}.values())
+    words: dict[str, tuple[str, ...]] = {}
+    for spec in fields(Vocabulary):
+        if spec.name == "stopwords":
+            continue
+        joined: list[str] = []
+        for vocab in unique:
+            joined.extend(getattr(vocab, spec.name))
+        # Longest first, so `in stock` is matched before `stock`.
+        words[spec.name] = tuple(sorted(set(joined), key=len, reverse=True))
+    return Vocabulary(**words, stopwords=frozenset().union(*(v.stopwords for v in unique)))
 
 
 @dataclass
@@ -279,6 +783,9 @@ __all__ = [
     "STRUCTURED",
     "Currency",
     "Locale",
+    "Vocabulary",
     "detect",
+    "every_vocabulary",
     "merge",
+    "vocabulary_for",
 ]

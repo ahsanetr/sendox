@@ -152,3 +152,62 @@ def test_a_search_result_at_full_price_is_not_a_sale() -> None:
 def test_something_that_is_not_a_product_is_ignored() -> None:
     assert product_lookup.from_search_hit({"title": "No id"}) is None
     assert product_lookup.from_search_hit("nonsense") is None
+
+
+# ------------------------------------------------- briefs in another language
+
+
+def test_a_norwegian_brief_is_stripped_to_what_it_names() -> None:
+    """The failure this fixes. The stopword list was English, so every word of
+    "lag en e-post for salget på laken" survived and the shop was searched for
+    "lag en post salget laken" — in which "laken", the only word that says
+    which product, counted no more than "lag"."""
+    goal = "lag en e-post for salget på laken"
+
+    assert product_lookup.subject_of(goal, "nb") == "laken"
+
+
+def test_a_norwegian_brief_finds_the_product_it_names() -> None:
+    products = [
+        _product("Dynetrekk i lin", "Sengetøy"),
+        _product("Hvitt laken i bomull", "Laken"),
+        _product("Pute i dun", "Puter"),
+    ]
+
+    chosen = product_lookup.most_relevant(products, "salget på laken", 1, "nb")  # type: ignore[arg-type]
+
+    assert chosen[0].title == "Hvitt laken i bomull"
+
+
+def test_a_norwegian_brief_is_recognised_as_being_about_a_price_cut() -> None:
+    """"Salget på laken" is "the sale on sheets", and the reduced sheets are
+    what it means — which is the whole reason this flag exists."""
+    assert product_lookup.sale_words("nb").search("salget på laken")
+    assert product_lookup.sale_words("nb").search("40 % rabatt denne helgen")
+    assert not product_lookup.sale_words("nb").search("nye farger i sengetøy")
+
+
+def test_a_word_is_not_cut_at_its_first_non_ascii_letter() -> None:
+    """`[a-z0-9]+` split "sengetøy" into "senget" and "y", so a Norwegian
+    brief could not match a Norwegian product title even when both said the
+    same word."""
+    assert product_lookup._words("Sengetøy og laken") == ["sengetøy", "og", "laken"]
+    assert product_lookup.score("nytt sengetøy", "Sengetøy i bomull", language="nb") > 0
+
+
+def test_an_unknown_language_strips_every_languages_function_words() -> None:
+    """A brief arrives before a crawl has read the locale. Over-stripping
+    loses a function word; under-stripping searches the shop for "e-post"."""
+    assert product_lookup.subject_of("lag en e-post for salget på laken") == "laken"
+    assert (
+        product_lookup.subject_of("create an email for the current sale at the shadow stix vault")
+        == "shadow stix vault"
+    )
+
+
+def test_the_language_changes_what_counts_as_noise() -> None:
+    """Proof that the locale is driving this rather than one big list: "spara"
+    is Swedish for "save" and is noise in a Swedish brief, while an English
+    brief about a product called Spara must keep the word."""
+    assert "spara" not in product_lookup.subject_of("skapa en kampanj, spara 200 kr", "sv")
+    assert "spara" in product_lookup.subject_of("launch email for the Spara shelf", "en")

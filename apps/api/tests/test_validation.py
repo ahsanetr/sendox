@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 
 from sendox_api.models import Message, MessageChannel, MessageStatus, Verdict
-from sendox_api.services import claim_check, spam_check, validation, voice_check
+from sendox_api.services import claim_check, locale, spam_check, validation, voice_check
 from sendox_api.services.claim_check import Claim, Evidence
 from sendox_api.services.findings import Finding, Severity, blocked, sorted_findings
 from sendox_api.services.voice_check import VoiceScore
@@ -160,6 +160,108 @@ def test_a_specification_has_no_shape_so_the_regex_layer_leaves_it() -> None:
     """Which is exactly why the model layer exists, and why its absence is a
     blocker rather than a shrug."""
     assert claim_check.claims_by_shape("A 20,000mm hydrostatic head.") == []
+
+
+# ------------------------------------------- claims in the brand's own language
+
+
+def nb_shapes() -> claim_check.Patterns:
+    return claim_check.patterns_for(locale.Locale(language="nb", currency="NOK"))
+
+
+def test_a_price_in_kroner_is_a_price() -> None:
+    """The failure this fixes. The money pattern was `£$€` and GBP/USD/EUR, so
+    for a Norwegian shop the one check that exists to be right about money saw
+    no money at all and let every price through unverified."""
+    claims = claim_check.claims_by_shape("Laken i bomull, 499 kr", patterns=nb_shapes())
+
+    assert [(c.kind, c.text) for c in claims] == [("price", "499 kr")]
+
+
+def test_an_abbreviated_krone_is_still_money() -> None:
+    """Norwegian writes it "kr." as often as "kr", and the abbreviation is
+    indistinguishable from a sentence ending — so both are read as money,
+    because a price read as prose is a price nothing checks."""
+    claims = claim_check.claims_by_shape("Prisen er 1 299 kr.", patterns=nb_shapes())
+
+    assert [c.kind for c in claims] == ["price"]
+    assert "1 299" in claims[0].text
+
+
+def test_a_discount_in_norwegian_is_a_discount() -> None:
+    claims = claim_check.claims_by_shape("40 % rabatt på alt denne helgen.", patterns=nb_shapes())
+
+    assert [c.kind for c in claims] == ["discount"]
+    assert "rabatt" in claims[0].text
+
+
+def test_a_discount_written_the_other_way_round_is_the_same_claim() -> None:
+    """Norwegian puts the verb first: "Spar 40 %" is "40% off"."""
+    claims = claim_check.claims_by_shape("Spar 40 % i dag.", patterns=nb_shapes())
+
+    assert "discount" in {c.kind for c in claims}
+
+
+def test_an_amount_off_in_kroner_is_a_discount_not_a_price() -> None:
+    claims = claim_check.claims_by_shape("Spar 200 kr på sengetøy.", patterns=nb_shapes())
+
+    assert [c.kind for c in claims] == ["discount"]
+
+
+def test_free_shipping_in_norwegian_is_a_claim() -> None:
+    for text in ("Gratis frakt på alle ordre.", "Fri levering over 999 kr."):
+        kinds = {c.kind for c in claim_check.claims_by_shape(text, patterns=nb_shapes())}
+        assert "shipping" in kinds, text
+
+
+def test_a_norwegian_deadline_and_stock_count_are_found() -> None:
+    shapes = nb_shapes()
+
+    assert "deadline" in {
+        c.kind for c in claim_check.claims_by_shape("Tilbudet gjelder til fredag.", patterns=shapes)
+    }
+    assert "deadline" in {
+        c.kind for c in claim_check.claims_by_shape("Siste sjanse.", patterns=shapes)
+    }
+    assert "stock" in {
+        c.kind for c in claim_check.claims_by_shape("Bare 3 igjen på lager.", patterns=shapes)
+    }
+    assert "stock" in {c.kind for c in claim_check.claims_by_shape("Utsolgt.", patterns=shapes)}
+
+
+def test_norwegian_prose_with_no_claim_in_it_is_left_alone() -> None:
+    """The pattern has to be a claim detector, not a Norwegian detector."""
+    assert (
+        claim_check.claims_by_shape(
+            "Vi lager mykt sengetøy i bomull, vevd i Portugal.", patterns=nb_shapes()
+        )
+        == []
+    )
+
+
+def test_a_brands_own_currency_does_not_read_another_ones_prices() -> None:
+    """A British shop writing "499 kr" has quoted somebody else's money, and
+    reading it as this brand's price would check it against the wrong
+    catalogue."""
+    pounds = claim_check.patterns_for(locale.Locale(language="en", currency="GBP"))
+
+    assert claim_check.claims_by_shape("That would be 499 kr abroad.", patterns=pounds) == []
+    assert claim_check.claims_by_shape("The parka is £420.", patterns=pounds)
+
+
+def test_an_unknown_locale_reads_every_currency_and_every_language() -> None:
+    """Before a crawl there is no locale, and a claim missed then is a claim
+    sent. The default over-matches on purpose."""
+    for text in ("499 kr", "40 % rabatt", "£49.99", "gratis frakt", "20% off", "utsolgt"):
+        assert claim_check.claims_by_shape(text) != [], text
+
+
+def test_the_module_constants_are_the_unknown_locale_patterns() -> None:
+    """They are what this module has always exposed, and every English claim
+    they used to match still matches."""
+    assert claim_check.MONEY.pattern == claim_check.patterns_for(None).money.pattern
+    for text in ("£420", "20% off", "only 3 left", "ends Sunday", "free delivery"):
+        assert claim_check.claims_by_shape(text) != [], text
 
 
 # -------------------------------------------------------------- the verdicts

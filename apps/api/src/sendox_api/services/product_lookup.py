@@ -26,6 +26,7 @@ can be right about.
 import re
 import uuid
 from collections.abc import Sequence
+from functools import lru_cache
 from typing import Any
 from urllib.parse import quote, urlparse
 
@@ -34,7 +35,7 @@ import structlog
 from sqlalchemy.orm import Session
 
 from sendox_api.models import Product, Tenant
-from sendox_api.services import public_brand
+from sendox_api.services import locale, public_brand
 from sendox_api.services.public_brand import Catalogue
 
 log = structlog.get_logger(__name__)
@@ -51,111 +52,66 @@ COLLECTION_PAGE = 50
 # Words in a brief that say what to do rather than what about. Searching a
 # shop for "create an email for the current sale" finds whatever product has
 # "email" in its description.
-_INSTRUCTION = frozenset(
-    [
-        "a",
-        "an",
-        "and",
-        "are",
-        "about",
-        "all",
-        "any",
-        "at",
-        "be",
-        "brief",
-        "by",
-        "campaign",
-        "can",
-        "create",
-        "current",
-        "customers",
-        "do",
-        "draft",
-        "email",
-        "emails",
-        "for",
-        "from",
-        "get",
-        "have",
-        "i",
-        "in",
-        "is",
-        "it",
-        "its",
-        "launch",
-        "let",
-        "make",
-        "me",
-        "message",
-        "my",
-        "new",
-        "newsletter",
-        "now",
-        "of",
-        "on",
-        "one",
-        "our",
-        "out",
-        "please",
-        "promote",
-        "promoting",
-        "promotion",
-        "send",
-        "some",
-        "subscribers",
-        "that",
-        "the",
-        "their",
-        "them",
-        "this",
-        "to",
-        "today",
-        "up",
-        "us",
-        "want",
-        "we",
-        "week",
-        "weekend",
-        "with",
-        "write",
-        "you",
-        "your",
-        "sale",
-        "sales",
-        "discount",
-        "discounts",
-        "offer",
-        "offers",
-        "deal",
-        "deals",
-        "off",
-        "save",
-        "saving",
-        "savings",
-    ]
-)
+#
+# Read off the brand's language rather than listed here. The list was English,
+# so a Norwegian brief — "lag en e-post for salget på laken" — had none of its
+# function words removed and every product scored the same; the one word that
+# said which product, "laken", counted no more than "lag". Nothing below names
+# a brand: a stopword is a property of a language.
 
-# A brief that is about a price cut. Products that are actually reduced go
-# first for these, since "the sale on X" names the reduced X.
-_SALE = re.compile(r"\b(sale|discount|deal|offer|% ?off|save|saving|reduced|clearance)", re.I)
+
+@lru_cache(maxsize=16)
+def noise_words(language: str | None = None) -> frozenset[str]:
+    """The words in a brief that are not its subject, for one language.
+
+    With no language, every language's at once. Over-stripping a brief is the
+    safe direction: it loses a function word, where under-stripping searches
+    the shop for "email" and returns whatever mentions one.
+    """
+    vocab = locale.vocabulary_for(language) if language else locale.every_vocabulary()
+    words = set(vocab.stopwords)
+    for phrase in (*vocab.sale, *vocab.discount):
+        for word in phrase.split():
+            words.add(word)
+            # English pluralises; the Nordic forms simply will not appear.
+            words.add(word + "s")
+    return frozenset(words)
+
+
+@lru_cache(maxsize=16)
+def sale_words(language: str | None = None) -> re.Pattern[str]:
+    """A brief that is about a price cut, in one language.
+
+    Products that are actually reduced go first for these, since "the sale on
+    X" names the reduced X — and "salget på laken" says the same thing.
+    """
+    vocab = locale.vocabulary_for(language) if language else locale.every_vocabulary()
+    words = sorted(set(vocab.sale) | set(vocab.discount), key=len, reverse=True)
+    alternation = "|".join(re.escape(word) for word in words)
+    return re.compile(rf"(?:\b(?:{alternation})|\d+\s?%)", re.IGNORECASE)
+
 
 _PRODUCT_URL = re.compile(r"https?://[^\s<>\"']+/products/([a-z0-9][a-z0-9\-_]*)", re.I)
 
-_WORD = re.compile(r"[a-z0-9]+")
+# Letters and digits in any script. `[a-z0-9]+` cut "sengetøy" into
+# "senget" and "y", so a Norwegian brief could not match a Norwegian
+# product title even when both said the same word.
+_WORD = re.compile(r"[^\W_]+", re.UNICODE)
 
 
 def _words(text: str) -> list[str]:
     return _WORD.findall(text.lower())
 
 
-def subject_of(goal: str) -> str:
+def subject_of(goal: str, language: str | None = None) -> str:
     """The part of a brief that names things, for a search box.
 
     Links are removed first: a product address is handled on its own, and its
     words would otherwise be searched for twice.
     """
     without_links = re.sub(r"https?://\S+", " ", goal)
-    kept = [word for word in _words(without_links) if word not in _INSTRUCTION and len(word) > 1]
+    noise = noise_words(language)
+    kept = [word for word in _words(without_links) if word not in noise and len(word) > 1]
     return " ".join(kept[:8])
 
 
@@ -185,14 +141,21 @@ def on_sale(item: dict[str, Any]) -> bool:
     return False
 
 
-def score(text: str, title: str, kind: str = "", tags: Sequence[str] = ()) -> float:
+def score(
+    text: str,
+    title: str,
+    kind: str = "",
+    tags: Sequence[str] = (),
+    language: str | None = None,
+) -> float:
     """How much a product is what this text is about. Zero means not at all.
 
     Words in the title count most, then the product's type, then its tags —
     "Neutral Swipe" is a Shadow Stix set by its type and not by its name, and
     a brief that says "shadow stix" still means it.
     """
-    wanted = {word for word in _words(text) if word not in _INSTRUCTION and len(word) > 2}
+    noise = noise_words(language)
+    wanted = {word for word in _words(text) if word not in noise and len(word) > 2}
     if not wanted:
         return 0.0
     in_title = wanted & set(_words(title))
@@ -201,7 +164,9 @@ def score(text: str, title: str, kind: str = "", tags: Sequence[str] = ()) -> fl
     return (3 * len(in_title) + 2 * len(in_kind) + len(in_tags)) / len(wanted)
 
 
-def most_relevant(products: Sequence[Product], text: str, limit: int) -> list[Product]:
+def most_relevant(
+    products: Sequence[Product], text: str, limit: int, language: str | None = None
+) -> list[Product]:
     """The products closest to the text, then the rest in their usual order.
 
     Sorting is stable, so products that match nothing keep the order they came
@@ -209,7 +174,7 @@ def most_relevant(products: Sequence[Product], text: str, limit: int) -> list[Pr
     """
     scored = sorted(
         products,
-        key=lambda p: -score(text, p.title, p.product_type or "", p.tags or []),
+        key=lambda p: -score(text, p.title, p.product_type or "", p.tags or [], language),
     )
     return scored[:limit]
 
@@ -227,7 +192,7 @@ async def _json(client: httpx.AsyncClient, url: str) -> Any:
         return None
 
 
-async def find(origin: str, goal: str) -> list[dict[str, Any]]:
+async def find(origin: str, goal: str, language: str | None = None) -> list[dict[str, Any]]:
     """Products on this shop that the brief is about, best first.
 
     Three sources, each the shop's own public answer: the product pages the
@@ -236,7 +201,7 @@ async def find(origin: str, goal: str) -> list[dict[str, Any]]:
     range, and the range's sets and bundles are not always called by its name.
     """
     origin = origin.rstrip("/")
-    subject = subject_of(goal)
+    subject = subject_of(goal, language)
     found: dict[str, dict[str, Any]] = {}
     linked: list[str] = []
 
@@ -272,7 +237,7 @@ async def find(origin: str, goal: str) -> list[dict[str, Any]]:
             for collection in results.get("collections") or []:
                 handle = str(collection.get("handle") or "")
                 title = str(collection.get("title") or "")
-                if handle and score(subject, title) >= 1.5:
+                if handle and score(subject, title, language=language) >= 1.5:
                     listing = await _json(
                         client,
                         f"{origin}/collections/{handle}/products.json?limit={COLLECTION_PAGE}",
@@ -290,13 +255,19 @@ async def find(origin: str, goal: str) -> list[dict[str, Any]]:
             for hit in results.get("products") or []:
                 keep(from_search_hit(hit))
 
-    wants_sale = bool(_SALE.search(goal))
+    wants_sale = bool(sale_words(language).search(goal))
 
     def rank(item: dict[str, Any]) -> tuple[int, int, float]:
         return (
             0 if str(item["id"]) in linked else 1,
             0 if wants_sale and on_sale(item) else 1,
-            -score(subject, str(item["title"]), str(item.get("product_type") or ""), _tags(item)),
+            -score(
+                subject,
+                str(item["title"]),
+                str(item.get("product_type") or ""),
+                _tags(item),
+                language,
+            ),
         )
 
     return sorted(found.values(), key=rank)[:MAX_ADDED]
@@ -333,7 +304,9 @@ def _tags(item: dict[str, Any]) -> list[str]:
     return [tag.strip() for tag in str(raw or "").split(",") if tag.strip()]
 
 
-async def ensure_for_brief(session: Session, tenant_id: uuid.UUID, goal: str) -> list[str]:
+async def ensure_for_brief(
+    session: Session, tenant_id: uuid.UUID, goal: str, language: str | None = None
+) -> list[str]:
     """Add the products a brief is about to the catalogue. Returns their titles.
 
     Only for a workspace built from a public shop. A connected store's
@@ -350,14 +323,18 @@ async def ensure_for_brief(session: Session, tenant_id: uuid.UUID, goal: str) ->
         return []
 
     try:
-        items = await find(origin, goal)
+        items = await find(origin, goal, language)
     # A lookup must never cost the merchant their draft: a shop that answers
     # with something unexpected is the same as one that does not answer.
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
         log.info("product_lookup.failed", tenant=str(tenant_id), error=str(exc)[:200])
         return []
     if not items:
-        log.info("product_lookup.nothing_found", tenant=str(tenant_id), subject=subject_of(goal))
+        log.info(
+            "product_lookup.nothing_found",
+            tenant=str(tenant_id),
+            subject=subject_of(goal, language),
+        )
         return []
 
     public_brand.store_products(session, tenant_id, origin, Catalogue(products=items))

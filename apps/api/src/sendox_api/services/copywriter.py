@@ -47,6 +47,7 @@ from sendox_api.models import (
 )
 from sendox_api.services import (
     brand_context,
+    brand_profile,
     generation,
     personalisation,
     product_lookup,
@@ -109,7 +110,7 @@ def retrieval_query(brief: Brief, context: dict[str, Any]) -> str:
     return " ".join(part for part in parts if part).strip()[:1000]
 
 
-def product_block(session: Session, brief: Brief) -> str:
+def product_block(session: Session, brief: Brief, language: str | None = None) -> str:
     """The catalogue facts the agent may state, straight from Shopify's data."""
     query = select(Product).order_by(Product.title)
     products = list(session.scalars(query))
@@ -124,7 +125,7 @@ def product_block(session: Session, brief: Brief) -> str:
     # eyeshadow was handed whatever the shop sells beginning with "A".
     named = [p for p in products if p.title in set(brief.product_titles)]
     rest = product_lookup.most_relevant(
-        [p for p in products if p not in named], brief.goal, MAX_PRODUCTS
+        [p for p in products if p not in named], brief.goal, MAX_PRODUCTS, language
     )
     chosen = (named + rest)[:MAX_PRODUCTS]
 
@@ -203,7 +204,10 @@ async def write(
     # The products the brief is about, looked up on the shop before anything
     # is written. Without this the agent can only be right about whichever
     # sixty products the shop happened to list first.
-    looked_up = await product_lookup.ensure_for_brief(session, tenant_id, brief.goal)
+    brand_locale = brand_profile.resolve_locale(session, tenant_id)
+    looked_up = await product_lookup.ensure_for_brief(
+        session, tenant_id, brief.goal, brand_locale.language_tag
+    )
     if looked_up:
         brief.product_titles = list(dict.fromkeys([*brief.product_titles, *looked_up[:6]]))
 
@@ -217,7 +221,7 @@ async def write(
         brand_context=brand_context.as_prompt_block(context),
         retrieved=retrieved,
         brief=brief.as_prompt_block(),
-        product_context=product_block(session, brief),
+        product_context=product_block(session, brief, brand_locale.language_tag),
         audience_context=audience_block(session),
         tokens=personalisation.as_prompt_block(),
         schema=prompts.EMAIL_COPY_SCHEMA,

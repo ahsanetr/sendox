@@ -49,7 +49,13 @@ from sendox_api.models import (
     Validation,
     Verdict,
 )
-from sendox_api.services import claim_check, personalisation, spam_check, voice_check
+from sendox_api.services import (
+    brand_profile,
+    claim_check,
+    personalisation,
+    spam_check,
+    voice_check,
+)
 from sendox_api.services.findings import Finding, Severity, blocked, sorted_findings
 
 log = structlog.get_logger(__name__)
@@ -135,7 +141,13 @@ async def validate(
 
     # --- claims (FE-1). Shape first, because it cannot be unavailable.
     evidence = claim_check.gather(session)
-    claims = claim_check.claims_by_shape(parts.everything)
+    # The brand's own money and language, so "499 kr" and "40 % rabatt" are
+    # claims here and not just prose. Unknown falls back to every currency and
+    # every language at once, which over-matches rather than under-matches.
+    brand_locale = brand_profile.resolve_locale(session, tenant_id)
+    claims = claim_check.claims_by_shape(
+        parts.everything, patterns=claim_check.patterns_for(brand_locale)
+    )
     extracted, prompt_log, claim_error = await claim_check.extract(
         settings, session, tenant_id, copy=parts.everything, requested_by=requested_by
     )

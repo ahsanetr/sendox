@@ -38,6 +38,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -48,7 +49,7 @@ from sqlalchemy.orm import Session
 from sendox_api.clients import claude
 from sendox_api.config import Settings
 from sendox_api.models import BrandPage, BrandProfile, Product, PromptLog
-from sendox_api.services import generation, prompt_assembly, prompts, retrieval
+from sendox_api.services import generation, locale, prompt_assembly, prompts, retrieval
 from sendox_api.services.findings import Finding, Severity
 
 log = structlog.get_logger(__name__)
@@ -67,23 +68,112 @@ COMMERCIAL = {"price", "shipping", "guarantee"} | UNHOLDABLE
 # digits. Written as its own fragment because `\d[\d,]*` — the obvious
 # spelling — swallows the comma in "£199, ends Sunday" and quotes the claim
 # back to the merchant with punctuation that is not part of it.
-AMOUNT = r"\d+(?:,\d{3})*(?:\.\d{1,2})?"
+#
+# Which character groups the thousands is a market's habit, not a fact about
+# numbers: `1,299.00` in Britain, `1 299,00` in Norway — including the
+# non-breaking spaces a storefront actually emits. Only `,` and `.` were
+# accepted before, so "1 299 kr" was read as the price `299`, which is worse
+# than reading nothing: the checker compares a number it invented against the
+# catalogue and blocks a price the merchant does hold.
+_GROUP = r"[ \u00a0\u202f.,]"
+AMOUNT = rf"\d{{1,3}}(?:{_GROUP}\d{{3}})+(?:[.,]\d{{1,2}})?|\d+(?:[.,]\d{{1,2}})?"
 
-MONEY = re.compile(rf"(?:[£$€]\s?{AMOUNT})|(?:{AMOUNT}\s?(?:GBP|USD|EUR))")
-PERCENT_OFF = re.compile(r"\d+\s?%\s*(?:off|discount|reduction)", re.IGNORECASE)
-AMOUNT_OFF = re.compile(rf"[£$€]\s?{AMOUNT}\s*off\b", re.IGNORECASE)
-STOCK = re.compile(
-    r"\b(?:only\s+\d+\s+(?:left|remaining)|\d+\s+in\s+stock|last\s+\d+\b|selling\s+out)",
-    re.IGNORECASE,
-)
-DEADLINE = re.compile(
-    r"\b(?:ends?\s+(?:today|tonight|tomorrow|this\s+\w+|on\s+\w+|\w+day)"
-    r"|until\s+(?:midnight|\w+day|\d{1,2}\s+\w+)"
-    r"|\d+\s+(?:hours?|days?)\s+(?:left|remaining|to\s+go)"
-    r"|last\s+chance)",
-    re.IGNORECASE,
-)
-FREE_SHIPPING = re.compile(r"\bfree\s+(?:shipping|delivery|returns?|postage)\b", re.IGNORECASE)
+
+@dataclass(frozen=True)
+class Patterns:
+    """The shapes a claim takes, for one brand's money and language.
+
+    Built from the brand's locale rather than written out. The literals used
+    to be `£$€` and GBP/USD/EUR, so a Norwegian shop's "499 kr" was not a
+    money claim at all — the one check that exists to be right about money
+    could not see any of it. The same held for every word: "40 % rabatt" and
+    "gratis frakt" passed a checker that only knew "off" and "free shipping".
+    """
+
+    money: re.Pattern[str]
+    percent_off: re.Pattern[str]
+    amount_off: re.Pattern[str]
+    stock: re.Pattern[str]
+    deadline: re.Pattern[str]
+    free_shipping: re.Pattern[str]
+
+
+def _any(words: Iterable[str]) -> str:
+    """An alternation over words, longest first so `kroner` beats `kr`."""
+    ordered = sorted({word for word in words if word}, key=len, reverse=True)
+    return "|".join(re.escape(word) for word in ordered)
+
+
+def patterns_for(found: locale.Locale | None = None) -> Patterns:
+    """The claim shapes for one brand.
+
+    With no locale, every known currency and every language's words at once.
+    Missing a claim is the dangerous failure — an unchecked discount reaches a
+    customer — so not knowing the language matches *more*, never less.
+    """
+    money = found.money if found else None
+    if money is not None:
+        units = _any([*money.symbols, money.code, *money.words])
+    else:
+        units = _any([*locale.ALL_SYMBOLS, *locale.ALL_CODES])
+
+    vocab = (
+        locale.vocabulary_for(found.language)
+        if found is not None and found.language
+        else locale.every_vocabulary()
+    )
+
+    # A unit may lead ("$10") or trail ("499 kr"), and which it does is a
+    # property of the market rather than of the email. Both are read: a false
+    # positive costs a sentence of review, a miss costs a wrong price in
+    # somebody's inbox.
+    amount = rf"(?:{AMOUNT})"
+    priced = rf"(?:(?:{units})\s?{amount}|{amount}\s?(?:{units})(?!\w))"
+    discount = _any(vocab.discount)
+
+    return Patterns(
+        money=re.compile(priced, re.IGNORECASE),
+        # Either order: "20% off" and "Spar 40 %" are the same claim.
+        percent_off=re.compile(
+            rf"(?:\d+\s?%\s*(?:{discount})|(?:{discount})\s+\d+\s?%)", re.IGNORECASE
+        ),
+        amount_off=re.compile(
+            rf"(?:{priced}\s*(?:{discount})\b|(?:{discount})\s+{priced})", re.IGNORECASE
+        ),
+        # A count next to a counted word, or a state that stands alone.
+        stock=re.compile(
+            rf"(?:\d+\s+(?:{_any(vocab.stock_counted)})\b"
+            rf"|\b(?:{_any(vocab.stock_counted)})\s+\d+"
+            rf"|\b(?:{_any(vocab.stock_state)})\b)",
+            re.IGNORECASE,
+        ),
+        # A lead and the moment it points at, with room for the word or two
+        # between them ("ends this Friday"); or a time still to run; or a
+        # phrase that is a deadline by itself.
+        deadline=re.compile(
+            rf"(?:\b(?:{_any(vocab.deadline_lead)})(?:\s+\w+){{0,2}}?"
+            rf"\s+(?:{_any(vocab.deadline_point)})\b"
+            rf"|\b(?:{_any(vocab.deadline_lead)})\s+\d{{1,2}}\b"
+            rf"|\b\d+\s+(?:{_any(vocab.duration)})\s+(?:{_any(vocab.remaining)})\b"
+            rf"|\b(?:{_any(vocab.deadline_phrase)})\b)",
+            re.IGNORECASE,
+        ),
+        free_shipping=re.compile(
+            rf"\b(?:{_any(vocab.free)})\s+(?:{_any(vocab.shipping)})\b", re.IGNORECASE
+        ),
+    )
+
+
+# The locale-unknown patterns, kept as module constants because that is what
+# this module has always exposed. They match a superset of the English-only
+# versions they replace, so nothing caught before is missed now.
+_DEFAULT = patterns_for(None)
+MONEY = _DEFAULT.money
+PERCENT_OFF = _DEFAULT.percent_off
+AMOUNT_OFF = _DEFAULT.amount_off
+STOCK = _DEFAULT.stock
+DEADLINE = _DEFAULT.deadline
+FREE_SHIPPING = _DEFAULT.free_shipping
 
 # Money that follows one of these is a condition, not a product's price:
 # "free delivery over 50 GBP" names a threshold, and checking 50 against the
@@ -490,13 +580,16 @@ def gather(session: Session) -> Evidence:
 # ------------------------------------------------------------ the regex layer
 
 
-def claims_by_shape(text: str, where: str = "body") -> list[Claim]:
+def claims_by_shape(
+    text: str, where: str = "body", patterns: Patterns | None = None
+) -> list[Claim]:
     """Claims whose form gives them away, found without a model.
 
     This layer exists so that the category of claim that costs real money — a
     price, a discount, a deadline, a stock count — is caught by something that
     cannot be unavailable. It is first, not second.
     """
+    shapes = patterns or _DEFAULT
     found: list[Claim] = []
     seen: set[str] = set()
 
@@ -509,12 +602,12 @@ def claims_by_shape(text: str, where: str = "body") -> list[Claim]:
 
     # Discounts first: "£10 off" is money-shaped too, and the discount reading
     # is the dangerous one, so it must claim the string before MONEY sees it.
-    for pattern, kind in ((PERCENT_OFF, "discount"), (AMOUNT_OFF, "discount")):
+    for pattern, kind in ((shapes.percent_off, "discount"), (shapes.amount_off, "discount")):
         for match in pattern.finditer(text):
             add(match.group(0), kind)
 
-    discount_spans = [match.group(0).lower() for match in AMOUNT_OFF.finditer(text)]
-    for match in MONEY.finditer(text):
+    discount_spans = [match.group(0).lower() for match in shapes.amount_off.finditer(text)]
+    for match in shapes.money.finditer(text):
         if any(match.group(0).lower() in span for span in discount_spans):
             continue
         before = text[max(0, match.start() - THRESHOLD_WINDOW) : match.start()]
@@ -527,9 +620,9 @@ def claims_by_shape(text: str, where: str = "body") -> list[Claim]:
         add(match.group(0), "price")
 
     for pattern, kind in (
-        (STOCK, "stock"),
-        (DEADLINE, "deadline"),
-        (FREE_SHIPPING, "shipping"),
+        (shapes.stock, "stock"),
+        (shapes.deadline, "deadline"),
+        (shapes.free_shipping, "shipping"),
     ):
         for match in pattern.finditer(text):
             add(match.group(0), kind)

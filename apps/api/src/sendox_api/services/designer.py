@@ -57,6 +57,7 @@ from sendox_api.models import (
 from sendox_api.services import (
     assets,
     brand_context,
+    brand_profile,
     email_layouts,
     email_styling,
     generation,
@@ -154,7 +155,7 @@ def _focus(message: Message) -> str:
     )
 
 
-def catalogue_block(session: Session, focus: str = "") -> str:
+def catalogue_block(session: Session, focus: str = "", language: str | None = None) -> str:
     """The products the agent may put in blocks, with what a block needs.
 
     Image presence is stated. A product with no image is a poor choice for a
@@ -167,7 +168,7 @@ def catalogue_block(session: Session, focus: str = "") -> str:
     from sendox_api.services import product_lookup
 
     everything = list(session.scalars(select(Product).order_by(Product.title)))
-    products = product_lookup.most_relevant(everything, focus, MAX_PRODUCTS)
+    products = product_lookup.most_relevant(everything, focus, MAX_PRODUCTS, language)
     total = len(everything)
     if not products:
         return (
@@ -398,7 +399,9 @@ async def choose_layout(
         # not broken.
         library=_library_block(settings),
         layouts=email_layouts.as_prompt_block(),
-        product_context=catalogue_block(session, _focus(message)),
+        product_context=catalogue_block(
+            session, _focus(message), brand_profile.resolve_locale(session, tenant_id).language_tag
+        ),
         copy=copy_as_prompt_block(copy, message),
         schema=prompts.EMAIL_LAYOUT_SCHEMA,
     )
@@ -695,7 +698,9 @@ async def render_composed(
         kit,
         library_rows=library_rows,
         brand_context=brand_context.as_prompt_block(brand_context.compose(session, tenant_id)),
-        product_context=catalogue_block(session, _focus(message)),
+        product_context=catalogue_block(
+            session, _focus(message), brand_profile.resolve_locale(session, tenant_id).language_tag
+        ),
         product_ids=titles,
         images=images,
         asset_pool=pool,
