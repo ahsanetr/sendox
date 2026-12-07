@@ -1,7 +1,7 @@
 {
   "_comment": [
     "Plan data for the public progress page (sendox.online/progress and",
-    "/progress.json). Edit this file, not the HTML \u2014 the page is generated.",
+    "/progress.json). Edit this file, not the HTML — the page is generated.",
     "",
     "Why a second file beside BUILD-PLAN.md: the plan's table is the schedule,",
     "and it is the right source for phases, week estimates and therefore the",
@@ -15,7 +15,7 @@
     "",
     "Routine: update this after every checkpoint or merged feature."
   ],
-  "updated": "2026-12-02",
+  "updated": "2026-12-07",
   "states": {
     "done": "built and covered by tests",
     "partial": "something real runs, but the module is not finished",
@@ -68,7 +68,7 @@
       "release": "R1",
       "phase": "1.4",
       "state": "done",
-      "works": "Five onboarding questions, plus a sitemap crawler that reads a storefront's pages, its palette from the theme's CSS, and its logo \u2014 telling the version drawn for a light background from the one drawn for a dark one."
+      "works": "Five onboarding questions, plus a guided crawl that reads a storefront's pages and its own regions, its palette from the theme's CSS, its logo — telling the version drawn for a light background from the one drawn for a dark one — and the language and currency the shop sells in. A crawl that lands on a gate page rather than a shop records nothing and says so."
     },
     {
       "id": "M7",
@@ -100,7 +100,7 @@
       "release": "R1",
       "phase": "1.7",
       "state": "done",
-      "works": "Writes three subject lines, a preheader and body copy in the brand's own voice, and may only cite products and pages that actually exist."
+      "works": "Writes three subject lines, a preheader and body copy in the brand's own voice, may only cite products and pages that actually exist, and is shown the products and pictures this email is about rather than the first dozen alphabetically."
     },
     {
       "id": "M11",
@@ -116,7 +116,7 @@
       "release": "R1",
       "phase": "1.9",
       "state": "done",
-      "works": "Checks every product claim against the catalogue, scores spam risk and brand voice, and holds anything it cannot verify for a human."
+      "works": "Checks every product claim against the catalogue — in the brand's own language and currency, so a Norwegian price and a Norwegian discount are claims and not prose — scores spam risk and brand voice, and holds anything it cannot verify for a human."
     },
     {
       "id": "M13",
@@ -261,7 +261,7 @@
         "title": "Composer wired into the render endpoint",
         "state": "building",
         "date": "",
-        "note": "Rendering a draft now designs it. The plan is stored on the render and the email's provenance \u2014 which reference inspired which section \u2014 is shown beside it. Falls back to the three fixed layouts when the model is unavailable."
+        "note": "Rendering a draft now designs it. The plan is stored on the render and the email's provenance — which reference inspired which section — is shown beside it. Falls back to the three fixed layouts when the model is unavailable."
       },
       {
         "id": "CP4",
@@ -288,7 +288,7 @@
       {
         "step": "Context",
         "state": "live",
-        "note": "Brand kit, brand knowledge, products"
+        "note": "One resolved context for both agents: brand, locale, catalogue, pictures"
       },
       {
         "step": "Design plan",
@@ -344,8 +344,32 @@
   },
   "changelog": [
     {
+      "date": "2026-12-07",
+      "note": "Every brand now has a language and a currency of its own, read off its own shop — from the platform's own setting where it states one, from the structured data or the page's language where it does not, and from the currency its catalogue is priced in as a last resort. Nothing is guessed: a brand whose shop says nothing keeps an empty field, because a wrong currency is worse than a missing one."
+    },
+    {
+      "date": "2026-12-07",
+      "note": "The fact checker reads that language. It used to match only pounds, dollars and euros and only English words, so for a Norwegian shop — where a price is \"499 kr\" and a discount is \"40 % rabatt\" — the one check that exists to be right about money saw no money at all, and every price went out unverified. Prices, discounts, deadlines, stock counts and free-shipping promises are now checked in the brand's own language and currency; before a shop has been read, every currency and every language are matched at once, because a missed claim is a claim that reaches a customer."
+    },
+    {
+      "date": "2026-12-07",
+      "note": "The writing agent and the design agent now read one context, resolved once. They each used to assemble their own from the same tables, so the copy could name a product the design had never been shown — an email about one thing showing another. The products the copy commits to are pinned to the front of one list both agents read, and each agent's handover is recorded: which products, which pictures, which brand facts and where each came from. When an email is wrong that record separates \"the agent invented it\" from \"the agent was never told\"."
+    },
+    {
+      "date": "2026-12-07",
+      "note": "Pictures are ranked for the email they are for. The pool knew a great deal about each photograph and nothing about the email, so a brief about bed linen was offered the widest picture the brand owned whatever it was of. A photograph of a product the email shows now leads, then what the caption says against what the brief says; the same photograph served at two sizes counts once, and no single product may take more than two of the slots."
+    },
+    {
+      "date": "2026-12-07",
+      "note": "The brand-detection evaluation runs on every push. Seven real storefronts' saved home pages, 29 answers written down by hand, checked offline — so a fix for one theme that breaks another fails immediately instead of being noticed months later. It had never run: the saved pages lived outside the repository, on one machine. One of the seven answers our crawler with a gate page rather than its shop, and a crawl that lands on one of those now records nothing and says why, instead of recording the gate page's black button as the brand's colour."
+    },
+    {
+      "date": "2026-12-05",
+      "note": "A guided crawl that reads a storefront's own regions — announcement bar, menu, footer, social accounts — rather than treating every page as text; a brand guidelines screen where a merchant can see and correct what was read, including their selling points, their voice and their vocabulary; a measured picture pool that knows each photograph's size, shape and whether white type can sit on it; and an invite page for joining a workspace. Contributed by Amaima."
+    },
+    {
       "date": "2026-12-02",
-      "note": "The backend moved to Railway. api.sendox.online now answers from Railway's network rather than a laptop behind a tunnel, with managed Postgres and Redis, self-hosted Chroma on a volume, and email images on S3. About 75 minutes of planned downtime, all of it on one evening; no data was lost \u2014 every table's row count was compared before and after, and the vector counts were rebuilt to match."
+      "note": "The backend moved to Railway. api.sendox.online now answers from Railway's network rather than a laptop behind a tunnel, with managed Postgres and Redis, self-hosted Chroma on a volume, and email images on S3. About 75 minutes of planned downtime, all of it on one evening; no data was lost — every table's row count was compared before and after, and the vector counts were rebuilt to match."
     },
     {
       "date": "2026-12-01",
@@ -388,7 +412,7 @@
       "A step is 'live' only when it has run end to end through the real",
       "endpoint and produced a correct result. Built and unit-tested is",
       "'built-but-unproven'. Running but producing a wrong result is",
-      "'built-but-broken' \u2014 which is worth its own word, because it is the",
+      "'built-but-broken' — which is worth its own word, because it is the",
       "state most likely to be mistaken for working."
     ],
     "blurb": "How a merchant's sentence becomes an email. The library is design inspiration, never a template: the agent is shown several references and designs its own.",
@@ -410,8 +434,8 @@
       {
         "n": 3,
         "name": "Context",
-        "what": "Brand kit, brand knowledge, catalogue, and the picture pool.",
-        "where": "design/derive.py:load \u00b7 services/assets.py:usable",
+        "what": "Brand kit, brand knowledge, catalogue and pictures — resolved once and handed to both agents, with the pictures ranked for this email.",
+        "where": "services/brand_resolver.py:resolve · services/image_pool.py:rank",
         "state": "live"
       },
       {
@@ -459,7 +483,7 @@
       {
         "n": 10,
         "name": "Hero readability",
-        "what": "Darkens a bright hero where the type sits. Measured on the two runs below: 10.1:1 on one, 3.5:1 on the other \u2014 the second passes for the headline and not for the line under it.",
+        "what": "Darkens a bright hero where the type sits. Measured on the two runs below: 10.1:1 on one, 3.5:1 on the other — the second passes for the headline and not for the line under it.",
         "where": "services/assets.py:darkened_url",
         "state": "built-but-unproven"
       },
@@ -510,8 +534,8 @@
       {
         "brand": "Bosant",
         "brief": "Early access to the sale for subscribers, 24 hours before everyone else.",
-        "idea": "A warm, password-gated 'you first' letter built around one dark, quiet reveal \u2014 no discount numbers, no product grid, just the brand thanking its list and handing over the key before anyone else gets it.",
-        "subject": "24 timer f\u00f8r alle andre: julesalget \u00e5pner for deg",
+        "idea": "A warm, password-gated 'you first' letter built around one dark, quiet reveal — no discount numbers, no product grid, just the brand thanking its list and handing over the key before anyone else gets it.",
+        "subject": "24 timer før alle andre: julesalget åpner for deg",
         "sections": [
           {
             "block": "logo_header",
