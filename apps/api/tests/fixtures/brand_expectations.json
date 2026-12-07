@@ -12,8 +12,19 @@
     "",
     "An expectation must come from looking at the live shop, not from reading its CSS.",
     "ColourPop's button was first written down here as black, because that is what the reader",
-    "returned; the shop's primary button is pink, and this file agreed with the bug for a day."
+    "returned; the shop's primary button is pink, and this file agreed with the bug for a day.",
+    "",
+    "Snapshots are committed under tests/fixtures/brand-eval/ as gzipped copies of the",
+    "page exactly as fetched. They used to live outside git, which meant this check",
+    "skipped everywhere but one laptop. `brand_eval.py snapshot --all` refreshes them",
+    "at one request per second.",
+    "",
+    "A shop that cannot be snapshotted goes in _blocked with a reason, rather than",
+    "quietly disappearing from the evaluation."
   ],
+  "_blocked": {
+    "gymshark.com": "answers SendoxBot with a 70 KB page that has no title and no og:site_name — not its storefront. The answers below stay: they were written from the live shop and are what detection must produce once a page of it can be read. Checked on 7 December 2026."
+  },
   "hears.com": {
     "name": "Hears",
     "logo": "Hears_logo_22a3dfdc-491c-48f5-abee-e027eb44a2a1.png",

@@ -6,7 +6,6 @@ are meant to hold for a theme nobody has read yet, and a test that passes only
 because it contains one shop's variable names would not say whether they do.
 """
 
-import json
 from pathlib import Path
 
 import pytest
@@ -14,7 +13,6 @@ import pytest
 from sendox_api.services import site_colors
 
 FIXTURES = Path(__file__).parent / "fixtures"
-SNAPSHOTS = Path(__file__).parent.parent / "var" / "brand-eval"
 
 
 # ------------------------------------------------------------------ buttons
@@ -344,38 +342,9 @@ def test_the_kit_says_which_colours_were_read_worked_out_or_ours() -> None:
 
 
 # ------------------------------------------------ the real shops, all at once
-
-
-def _expectations() -> dict[str, dict[str, object]]:
-    data = json.loads((FIXTURES / "brand_expectations.json").read_text(encoding="utf-8"))
-    return {shop: fields for shop, fields in data.items() if not shop.startswith("_")}
-
-
-@pytest.mark.parametrize("shop", sorted(_expectations()))
-def test_every_saved_shop_still_reads_the_way_a_person_said_it_should(shop: str) -> None:
-    """A fix for one theme that breaks another fails here.
-
-    Skipped where the snapshots have not been made — they are other
-    companies' pages and are not kept in git. `scripts/brand_eval.py snapshot`
-    makes them.
-    """
-    folder = SNAPSHOTS / shop
-    if not (folder / "home.html").exists():
-        pytest.skip(f"no snapshot of {shop}; run scripts/brand_eval.py snapshot")
-
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "brand_eval", Path(__file__).parent.parent / "scripts" / "brand_eval.py"
-    )
-    assert spec and spec.loader
-    brand_eval = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(brand_eval)
-
-    found = brand_eval.detect(folder)
-    wrong = {
-        field: (found.get(field), expected)
-        for field, expected in _expectations()[shop].items()
-        if found.get(field) != expected
-    }
-    assert not wrong, f"{shop}: (found, expected) {wrong}"
+#
+# Moved to `tests/test_brand_eval.py`. The check here could never run: it
+# skipped unless `var/brand-eval/` existed, and those snapshots were on one
+# laptop and not in git — so "a fix for one theme that breaks another fails
+# here" was true of nobody's machine but the author's. The snapshots are now
+# committed, gzipped, and the check runs in CI.

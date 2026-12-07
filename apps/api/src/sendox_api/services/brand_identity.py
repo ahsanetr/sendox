@@ -136,6 +136,10 @@ class Identity:
     # either before, so the claim checker matched only £$€ and a Norwegian
     # shop's "499 kr" was not a money claim at all.
     locale: locale_reader.Locale = field(default_factory=locale_reader.Locale)
+    # Why nothing was read, when the page we were served was not the shop:
+    # an interstitial, a password gate, a captcha. Kept so the operator UI
+    # can say which, rather than showing a brand with no colours.
+    notes: list[str] = field(default_factory=list)
 
     @property
     def empty(self) -> bool:
@@ -587,8 +591,16 @@ async def _get(client: httpx.AsyncClient, url: str, limit: int) -> bytes | None:
     return content[:limit] if content else None
 
 
-async def _stylesheets(client: httpx.AsyncClient, html: str, base_url: str) -> str:
-    """Inline styles, plus the first few same-origin stylesheets."""
+async def _stylesheets(
+    client: httpx.AsyncClient, html: str, base_url: str, pace: float = 0.0
+) -> str:
+    """Inline styles, plus the first few same-origin stylesheets.
+
+    `pace` is seconds to wait between requests. Zero — a merchant's own crawl,
+    which they asked for — fetches them together. The evaluation snapshotter
+    passes one second, because it visits seven shops that did not ask for
+    anything and eight parallel requests to each is not a polite way to do it.
+    """
     tree = HTMLParser(html)
     css = "\n".join(node.text() for node in tree.css("style"))
 
@@ -609,7 +621,13 @@ async def _stylesheets(client: httpx.AsyncClient, html: str, base_url: str) -> s
         if len(hrefs) >= MAX_STYLESHEETS:
             break
 
-    fetched = await asyncio.gather(*(_get(client, href, MAX_CSS_BYTES) for href in hrefs))
+    if pace > 0:
+        fetched: list[bytes | None] = []
+        for href in hrefs:
+            await asyncio.sleep(pace)
+            fetched.append(await _get(client, href, MAX_CSS_BYTES))
+    else:
+        fetched = list(await asyncio.gather(*(_get(client, href, MAX_CSS_BYTES) for href in hrefs)))
     for body in fetched:
         if body:
             css += "\n" + body.decode("utf-8", "replace")
@@ -631,6 +649,44 @@ def settings_data_urls(html: str, base_url: str) -> list[str]:
     return out[:2]
 
 
+# Pages a shop serves instead of its shop. A bot that reads one of these
+# reads nothing about the brand — but it does read *something*, and that is
+# the danger: a gate page has a black button and no name, so the brand would
+# be recorded as nameless with a black palette and nobody would know the page
+# was never the shop.
+#
+# Found by the evaluation: gymshark.com answers SendoxBot with a 70 KB page
+# that has no title at all, and detection dutifully returned name="" and
+# #000000 for a brand whose buttons are #0d1012.
+#
+# Every marker here is one a real storefront cannot contain. The first draft
+# of this list keyed on `shopify.exit_interstitial`, which is in *every*
+# Shopify page's script bundle — it would have refused all seven shops in the
+# evaluation, which is how it was caught.
+_NOT_A_STOREFRONT = (
+    ("Enter store using password", "the shop is password-protected"),
+    ("/.well-known/captcha/", "the shop served a captcha"),
+    ("cf-browser-verification", "the shop served a browser check"),
+)
+
+
+def not_a_storefront(html: str) -> str | None:
+    """Why this page is not a shop's home page, if it is not.
+
+    Deliberately narrow. The tests are markers the platform puts in a gate
+    page, and the absence of a title — never an inference from the page being
+    thin, because a real storefront is allowed to be one headline and
+    refusing those would lose a brand its colours for no reason.
+    """
+    for marker, reason in _NOT_A_STOREFRONT:
+        if marker in html:
+            return reason
+    # A storefront has a title. Nothing a customer is shown does not.
+    if "<title" not in html.lower() and "og:site_name" not in html:
+        return "the page has no title, so it is not a page a customer is shown"
+    return None
+
+
 async def discover(origin: str) -> Identity:
     """Read the palette and logo off a storefront's home page.
 
@@ -649,6 +705,13 @@ async def discover(origin: str) -> Identity:
             log.info("brand_identity.unreachable", origin=origin)
             return identity
         html = body.decode("utf-8", "replace")
+        refusal = not_a_storefront(html)
+        if refusal:
+            # `read` stays false: nothing here is this brand's, and recording
+            # an interstitial's palette is worse than recording nothing.
+            log.info("brand_identity.not_a_storefront", origin=origin, reason=refusal)
+            identity.notes.append(refusal)
+            return identity
         identity.read = True
         facts = site_regions.read_home(html, origin)
 
