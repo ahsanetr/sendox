@@ -660,3 +660,79 @@ def test_products_named_by_title_inside_a_group_are_resolved() -> None:
     spec = composer.to_spec(design, {}, kit(), product_ids={"One": "1"})
     refs = spec.sections[0].groups[0].products  # type: ignore[union-attr]
     assert [r.product_id for r in refs] == ["1"], "and the invented one is dropped"
+
+
+def _button_field() -> object:
+    """The `button` field of a block that takes one, as the spec declares it."""
+    from sendox_api.design.spec import HeroOverlay
+
+    return HeroOverlay.model_fields["button"]
+
+
+def test_a_named_destination_is_resolved_rather_than_written() -> None:
+    """The first real run of a collection brief put "see all our sheets" on a
+    button pointing at the shop's front door. The collection's address was in
+    the context and the plan asked for it in words, and the renderer had
+    nowhere to read it from — so naming a destination now works the way
+    naming a product does.
+    """
+    kit = BrandKit(name="A Brand", site_url="https://shop.example")
+    where = {"collection": "https://shop.example/collections/laken", "home": kit.site_url}
+
+    named = composer._coerce(_button_field(), "Se alle laken", {"url": "collection"}, kit, where)
+
+    assert named == {
+        "label": "Se alle laken",
+        "url": "https://shop.example/collections/laken",
+    }
+
+
+def test_a_resolved_product_url_still_passes_through() -> None:
+    kit = BrandKit(name="A Brand", site_url="https://shop.example")
+    where = {"collection": "https://shop.example/collections/laken"}
+    direct = {"url": "https://shop.example/products/laken-isbla"}
+
+    assert composer._coerce(_button_field(), "Kjøp", direct, kit, where)["url"] == direct["url"]
+
+
+def test_a_destination_nobody_named_prefers_the_collection_over_the_front_door() -> None:
+    """An email about a collection whose button says nothing should still go
+    to the collection: the front door is where a reader has to start again."""
+    kit = BrandKit(name="A Brand", site_url="https://shop.example")
+    where = {"collection": "https://shop.example/collections/laken"}
+
+    assert (
+        composer._coerce(_button_field(), "Se mer", None, kit, where)["url"]
+        == "https://shop.example/collections/laken"
+    )
+
+
+def test_with_no_collection_the_brands_site_is_the_destination() -> None:
+    kit = BrandKit(name="A Brand", site_url="https://shop.example")
+
+    assert composer._coerce(_button_field(), "Se mer", None, kit, {})["url"] == kit.site_url
+
+
+def test_an_invented_destination_name_does_not_become_a_broken_link() -> None:
+    """A model asked for a URL invents a plausible one. Anything that is not
+    a name and not an address falls back rather than rendering."""
+    kit = BrandKit(name="A Brand", site_url="https://shop.example")
+    where = {"collection": "https://shop.example/collections/laken"}
+
+    made_up = composer._coerce(_button_field(), "Se mer", {"url": "sale-page"}, kit, where)
+
+    assert made_up["url"] == "https://shop.example/collections/laken"
+
+
+def test_the_home_page_is_a_destination_a_plan_can_name() -> None:
+    """Not every call to action belongs on the collection: a brand-story email
+    ends at the front door. Naming `home` has to reach the home page even
+    when there is a collection, which is the only case that tells the lookup
+    apart from the fallback.
+    """
+    kit = BrandKit(name="A Brand", site_url="https://shop.example")
+    where = {"collection": "https://shop.example/collections/laken", "home": kit.site_url}
+
+    chosen = composer._coerce(_button_field(), "Om oss", {"url": "home"}, kit, where)
+
+    assert chosen["url"] == "https://shop.example"

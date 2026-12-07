@@ -199,9 +199,10 @@ def catalogue_block(context: brand_resolver.Context) -> str:
         lines += [
             "",
             f"This email is about the shop's own **{context.collection.title}** page, "
-            "which holds "
-            f"{context.collection.product_count} products. A call to action for the whole "
-            "group should go there rather than to one product.",
+            f"which holds {context.collection.product_count} products. A call to action for "
+            "the whole group belongs there rather than on one product: put "
+            '`"url": "collection"` in that button\'s props and the address is resolved for '
+            "you. Never write the address yourself.",
         ]
     return "\n".join(lines)
 
@@ -801,6 +802,17 @@ async def render_composed(
         product_ids=titles,
         images=images,
         asset_pool=pool,
+        # The pages this email may send a reader to, by name. The plan names
+        # one and the address is resolved here, the same discipline as a
+        # product: a model asked for a URL invents a plausible one.
+        destinations={
+            name: url
+            for name, url in (
+                ("collection", context.collection.url if context.collection else ""),
+                ("home", kit.site_url),
+            )
+            if url
+        },
         requested_by=requested_by,
         title=(message.subject_variants[0] if message.subject_variants else ""),
         preview=message.preheader,

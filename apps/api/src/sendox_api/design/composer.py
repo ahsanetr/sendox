@@ -679,7 +679,13 @@ def _wants_string_list(field: Any) -> bool:
     )
 
 
-def _coerce(field: Any, value: Any, existing: Any, kit: BrandKit) -> Any:
+def _coerce(
+    field: Any,
+    value: Any,
+    existing: Any,
+    kit: BrandKit,
+    destinations: dict[str, str] | None = None,
+) -> Any:
     """A written slot, in the shape the block's field actually wants.
 
     Two cases, both of which cost a whole email when they are not handled.
@@ -688,6 +694,14 @@ def _coerce(field: Any, value: Any, existing: Any, kit: BrandKit) -> Any:
     words are writing, so the writer returns a string and the destination
     comes from whatever the design put in `props`, falling back to the
     brand's site.
+
+    `destinations` are the pages this email may send a reader to, by name —
+    the shop's own collection page for what the email is about, and its home
+    page. The plan names one, exactly as it names a product, and the URL is
+    resolved here. Without it the first real run of a collection brief put
+    "see all our sheets" on a button pointing at the shop's front door: the
+    collection's address was in the context and the plan asked for it in
+    words, and the renderer had nowhere to read it from.
 
     A list field like `numbered_steps.steps` is *also* writing, which is why
     telling the designer to put it in `props` does not work: it hands the
@@ -708,7 +722,13 @@ def _coerce(field: Any, value: Any, existing: Any, kit: BrandKit) -> Any:
     url = ""
     if isinstance(existing, dict):
         url = str(existing.get("url") or "")
-    return {"label": value, "url": url or kit.site_url or "#"}
+    known = destinations or {}
+    # A name resolves to its page; anything else is passed through, so a
+    # product URL the design already resolved still works.
+    resolved = known.get(url.strip().lower(), url)
+    if not resolved or not resolved.startswith(("http://", "https://", "{")):
+        resolved = known.get("collection", "") or kit.site_url or "#"
+    return {"label": value, "url": resolved}
 
 
 def _resolve_products_within(value: Any, product_ids: dict[str, str]) -> Any:
@@ -781,6 +801,7 @@ def to_spec(
     *,
     product_ids: dict[str, str],
     images: dict[str, str] | None = None,
+    destinations: dict[str, str] | None = None,
     title: str = "",
     preview: str = "",
 ) -> EmailSpec:
@@ -825,7 +846,7 @@ def to_spec(
             target = slot.name if slot.name in fields else ("button" if slot.name == "cta" else "")
             if not target or not _is_writing(fields[target]):
                 continue
-            props[target] = _coerce(fields[target], value, props.get(target), kit)
+            props[target] = _coerce(fields[target], value, props.get(target), kit, destinations)
 
         # An image the brand actually has, or none. The plan names a source
         # in words — a product title, an asset name — and a model asked for
@@ -927,6 +948,7 @@ async def compose(
     product_ids: dict[str, str],
     images: dict[str, str] | None = None,
     asset_pool: list[Any] | None = None,
+    destinations: dict[str, str] | None = None,
     requested_by: uuid.UUID | None = None,
     title: str = "",
     preview: str = "",
@@ -1047,6 +1069,7 @@ async def compose(
                 kit,
                 product_ids=product_ids,
                 images=images,
+                destinations=destinations,
                 title=(title or brief.goal)[:200],
                 preview=(preview or brief.offer or brief.goal)[:200],
             )
