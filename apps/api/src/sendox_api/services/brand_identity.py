@@ -52,6 +52,7 @@ import structlog
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from sendox_api.clients import site_regions
+from sendox_api.services import locale as locale_reader
 from sendox_api.services import site_colors, site_fonts
 from sendox_api.services.site_colors import Roles
 from sendox_api.services.site_fonts import Font
@@ -130,6 +131,11 @@ class Identity:
     # cannot be told from "could not look", and only the first is a reason to
     # drop a logo a previous crawl got wrong.
     read: bool = False
+    # What language the shop writes in and what currency it sells in, read
+    # from the same page rather than from a second request. Nothing knew
+    # either before, so the claim checker matched only £$€ and a Norwegian
+    # shop's "499 kr" was not a money claim at all.
+    locale: locale_reader.Locale = field(default_factory=locale_reader.Locale)
 
     @property
     def empty(self) -> bool:
@@ -645,6 +651,10 @@ async def discover(origin: str) -> Identity:
         html = body.decode("utf-8", "replace")
         identity.read = True
         facts = site_regions.read_home(html, origin)
+
+        # Read before the chrome is stripped: the signals live in the head and
+        # in the platform's own scripts, which the text crawl removes.
+        identity.locale = locale_reader.detect(html)
 
         # --- colours
         css = await _stylesheets(client, html, origin)

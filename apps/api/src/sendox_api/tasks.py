@@ -364,6 +364,8 @@ def index_brand_knowledge(self: Any, tenant_id: str, store_id: str) -> dict[str,
         identity = await brand_identity.discover(crawler.origin)
         with tenant_session(settings, tenant) as session:
             profile = brand_profile.record_identity(session, tenant, identity)
+            # Read off the same page, so it costs no extra request.
+            brand_profile.record_locale(session, tenant, identity.locale)
             await _after_crawl(settings, session, tenant, profile)
             # The kit is derived from what was just read, so it is derived
             # again now. Left to the merchant's "re-read" button, a crawl that
@@ -702,6 +704,8 @@ def run_sandbox_pipeline(self: Any, tenant_id: str) -> dict[str, Any]:
             forgotten = brand_profile.forget_pages(session, tenant, report)
             brand_profile.record_site_facts(session, tenant, report)
             profile = brand_profile.record_identity(session, tenant, identity)
+            # Read off the same page, so it costs no extra request.
+            brand_profile.record_locale(session, tenant, identity.locale)
             await _after_crawl(settings, session, tenant, profile)
             derive.load(session, tenant, refresh=True)
         done.append("pages")

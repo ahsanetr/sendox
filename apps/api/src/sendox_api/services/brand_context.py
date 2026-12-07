@@ -27,6 +27,7 @@ from sendox_api.services import brand_analysis, brand_profile
 
 # Where a value came from. Carried on every composed field.
 MERCHANT = "merchant"
+LOCALE = "locale"
 ANALYSIS = "analysis"
 # Read off the storefront as written: not the merchant's answer to a question,
 # and not a conclusion either. It is what their site says today.
@@ -45,6 +46,7 @@ _MARKERS = {
         "a promotion on their site when it was last read; it may have ended — mention it "
         "only if the brief is about this promotion, and never as a standing offer"
     ),
+    LOCALE: "how this brand addresses its customers",
 }
 
 
@@ -126,6 +128,18 @@ def compose(session: Session, tenant_id: uuid.UUID) -> dict[str, Any]:
     promotions = _sourced(site.get("promotions"), PROMOTION)
     if promotions is not None:
         fields["site_promotions"] = promotions
+
+    # The locale. Not a hint: writing in the wrong language, or pricing in the
+    # wrong currency, makes an email unusable however good the copy is. Each
+    # value carries where it came from, so the Brand screen can show whether
+    # the merchant stated it or the crawl read it.
+    resolved = brand_profile.resolve_locale(session, tenant_id)
+    for key in ("language", "currency", "display_name", "sender_name", "footer_text"):
+        value = getattr(resolved, key, None)
+        sourced = _sourced(value, resolved.sources.get(key, LOCALE))
+        if sourced is not None:
+            fields[key] = sourced
+    context["meta"]["locale"] = resolved.as_dict()
 
     # Rules the agent must obey rather than consider. Only the merchant sets
     # these: an inferred prohibition is a guess, and a guess about what a brand

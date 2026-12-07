@@ -97,6 +97,35 @@ class BrandProfile(UUIDPrimaryKey, TenantScoped, Timestamps, Base):
         JSONB, nullable=False, default=dict, server_default="{}"
     )
 
+    # How the brand addresses its customers: what language it writes in, what
+    # currency it sells in, and the fixed parts of every email it sends.
+    #
+    # Two layers, for the same reason as `corrections`. `locale_observed`
+    # holds what the crawl read — Shopify's own globals, JSON-LD, `<html
+    # lang>`, the currency on the catalogue rows — replaced whole by each
+    # crawl, with a note of where each answer came from. The columns below it
+    # hold what the merchant stated, which wins and which a re-crawl must
+    # never undo.
+    #
+    # Separate columns rather than more JSON because these are the fields an
+    # email cannot be built without, and a typed column is what makes a
+    # missing one visible.
+    locale_observed: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    # BCP 47 as the site states it, so `nb-NO` keeps its region.
+    language: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # ISO 4217.
+    currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    # The name an email signs itself with, where it differs from the
+    # workspace name.
+    display_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    sender_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    sender_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    # The legal block every email carries: address, company number, whatever
+    # the brand is obliged to state.
+    footer_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     @property

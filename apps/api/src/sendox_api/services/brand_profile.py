@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from sendox_api.clients.storefront import CrawlReport, Page
 from sendox_api.models import BrandPage, BrandProfile, BrandTone
+from sendox_api.services import locale
 from sendox_api.services.brand_identity import Identity
 
 log = structlog.get_logger(__name__)
@@ -328,3 +329,87 @@ def record_identity(
         on_dark=bool(profile.logo_on_dark_url),
     )
     return profile
+
+
+# --------------------------------------------------------------- the locale
+
+
+def record_locale(
+    session: Session, tenant_id: uuid.UUID, found: locale.Locale | None
+) -> BrandProfile:
+    """Store what the crawl read about language and currency.
+
+    Replaced whole, like `site_facts`: it is a record of what was read and
+    nobody's decision lives in it. The merchant's own answers are in their own
+    columns and are not touched here — that is what makes a re-crawl safe.
+    """
+    profile = ensure_profile(session, tenant_id)
+    profile.locale_observed = found.as_dict() if found is not None else {}
+    session.flush()
+    log.info(
+        "brand_profile.locale_recorded",
+        tenant=str(tenant_id),
+        language=profile.locale_observed.get("language"),
+        currency=profile.locale_observed.get("currency"),
+    )
+    return profile
+
+
+def resolve_locale(session: Session, tenant_id: uuid.UUID) -> locale.Locale:
+    """The locale to use: what the merchant stated over what was read.
+
+    Three layers, weakest first. What the crawl read, then the currency the
+    catalogue actually prices in — which is the one signal that comes from the
+    shop's commerce rather than its markup, and the right tie-breaker when the
+    markup says nothing — then whatever the merchant typed.
+
+    Returns an empty Locale rather than a guess when nothing is known. A wrong
+    currency is worse than an absent one: it would make the claim checker
+    confidently wrong about money, which is the one thing it exists to be
+    right about.
+    """
+    from sendox_api.models import Product
+
+    profile = session.scalars(select(BrandProfile)).one_or_none()
+
+    observed = locale.Locale()
+    if profile and profile.locale_observed:
+        raw = dict(profile.locale_observed)
+        sources = raw.pop("sources", {}) or {}
+        observed = locale.Locale(**{k: v for k, v in raw.items() if k in _LOCALE_FIELDS})
+        observed.sources = dict(sources)
+
+    if not observed.currency:
+        priced = [
+            row
+            for (row,) in session.execute(
+                select(Product.currency).where(Product.currency.is_not(None))
+            )
+            if row
+        ]
+        if priced:
+            observed._offer(
+                "currency",
+                locale.detect("", catalogue_currencies=priced).currency,
+                locale.CATALOGUE,
+            )
+
+    stated = locale.Locale(
+        language=(profile.language if profile else None),
+        currency=(profile.currency if profile else None),
+        display_name=(profile.display_name if profile else None),
+        sender_name=(profile.sender_name if profile else None),
+        sender_email=(profile.sender_email if profile else None),
+        footer_text=(profile.footer_text if profile else None),
+    )
+    return locale.merge(observed, stated)
+
+
+_LOCALE_FIELDS = (
+    "language",
+    "currency",
+    "display_name",
+    "sender_name",
+    "sender_email",
+    "footer_text",
+)
