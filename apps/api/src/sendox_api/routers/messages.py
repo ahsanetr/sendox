@@ -279,6 +279,10 @@ def _render_detail(row: EmailRender) -> dict[str, Any]:
         "design_plan": row.design_plan,
         "inspirations": row.inspirations,
         "prompt_log_id": str(row.prompt_log_id) if row.prompt_log_id else None,
+        # The validation of *this* build. A render with none was built before
+        # checking became part of building, and the UI says so rather than
+        # showing an unchecked email as though it had passed.
+        "validation_id": str(row.validation_id) if row.validation_id else None,
         "rendered_at": row.rendered_at.isoformat() if row.rendered_at else None,
     }
 

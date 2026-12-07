@@ -83,7 +83,9 @@ def test_a_percentage_discount_is_found_without_a_model() -> None:
     that costs real money, and it cannot be unavailable."""
     claims = claim_check.claims_by_shape("Take 20% off everything this weekend.")
 
-    assert [claim.kind for claim in claims] == ["discount"]
+    # Two claims, and both are real: a discount nothing here can back up, and
+    # "everything", which is a claim about the whole catalogue.
+    assert [claim.kind for claim in claims] == ["discount", "scope"]
     assert claims[0].text == "20% off"
 
 
@@ -191,7 +193,8 @@ def test_an_abbreviated_krone_is_still_money() -> None:
 def test_a_discount_in_norwegian_is_a_discount() -> None:
     claims = claim_check.claims_by_shape("40 % rabatt på alt denne helgen.", patterns=nb_shapes())
 
-    assert [c.kind for c in claims] == ["discount"]
+    # "rabatt på alt" is a discount *and* a claim that it covers everything.
+    assert [c.kind for c in claims] == ["discount", "scope"]
     assert "rabatt" in claims[0].text
 
 
@@ -691,3 +694,173 @@ def test_the_same_email_written_honestly_is_not_blocked() -> None:
 
     assert findings == []
     assert _verdict(findings, confidence=1.0) is Verdict.CLEAN
+
+
+# ------------------------------------------- claims the email calculates
+
+
+def _catalogue(
+    *,
+    colours: set[int] | None = None,
+    prices: list[float] | None = None,
+    on_sale: int = 0,
+    total: int = 0,
+    collection_sizes: list[int] | None = None,
+) -> Evidence:
+    """Evidence as `gather` builds it, without a database."""
+    evidence = Evidence()
+    # Exactly the counts given, and no arithmetic of its own: a fixture that
+    # also summed the families would be doing the implementation's job and
+    # the test could not tell whether the implementation did it.
+    evidence.colour_counts.update(colours or {})
+    for price in prices or []:
+        evidence.prices.add(f"{price:.2f}")
+        evidence.cheapest = price if evidence.cheapest is None else min(evidence.cheapest, price)
+    evidence.on_sale = on_sale
+    evidence.stocked = total or len(prices or [])
+    evidence.product_counts.add(evidence.stocked)
+    for size in collection_sizes or []:
+        evidence.product_counts.add(size)
+    return evidence
+
+
+def test_a_colour_count_the_catalogue_does_not_add_up_to_is_blocked() -> None:
+    """ "17 farger" is arithmetic over the catalogue, and the first real email
+    this system generated put it in a subject line with nothing checking it."""
+    evidence = _catalogue(colours={11, 6, 17})
+
+    claims = claim_check.claims_by_shape("17 farger, én silkemyk følelse", patterns=nb_shapes())
+    assert [c.kind for c in claims] == ["count"]
+
+    # 11, 6 and 17 are all true of this catalogue; 25 is not.
+    assert claim_check.verify(claims, evidence) == []
+    wrong = claim_check.claims_by_shape("25 farger å velge mellom", patterns=nb_shapes())
+    findings = claim_check.verify(wrong, evidence)
+    assert [f.severity for f in findings] == [Severity.BLOCKER]
+    assert "11, 17" in findings[0].detail or "11" in findings[0].detail
+
+
+def test_a_product_count_is_checked_against_the_catalogue_and_its_collections() -> None:
+    """The agent is shown what a collection says it holds, so it has to be
+    allowed to say that number — and only numbers like it."""
+    evidence = _catalogue(prices=[100.0] * 24, collection_sizes=[37])
+
+    for true_count in ("37 produkter", "24 produkter"):
+        assert (
+            claim_check.verify(
+                claim_check.claims_by_shape(true_count, patterns=nb_shapes()), evidence
+            )
+            == []
+        )
+
+    findings = claim_check.verify(
+        claim_check.claims_by_shape("120 produkter", patterns=nb_shapes()), evidence
+    )
+    assert [f.severity for f in findings] == [Severity.BLOCKER]
+
+
+def test_from_a_price_means_the_lowest_one() -> None:
+    """An exact price match passes "fra 280 kr" whenever 280 is *a* price,
+    even when something costs 199 — so the word was claiming something
+    nothing checked."""
+    evidence = _catalogue(prices=[199.0, 280.0, 560.0])
+
+    claims = claim_check.claims_by_shape("Laken nå fra 280 kr", patterns=nb_shapes())
+    assert [c.kind for c in claims] == ["from_price"], "read as a minimum, not as a quote"
+
+    findings = claim_check.verify(claims, evidence)
+    assert [f.severity for f in findings] == [Severity.BLOCKER]
+    assert "199" in findings[0].detail
+
+
+def test_from_the_cheapest_price_passes() -> None:
+    evidence = _catalogue(prices=[280.0, 560.0])
+
+    assert (
+        claim_check.verify(
+            claim_check.claims_by_shape("Laken nå fra 280 kr", patterns=nb_shapes()), evidence
+        )
+        == []
+    )
+
+
+def test_a_price_quoted_without_from_is_still_checked_as_a_quote() -> None:
+    """The stronger reading only applies where the word is there."""
+    evidence = _catalogue(prices=[199.0, 280.0])
+
+    claims = claim_check.claims_by_shape("Laken til 280 kr", patterns=nb_shapes())
+
+    assert [c.kind for c in claims] == ["price"]
+    assert claim_check.verify(claims, evidence) == []
+
+
+def test_saying_everything_is_reduced_when_it_is_not_is_blocked() -> None:
+    partly = _catalogue(prices=[100.0] * 60, on_sale=44, total=60)
+
+    findings = claim_check.verify(
+        claim_check.claims_by_shape("alle laken er redusert", patterns=nb_shapes()), partly
+    )
+
+    assert [f.severity for f in findings] == [Severity.BLOCKER]
+    assert "44 of 60" in findings[0].detail
+
+
+def test_saying_everything_is_reduced_when_it_is_passes() -> None:
+    all_of_it = _catalogue(prices=[100.0] * 12, on_sale=12, total=12)
+
+    assert (
+        claim_check.verify(
+            claim_check.claims_by_shape("alt er på salg", patterns=nb_shapes()), all_of_it
+        )
+        == []
+    )
+
+
+def test_a_sentence_about_everything_that_is_not_about_a_sale_is_not_a_scope_claim() -> None:
+    """ "All our cotton is woven in Portugal" is a claim, and an ordinary one:
+    it goes to the evidence check like any other sentence. Treating every
+    "all" as a sale claim would block half the brand's own writing."""
+    assert (
+        claim_check.claims_by_shape(
+            "All our cotton is woven in Portugal", patterns=claim_check.patterns_for(None)
+        )
+        == []
+    )
+
+
+def test_the_scope_window_does_not_cross_a_full_stop() -> None:
+    """Two true sentences are not one false claim."""
+    text = "Alle våre produkter er laget i Norge. Vi har salg på sovemasker."
+
+    assert claim_check.claims_by_shape(text, patterns=nb_shapes()) == []
+
+
+def test_a_product_count_is_not_an_allowed_colour_count() -> None:
+    """Which kind of thing is being counted decides what it is counted
+    against. One pooled set of numbers would let "24 farger" pass because 24
+    is how many products there are."""
+    evidence = _catalogue(colours={11, 6, 17}, prices=[100.0] * 24, collection_sizes=[37])
+
+    findings = claim_check.verify(
+        claim_check.claims_by_shape("24 farger", patterns=nb_shapes()), evidence
+    )
+
+    assert [f.severity for f in findings] == [Severity.BLOCKER]
+    assert (
+        claim_check.verify(
+            claim_check.claims_by_shape("24 produkter", patterns=nb_shapes()), evidence
+        )
+        == []
+    )
+
+
+def test_an_empty_catalogue_does_not_support_everything_being_reduced() -> None:
+    """Nothing on sale out of nothing is not "all of it is on sale" — and
+    `0 == 0` is the arithmetic that would say it was."""
+    nothing = _catalogue()
+
+    findings = claim_check.verify(
+        claim_check.claims_by_shape("alt er på salg", patterns=nb_shapes()), nothing
+    )
+
+    assert [f.severity for f in findings] == [Severity.BLOCKER]

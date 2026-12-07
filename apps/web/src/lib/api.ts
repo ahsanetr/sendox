@@ -1099,6 +1099,9 @@ export type EmailRenderDetail = {
    *  the moodboard, not only what it admits borrowing from. */
   inspirations: string[];
   prompt_log_id: string | null;
+  /** The validation of *this* build, where there is one. A render with none
+   *  was built before checking became part of building. */
+  validation_id: string | null;
   rendered_at: string | null;
 };
 

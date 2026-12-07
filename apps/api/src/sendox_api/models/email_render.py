@@ -101,6 +101,15 @@ class EmailRender(UUIDPrimaryKey, TenantScoped, Timestamps, Base):
     # references it admits borrowing from.
     inspirations: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
 
+    # The validation of the email this render produced. Stored here because
+    # "has this been checked" is a question about the built email, and before
+    # this it could only be answered by looking for a separate row that
+    # nothing created: not one render in the system had ever been validated,
+    # because validation was a button somebody had to press.
+    validation_id: Mapped[uuid.UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("validations.id", ondelete="SET NULL"), nullable=True
+    )
+
     prompt_log_id: Mapped[uuid.UUID | None] = mapped_column(
         PgUUID(as_uuid=True), ForeignKey("prompt_logs.id", ondelete="SET NULL"), nullable=True
     )

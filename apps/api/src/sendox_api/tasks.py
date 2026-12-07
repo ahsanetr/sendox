@@ -50,7 +50,7 @@ def render_message(
 
     from sendox_api.db import tenant_session
     from sendox_api.models import Message
-    from sendox_api.services import designer, jobs
+    from sendox_api.services import designer, jobs, validation
 
     settings = get_settings()
     tenant = _uuid.UUID(tenant_id)
@@ -64,14 +64,26 @@ def render_message(
             message = session.get(Message, _uuid.UUID(message_id))
             if message is None:
                 raise RuntimeError("the draft disappeared before it could be built")
+            asked_by = _uuid.UUID(requested_by) if requested_by else None
             row = await designer.render(
                 settings,
                 session,
                 tenant,
                 message,
                 layout_id=layout_id,
-                requested_by=_uuid.UUID(requested_by) if requested_by else None,
+                requested_by=asked_by,
             )
+
+            # Every build is validated. It used to be a button somebody had
+            # to press, and nobody did: not one render in the system had a
+            # validation beside it, so every email a merchant looked at was
+            # unchecked unless they thought to ask.
+            checked = await validation.validate(
+                settings, session, tenant, message, requested_by=asked_by
+            )
+            row.validation_id = checked.id
+            session.flush()
+
             return {
                 "render_id": str(row.id),
                 "message_id": message_id,
@@ -80,6 +92,8 @@ def render_message(
                 "html_bytes": row.html_bytes,
                 "sections": len((row.design_plan or {}).get("sections", [])),
                 "warnings": len(row.warnings),
+                "verdict": checked.verdict.value,
+                "blockers": sum(1 for f in checked.findings if f.get("severity") == "blocker"),
             }
 
     try:
@@ -751,7 +765,13 @@ def run_sandbox_pipeline(self: Any, tenant_id: str) -> dict[str, Any]:
         done.append("render")
 
         with tenant_session(settings, tenant) as session:
-            await validation.validate(settings, session, tenant, _message(session, message_id))
+            checked = await validation.validate(
+                settings, session, tenant, _message(session, message_id)
+            )
+            built = designer.latest(session, message_id)
+            if built is not None:
+                built.validation_id = checked.id
+                session.flush()
         done.append("validation")
 
         return {"status": "ok", "done": done, "message_id": str(message_id)}

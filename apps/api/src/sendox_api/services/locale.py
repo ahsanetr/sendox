@@ -142,6 +142,17 @@ class Vocabulary:
     shipping: tuple[str, ...]
     # Generic sale words, used to notice that a brief is about a promotion.
     sale: tuple[str, ...]
+    # Words that claim to cover everything: "all our sheets", "alle laken".
+    # A claim of scope is checkable — either every one of them is reduced or
+    # the sentence is false — and was not being checked at all.
+    scope: tuple[str, ...]
+    # "from 280 kr" asserts a *minimum*, which an exact price match does not
+    # check: 280 can be a real price while something costs 199.
+    from_price: tuple[str, ...]
+    # Countable nouns an email makes claims about. "17 farger" is arithmetic
+    # over the catalogue, and the catalogue can answer it.
+    colour_words: tuple[str, ...]
+    product_words: tuple[str, ...]
     stopwords: frozenset[str]
 
 
@@ -444,6 +455,19 @@ VOCABULARY: dict[str, Vocabulary] = {
         free=("free",),
         shipping=("shipping", "delivery", "returns", "return", "postage"),
         sale=("sale", "discount", "deal", "offer", "clearance", "save"),
+        scope=("all", "every", "entire", "whole", "any"),
+        from_price=("from", "starting at", "as low as"),
+        colour_words=("colour", "colours", "color", "colors", "shade", "shades"),
+        product_words=(
+            "product",
+            "products",
+            "style",
+            "styles",
+            "item",
+            "items",
+            "design",
+            "designs",
+        ),
         stopwords=_EN_STOP,
     ),
     "nb": Vocabulary(
@@ -484,6 +508,10 @@ VOCABULARY: dict[str, Vocabulary] = {
             "kampanjen",
             "spar",
         ),
+        scope=("alle", "alt", "hele", "samtlige"),
+        from_price=("fra", "fra bare", "fra kun"),
+        colour_words=("farge", "farger", "fargevalg", "nyanser"),
+        product_words=("produkt", "produkter", "varer", "modeller", "artikler", "design"),
         stopwords=_NB_STOP,
     ),
     "sv": Vocabulary(
@@ -526,6 +554,10 @@ VOCABULARY: dict[str, Vocabulary] = {
             "kampanjen",
             "spara",
         ),
+        scope=("alla", "allt", "hela", "samtliga"),
+        from_price=("från", "från bara", "från endast"),
+        colour_words=("färg", "färger", "nyanser"),
+        product_words=("produkt", "produkter", "varor", "modeller", "artiklar"),
         stopwords=_SV_STOP,
     ),
     "da": Vocabulary(
@@ -565,6 +597,10 @@ VOCABULARY: dict[str, Vocabulary] = {
             "kampagnen",
             "spar",
         ),
+        scope=("alle", "alt", "hele", "samtlige"),
+        from_price=("fra", "fra kun"),
+        colour_words=("farve", "farver", "nuancer"),
+        product_words=("produkt", "produkter", "varer", "modeller", "artikler"),
         stopwords=_DA_STOP,
     ),
 }

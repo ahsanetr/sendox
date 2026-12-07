@@ -1144,6 +1144,13 @@ function ValidationPanel({
         )}
       </div>
 
+      {validation && render && render.validation_id !== validation.id && (
+        <p className="mt-2 text-[0.8125rem] text-attention-soft-foreground">
+          These checks were run against an earlier build of this email. Build
+          it again to check what you are looking at.
+        </p>
+      )}
+
       {!validation ? (
         <>
           <p className="mt-2 text-[0.8125rem] text-muted-foreground">

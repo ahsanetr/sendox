@@ -424,3 +424,68 @@ def test_an_email_about_no_collection_points_at_none(
         context = brand_resolver.resolve(session, tenant, focus="en melding om leveringstid")
 
     assert context.collection is None
+
+
+# ------------------------------------- what the catalogue adds up to, for claims
+
+
+def test_the_evidence_knows_what_the_catalogue_adds_up_to(
+    client: TestClient, settings: Settings
+) -> None:
+    """The counts a claim like "17 farger" is checked against are counted from
+    the rows, over families, by the thing that gathers evidence — so this is
+    the test that the arithmetic is the implementation's and not a fixture's.
+    """
+    from sendox_api.services import claim_check
+
+    tenant, _ = _workspace(client)
+    _shop(settings, tenant)
+    _colourways(settings, tenant)
+
+    with tenant_session(settings, tenant) as session:
+        # A second family, of a different size. Two families are what tell
+        # "how many colours of this one" apart from "how many in total", and
+        # with one family every way of counting gives the same answer.
+        for index, colour in enumerate(["Isblå", "Natur", "Kull"]):
+            session.add(
+                Product(
+                    tenant_id=tenant,
+                    shopify_product_id=f"40{index}",
+                    title=f"Vaffelhåndkle - {colour}",
+                    price=299.0,
+                    currency="NOK",
+                )
+            )
+        session.add(
+            Collection(
+                tenant_id=tenant,
+                shopify_collection_id="c9",
+                title="Laken",
+                url="https://shop.example/collections/laken",
+                product_ids=[f"20{i}" for i in range(8)],
+                product_count=37,
+            )
+        )
+        session.commit()
+    with tenant_session(settings, tenant) as session:
+        from sendox_api.services import catalogue
+
+        catalogue.assign_families(list(session.scalars(sqlalchemy.select(Product))), "nb")
+        session.commit()
+
+    with tenant_session(settings, tenant) as session:
+        evidence = claim_check.gather(session)
+
+    # Eight colourways of the sheet set and three of the towel, one of which
+    # is a colour the sheet also comes in. So the catalogue has ten distinct
+    # colours and eleven colourways, and a brand may truthfully say either —
+    # a checker that allowed only one reading would block a defensible
+    # sentence, which is not its job.
+    assert {3, 8, 10, 11} <= evidence.colour_counts, sorted(evidence.colour_counts)
+    # What the shop says a collection holds is sayable, because the agent is
+    # shown it.
+    assert 37 in evidence.product_counts
+    # Every row counted, and the one that is reduced.
+    assert evidence.stocked == 18
+    assert evidence.on_sale == 1
+    assert evidence.cheapest == 299.0

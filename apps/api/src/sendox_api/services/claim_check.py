@@ -48,7 +48,7 @@ from sqlalchemy.orm import Session
 
 from sendox_api.clients import claude
 from sendox_api.config import Settings
-from sendox_api.models import BrandPage, BrandProfile, Product, PromptLog
+from sendox_api.models import BrandPage, BrandProfile, Collection, Product, PromptLog
 from sendox_api.services import generation, locale, prompt_assembly, prompts, retrieval
 from sendox_api.services.findings import Finding, Severity
 
@@ -62,7 +62,7 @@ UNHOLDABLE = {"discount", "deadline", "stock"}
 
 # Kinds where an unsupported claim is a promise to a customer, so a blocker
 # even though a page we have not crawled might have backed it up.
-COMMERCIAL = {"price", "shipping", "guarantee"} | UNHOLDABLE
+COMMERCIAL = {"price", "shipping", "guarantee", "count", "from_price", "scope"} | UNHOLDABLE
 
 # A number with optional thousands separators, which must sit *between*
 # digits. Written as its own fragment because `\d[\d,]*` — the obvious
@@ -96,6 +96,14 @@ class Patterns:
     stock: re.Pattern[str]
     deadline: re.Pattern[str]
     free_shipping: re.Pattern[str]
+    # A number of things — "17 farger", "37 produkter". Arithmetic over the
+    # catalogue, which the catalogue can answer and nothing was asking.
+    count: re.Pattern[str]
+    # "from 280 kr", which asserts a minimum. An exact price match passes it
+    # whenever 280 is *a* price, even if something costs 199.
+    from_price: re.Pattern[str]
+    # "alle laken er redusert" — a claim about every one of them.
+    scope: re.Pattern[str]
 
 
 def _any(words: Iterable[str]) -> str:
@@ -160,6 +168,22 @@ def patterns_for(found: locale.Locale | None = None) -> Patterns:
         ),
         free_shipping=re.compile(
             rf"\b(?:{_any(vocab.free)})\s+(?:{_any(vocab.shipping)})\b", re.IGNORECASE
+        ),
+        count=re.compile(
+            rf"\b\d+\s+(?:{_any([*vocab.colour_words, *vocab.product_words])})\b",
+            re.IGNORECASE,
+        ),
+        from_price=re.compile(rf"\b(?:{_any(vocab.from_price)})\s+{priced}", re.IGNORECASE),
+        # A scope word and a reduction within a few words of each other, in
+        # either order: "alle laken er redusert", "50% på alle laken". The
+        # window is bounded and cannot cross a full stop, because "alle" is a
+        # common word: a sentence away from a discount it claims nothing
+        # about one, and "alle våre produkter er laget i Norge. Vi har salg
+        # på sovemasker." is two true sentences and no scope claim.
+        scope=re.compile(
+            rf"\b(?:(?:{_any(vocab.scope)})(?:\s+[^\s.!?]+){{0,5}}?\s+(?:{discount}|{_any(vocab.sale)}|\d+\s?%)"
+            rf"|(?:{discount}|{_any(vocab.sale)}|\d+\s?%)(?:\s+[^\s.!?]+){{0,5}}?\s+(?:{_any(vocab.scope)}))",
+            re.IGNORECASE,
         ),
     )
 
@@ -436,6 +460,22 @@ class Evidence:
 
     prices: set[str] = field(default_factory=set)
     product_titles: set[str] = field(default_factory=set)
+    # What the catalogue *adds up to*, for the claims an email calculates
+    # rather than quotes. "17 farger" and "fra 280 kr" are both arithmetic
+    # over these, and both used to pass unexamined — the first because no
+    # pattern saw it, the second because 280 is a real price even when
+    # something costs less.
+    #
+    # Counts are kept as sets of plausible answers rather than one number,
+    # because a brand with 11 colours of one sheet and 6 of another can
+    # truthfully say 11, 6 or 17.
+    colour_counts: set[int] = field(default_factory=set)
+    product_counts: set[int] = field(default_factory=set)
+    cheapest: float | None = None
+    # How many products are reduced, and how many there are. A claim that
+    # *all* of something is on sale is true only when these agree.
+    on_sale: int = 0
+    stocked: int = 0
     # The brand's own material, one sentence at a time. Sentences rather than
     # pages: a whole page's vocabulary will loosely support almost any claim
     # about the business, which is how a check like this quietly becomes a
@@ -494,6 +534,19 @@ class Evidence:
                 return sentence.label
         return None
 
+    def counts(self, kind: str) -> set[int]:
+        return self.colour_counts if kind == "colour" else self.product_counts
+
+    def is_cheapest(self, amount: str) -> bool:
+        """Is this the lowest price in the catalogue? "From" says it is."""
+        value = _figure(amount)
+        if value is None or self.cheapest is None:
+            return False
+        return abs(value - self.cheapest) < 0.005
+
+    def everything_reduced(self) -> bool:
+        return self.stocked > 0 and self.on_sale == self.stocked
+
     def has_price(self, amount: str) -> bool:
         digits = re.sub(r"[^\d.]", "", THOUSANDS.sub("", amount))
         if not digits:
@@ -519,6 +572,40 @@ class Evidence:
 PROMOTION_FRESH_DAYS = 5
 
 
+def _counts_colours(text: str) -> bool:
+    """Is this counting colours rather than products?
+
+    Every language's colour words at once: the claim was found by whichever
+    vocabulary matched it, and asking again which language that was would
+    only be a second chance to get it wrong.
+    """
+    lowered = text.lower()
+    return any(word in lowered for word in locale.every_vocabulary().colour_words)
+
+
+def _figure(text: str) -> float | None:
+    """The first number in a claim, as a number.
+
+    Thousands separators are a market's habit — "1 299,50" and "1,299.50" are
+    the same amount — so they are stripped before reading rather than parsed
+    per locale.
+    """
+    cleaned = re.sub(r"[ \u00a0\u202f]", "", text)
+    match = re.search(r"\d+(?:[.,]\d{3})*(?:[.,]\d{1,2})?", cleaned)
+    if not match:
+        return None
+    raw = match.group(0)
+    # Whichever separator comes last is the decimal one, if either does.
+    if "," in raw and "." in raw:
+        raw = raw.replace(",", "") if raw.rindex(".") > raw.rindex(",") else raw.replace(".", "")
+    raw = raw.replace(",", ".") if raw.count(",") == 1 and len(raw.split(",")[-1]) <= 2 else raw
+    raw = raw.replace(",", "")
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
 def _recently(read_at: object) -> bool:
     """Whether a crawl is recent enough for its promotions to still count."""
     from datetime import UTC, datetime, timedelta
@@ -538,16 +625,42 @@ def gather(session: Session) -> Evidence:
     """Everything the workspace holds that a claim could be true against."""
     evidence = Evidence()
 
+    families: dict[str, set[str]] = {}
     for product in session.scalars(select(Product)):
         evidence.product_titles.add(product.title)
+        evidence.stocked += 1
+        if product.on_sale:
+            evidence.on_sale += 1
+        if product.family_key and product.family_variant:
+            families.setdefault(product.family_key, set()).add(product.family_variant.lower())
         if product.price is not None:
             evidence.prices.add(f"{product.price:.2f}")
+            evidence.cheapest = (
+                product.price
+                if evidence.cheapest is None
+                else min(evidence.cheapest, product.price)
+            )
         label = f"the {product.title} product record"
         # The title is its own sentence so that a claim naming the product
         # does not have to share vocabulary with the description as well.
         evidence.add(label, product.title)
         evidence.add(label, product.description or "")
         evidence.add(label, product.product_type or "")
+
+    # What a count claim could truthfully be. A brand with eleven colours of
+    # one sheet and six of another can say eleven, six, or seventeen, and all
+    # three are true — so the answer is a set of sums rather than one number.
+    for colours in families.values():
+        evidence.colour_counts.add(len(colours))
+    if families:
+        evidence.colour_counts.add(len({c for group in families.values() for c in group}))
+        evidence.colour_counts.add(sum(len(group) for group in families.values()))
+    evidence.product_counts.add(evidence.stocked)
+    for group in session.scalars(select(Collection)):
+        # Both what the shop says the collection holds and what we read of
+        # it: the agent is shown the first, so it must be allowed to say it.
+        evidence.product_counts.add(group.product_count)
+        evidence.product_counts.add(len(group.product_ids))
 
     for page in session.scalars(select(BrandPage)):
         if page.excluded_at is not None:
@@ -606,9 +719,17 @@ def claims_by_shape(
         for match in pattern.finditer(text):
             add(match.group(0), kind)
 
-    discount_spans = [match.group(0).lower() for match in shapes.amount_off.finditer(text)]
+    # A figure inside a stronger reading belongs to that reading. "£10 off"
+    # is a discount, not a price; "from 280 kr" is a claim about the lowest
+    # price, not a quote of one, and checking it as a quote is what let it
+    # pass while something cost less.
+    stronger = [
+        match.group(0).lower()
+        for pattern in (shapes.amount_off, shapes.from_price)
+        for match in pattern.finditer(text)
+    ]
     for match in shapes.money.finditer(text):
-        if any(match.group(0).lower() in span for span in discount_spans):
+        if any(match.group(0).lower() in span for span in stronger):
             continue
         before = text[max(0, match.start() - THRESHOLD_WINDOW) : match.start()]
         if THRESHOLD_BEFORE.search(before):
@@ -623,6 +744,11 @@ def claims_by_shape(
         (shapes.stock, "stock"),
         (shapes.deadline, "deadline"),
         (shapes.free_shipping, "shipping"),
+        # Derived claims: not quoted from the catalogue but calculated from
+        # it, which makes them checkable arithmetic rather than prose.
+        (shapes.count, "count"),
+        (shapes.from_price, "from_price"),
+        (shapes.scope, "scope"),
     ):
         for match in pattern.finditer(text):
             add(match.group(0), kind)
@@ -793,6 +919,61 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
                 f"This system holds no {claim.kind} data at all — there is no table to "
                 "check it against. Either it is true and should come from the store, or "
                 "the agent invented it. Both are reasons not to send it."
+            ),
+            quote=claim.text,
+            where=claim.where,
+        )
+
+    if claim.kind == "count":
+        # Which kind of thing is being counted decides what to count it
+        # against. The words come from the locale, so a Norwegian "17 farger"
+        # is read the same way as "17 colours".
+        kind = "colour" if _counts_colours(claim.text) else "product"
+        wanted = _figure(claim.text)
+        known = evidence.counts(kind)
+        if wanted is not None and int(wanted) in known:
+            return None
+        return Finding(
+            check="claim",
+            severity=Severity.BLOCKER,
+            summary="The email states a number that the catalogue does not add up to.",
+            detail=(
+                f"Counted the {kind}s in your catalogue and got "
+                + (", ".join(str(n) for n in sorted(known)) if known else "nothing")
+                + ". A number a customer can check is a number that has to be right."
+            ),
+            quote=claim.text,
+            where=claim.where,
+        )
+
+    if claim.kind == "from_price":
+        if evidence.is_cheapest(claim.text):
+            return None
+        cheapest = evidence.cheapest
+        return Finding(
+            check="claim",
+            severity=Severity.BLOCKER,
+            summary='"From" promises the lowest price, and this is not it.',
+            detail=(
+                (f"The cheapest product in your catalogue is {cheapest:.2f}. " if cheapest else "")
+                + "An exact price match would have passed this: the figure is a real price, "
+                "it is just not the lowest one, which is what the word claims."
+            ),
+            quote=claim.text,
+            where=claim.where,
+        )
+
+    if claim.kind == "scope":
+        if evidence.everything_reduced():
+            return None
+        return Finding(
+            check="claim",
+            severity=Severity.BLOCKER,
+            summary="The email says everything is reduced, and not everything is.",
+            detail=(
+                f"{evidence.on_sale} of {evidence.stocked} products in your catalogue are "
+                "reduced. Either narrow the sentence to what is actually on offer, or "
+                "say which range it applies to."
             ),
             quote=claim.text,
             where=claim.where,
