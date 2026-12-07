@@ -108,7 +108,7 @@
       "release": "R1",
       "phase": "1.8",
       "state": "partial",
-      "works": "Composes each email from a library of responsive blocks, inspired by a shared reference library; produces a design plan that the Copywriting Agent fills. The pipeline is built and unit-tested; the end-to-end run across three briefs has not passed yet."
+      "works": "Composes each email from a library of responsive blocks, inspired by a shared reference library; produces a design plan that the Copywriting Agent fills. A real brief on a real brand now runs end to end through the deployed service — twelve sections from six references, the shop's own sale prices struck through, a call to action resolved to the shop's own collection page. The evaluation across seven brands and four brief types has not been run yet, and the visual QA loop is the next checkpoint."
     },
     {
       "id": "M12",
@@ -252,16 +252,16 @@
       {
         "id": "CP3",
         "title": "Composer: brief to design plan to EmailSpec",
-        "state": "building",
-        "date": "",
-        "note": "Brief, then six reference designs re-ranked for difference from each other and shown as pictures, then a design plan saying what each section is for and which reference it took its idea from, then copy written into the slots the plan declared. A design more than three quarters the same shape as any one reference is sent back."
+        "state": "done",
+        "date": "2026-12-07",
+        "note": "Brief, then six reference designs re-ranked for difference from each other and shown as pictures, then a design plan saying what each section is for and which reference it took its idea from, then copy written into the slots the plan declared. A design more than three quarters the same shape as any one reference is sent back. Proven on a real brand: a Norwegian sale brief produced a twelve-section email from six references in about two minutes, with the real prices struck through and no render warnings."
       },
       {
         "id": "CP3.1",
         "title": "Composer wired into the render endpoint",
-        "state": "building",
-        "date": "",
-        "note": "Rendering a draft now designs it. The plan is stored on the render and the email's provenance — which reference inspired which section — is shown beside it. Falls back to the three fixed layouts when the model is unavailable."
+        "state": "done",
+        "date": "2026-12-07",
+        "note": "Rendering a draft now designs it. The plan is stored on the render and the email's provenance — which reference inspired which section — is shown beside it. Falls back to the three fixed layouts when the model is unavailable. Run end to end against the live deployment, twice."
       },
       {
         "id": "CP4",
@@ -343,6 +343,14 @@
     ]
   },
   "changelog": [
+    {
+      "date": "2026-12-07",
+      "note": "A product's price now has structure behind it. What a thing used to cost was only ever a sentence in its description, so the renderer's struck-through “was” price had never once been filled; it is a field now, read from the variant whose price is shown. Colourways are grouped, so eight colours of one sheet set are one entry in an email rather than eight, with the colours kept for a design that wants a colour strip. And the shop's own collections are read, so an email about “all our sheets” sends a reader to the shop's sheets page instead of to one product of twelve."
+    },
+    {
+      "date": "2026-12-07",
+      "note": "The first real end-to-end email on a real brand: a Norwegian sale brief, written and designed and rendered in about two minutes, twelve sections drawn from six reference designs, the shop's actual prices (280 kr, from 560 kr) struck through, and no render warnings. Two gaps it exposed are fixed: a call to action for a group of products now resolves to the shop's own collection page, and a price now says which currency it is in."
+    },
     {
       "date": "2026-12-07",
       "note": "Every brand now has a language and a currency of its own, read off its own shop — from the platform's own setting where it states one, from the structured data or the page's language where it does not, and from the currency its catalogue is priced in as a last resort. Nothing is guessed: a brand whose shop says nothing keeps an empty field, because a wrong currency is worse than a missing one."
