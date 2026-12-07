@@ -47,7 +47,7 @@ from sendox_api.models import (
 )
 from sendox_api.services import (
     brand_context,
-    brand_profile,
+    brand_resolver,
     generation,
     personalisation,
     product_lookup,
@@ -110,24 +110,19 @@ def retrieval_query(brief: Brief, context: dict[str, Any]) -> str:
     return " ".join(part for part in parts if part).strip()[:1000]
 
 
-def product_block(session: Session, brief: Brief, language: str | None = None) -> str:
-    """The catalogue facts the agent may state, straight from Shopify's data."""
-    query = select(Product).order_by(Product.title)
-    products = list(session.scalars(query))
-    if not products:
+def product_block(context: brand_resolver.Context) -> str:
+    """The catalogue facts the agent may state, straight from Shopify's data.
+
+    The products are the resolver's, so the design agent is shown the same
+    ones in the same order. Choosing them here as well is how the copy came
+    to name a product the design had never seen.
+    """
+    chosen = list(context.products)
+    if not chosen:
         return (
             "# Products\n\nNone imported. Do not name a product, a price or a "
             "link: there is nothing here to be right about."
         )
-
-    # Named products first, then the ones closest to what the brief says.
-    # The rest used to be the first dozen alphabetically, so a brief about
-    # eyeshadow was handed whatever the shop sells beginning with "A".
-    named = [p for p in products if p.title in set(brief.product_titles)]
-    rest = product_lookup.most_relevant(
-        [p for p in products if p not in named], brief.goal, MAX_PRODUCTS, language
-    )
-    chosen = (named + rest)[:MAX_PRODUCTS]
 
     lines = [
         "# Products, from the store's own catalogue",
@@ -145,8 +140,8 @@ def product_block(session: Session, brief: Brief, language: str | None = None) -
             lines.append(f"  {product.description[:400].strip()}")
         if product.handle:
             lines.append(f"  Link: {product.handle}")
-    if len(products) > len(chosen):
-        lines += ["", f"({len(chosen)} of {len(products)} products shown.)"]
+    if context.catalogue_size > len(chosen):
+        lines += ["", f"({len(chosen)} of {context.catalogue_size} products shown.)"]
     return "\n".join(lines)
 
 
@@ -204,24 +199,30 @@ async def write(
     # The products the brief is about, looked up on the shop before anything
     # is written. Without this the agent can only be right about whichever
     # sixty products the shop happened to list first.
-    brand_locale = brand_profile.resolve_locale(session, tenant_id)
+    context = brand_resolver.resolve(
+        session, tenant_id, focus=brief.goal, named=brief.product_titles, limit=MAX_PRODUCTS
+    )
     looked_up = await product_lookup.ensure_for_brief(
-        session, tenant_id, brief.goal, brand_locale.language_tag
+        session, tenant_id, brief.goal, context.language
     )
     if looked_up:
         brief.product_titles = list(dict.fromkeys([*brief.product_titles, *looked_up[:6]]))
+        # The catalogue just changed, so what the agent should be shown has too.
+        context = brand_resolver.resolve(
+            session, tenant_id, focus=brief.goal, named=brief.product_titles, limit=MAX_PRODUCTS
+        )
+    brand_resolver.handed_to(context, AGENT)
 
-    context = brand_context.compose(session, tenant_id)
-    query = retrieval_query(brief, context)
+    query = retrieval_query(brief, context.brand)
     retrieved = await retrieval.retrieve(settings, tenant_id, query)
 
     tenant = session.get(Tenant, tenant_id)
     assembled = prompt_assembly.assemble(
         prompts.get("email.copy"),
-        brand_context=brand_context.as_prompt_block(context),
+        brand_context=brand_context.as_prompt_block(context.brand),
         retrieved=retrieved,
         brief=brief.as_prompt_block(),
-        product_context=product_block(session, brief, brand_locale.language_tag),
+        product_context=product_block(context),
         audience_context=audience_block(session),
         tokens=personalisation.as_prompt_block(),
         schema=prompts.EMAIL_COPY_SCHEMA,

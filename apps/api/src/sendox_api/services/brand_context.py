@@ -139,7 +139,6 @@ def compose(session: Session, tenant_id: uuid.UUID) -> dict[str, Any]:
         sourced = _sourced(value, resolved.sources.get(key, LOCALE))
         if sourced is not None:
             fields[key] = sourced
-    context["meta"]["locale"] = resolved.as_dict()
 
     # Rules the agent must obey rather than consider. Only the merchant sets
     # these: an inferred prohibition is a guess, and a guess about what a brand
@@ -159,6 +158,9 @@ def compose(session: Session, tenant_id: uuid.UUID) -> dict[str, Any]:
         else ["no analysis has been generated"],
         "contradictions": derived.get("contradictions") or [],
         "evidence": derived.get("evidence") or {},
+        # The whole locale, including the signals that lost, so the Brand
+        # screen can show a disagreement between the theme and the platform.
+        "locale": resolved.as_dict(),
     }
     return context
 

@@ -57,7 +57,7 @@ from sendox_api.models import (
 from sendox_api.services import (
     assets,
     brand_context,
-    brand_profile,
+    brand_resolver,
     email_layouts,
     email_styling,
     generation,
@@ -155,21 +155,19 @@ def _focus(message: Message) -> str:
     )
 
 
-def catalogue_block(session: Session, focus: str = "", language: str | None = None) -> str:
+def catalogue_block(context: brand_resolver.Context) -> str:
     """The products the agent may put in blocks, with what a block needs.
 
     Image presence is stated. A product with no image is a poor choice for a
     layout built around one, and the agent cannot see that unless it is told.
-    """
-    # The products closest to what this email is about, not the first dozen
-    # alphabetically. A design can only place a product it is shown, so a
-    # list that leaves out the product the copy names produces an email about
-    # it with no picture of it.
-    from sendox_api.services import product_lookup
 
-    everything = list(session.scalars(select(Product).order_by(Product.title)))
-    products = product_lookup.most_relevant(everything, focus, MAX_PRODUCTS, language)
-    total = len(everything)
+    The list is the resolver's, which is the same list the copy was written
+    from and has the products the copy named at the front. A design can only
+    place a product it is shown, so a list that leaves out the product the
+    copy names produces an email about it with no picture of it.
+    """
+    products = list(context.products)
+    total = context.catalogue_size
     if not products:
         return (
             "# Catalogue\n\nEmpty. No products have been imported, so choose a "
@@ -387,6 +385,18 @@ async def choose_layout(
     if not claude.is_configured(settings):
         return fallback_layout(message, product_count), None
 
+    # The same context the copy was written from, with the products the copy
+    # named pinned to the front, so the two agents cannot be looking at
+    # different catalogues.
+    context = brand_resolver.resolve(
+        session,
+        tenant_id,
+        focus=_focus(message),
+        named=named_products(message),
+        limit=MAX_PRODUCTS,
+    )
+    brand_resolver.handed_to(context, AGENT)
+
     assembled = prompt_assembly.assemble(
         prompts.get("email.layout"),
         brand_context="",
@@ -399,9 +409,7 @@ async def choose_layout(
         # not broken.
         library=_library_block(settings),
         layouts=email_layouts.as_prompt_block(),
-        product_context=catalogue_block(
-            session, _focus(message), brand_profile.resolve_locale(session, tenant_id).language_tag
-        ),
+        product_context=catalogue_block(context),
         copy=copy_as_prompt_block(copy, message),
         schema=prompts.EMAIL_LAYOUT_SCHEMA,
     )
@@ -677,6 +685,15 @@ async def render_composed(
     from sendox_api.design import composer, derive
     from sendox_api.design import renderer as block_renderer
 
+    context = brand_resolver.resolve(
+        session,
+        tenant_id,
+        focus=_focus(message),
+        named=named_products(message),
+        limit=MAX_PRODUCTS,
+    )
+    brand_resolver.handed_to(context, composer.AGENT)
+
     kit = derive.load(session, tenant_id)
     titles, resolved = _catalogue_for_composer(session)
 
@@ -697,10 +714,8 @@ async def render_composed(
         message.goal or "",
         kit,
         library_rows=library_rows,
-        brand_context=brand_context.as_prompt_block(brand_context.compose(session, tenant_id)),
-        product_context=catalogue_block(
-            session, _focus(message), brand_profile.resolve_locale(session, tenant_id).language_tag
-        ),
+        brand_context=brand_context.as_prompt_block(context.brand),
+        product_context=catalogue_block(context),
         product_ids=titles,
         images=images,
         asset_pool=pool,

@@ -1,0 +1,201 @@
+"""One brand context, resolved once, handed to every agent that writes.
+
+Until now each agent assembled its own. The copywriter composed the brand
+context, resolved the locale and ranked the catalogue; the design agent did all
+three again, from the same tables, with a different focus string and no
+guarantee of the same answer. Two consequences, and the second is the one a
+merchant sees:
+
+**They could disagree.** The copy ranked products by the brief; the design
+ranked them by the brief plus whatever the copy had cited, and took the top
+twelve. A product the copy named could fall outside the design's twelve — so
+the email talked about a sheet set and showed a duvet cover, because the agent
+placing the pictures was never shown the product the agent writing the words
+had chosen. Here the named products are pinned to the front of one list that
+both agents read.
+
+**Nobody could see what either was given.** When an email came out wrong there
+was no record of what the agents knew — only the prompts, which are long, and
+the tables, which have moved on since. `handed_to` writes one line per agent
+naming the locale it used, which brand fields it had and where each came from,
+and which products in which order. That line is the first thing to read when
+an email is wrong, and it is what makes "the agent made it up" separable from
+"the agent was never told".
+
+This resolves facts only. Retrieval stays with the copywriter: it needs a
+model, it can fail, and a failure there is not the same event as a brand
+having no colours.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from sendox_api.models import Product
+from sendox_api.services import brand_context, brand_profile, locale, product_lookup
+
+log = structlog.get_logger(__name__)
+
+# How many products an agent is shown. The prompt has room for about a dozen,
+# and the same dozen for both agents is the point of this module.
+SHOWN = 12
+
+
+@dataclass(frozen=True)
+class Handover:
+    """What one agent was given, in a form a human can read back.
+
+    Deliberately not the prompt. The prompt is the rendering; this is the
+    decision — which products, which locale, which brand fields and from
+    where — and it is short enough to put in a log line and compare between
+    two runs of the same brief.
+    """
+
+    agent: str
+    tenant: str
+    focus: str
+    language: str | None
+    currency: str | None
+    locale_sources: dict[str, str]
+    # Brand field -> where its value came from (merchant, analysis, …).
+    brand_sources: dict[str, str]
+    # Titles in the order the agent sees them. Named first.
+    products: list[str]
+    named: list[str]
+    catalogue_size: int
+    # Brand facts that are absent. An agent cannot be blamed for not using a
+    # colour it was never given, and a run of empty emails usually traces to
+    # here rather than to the model.
+    missing: list[str]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "agent": self.agent,
+            "tenant": self.tenant,
+            "focus": self.focus[:200],
+            "language": self.language,
+            "currency": self.currency,
+            "locale_sources": self.locale_sources,
+            "brand_sources": self.brand_sources,
+            "products": self.products,
+            "named": self.named,
+            "catalogue_size": self.catalogue_size,
+            "missing": self.missing,
+        }
+
+
+@dataclass(frozen=True)
+class Context:
+    """The facts about one brand, for one email, as both agents see them."""
+
+    tenant_id: uuid.UUID
+    where: locale.Locale
+    brand: dict[str, Any]
+    # What this email is about, as the caller knows it.
+    focus: str
+    # Products the copy has already committed to, pinned to the front.
+    named: tuple[str, ...]
+    products: tuple[Product, ...]
+    catalogue_size: int
+    handovers: list[Handover] = field(default_factory=list)
+
+    @property
+    def language(self) -> str | None:
+        """The language tag to drive matching with, region dropped."""
+        return self.where.language_tag
+
+    @property
+    def titles(self) -> list[str]:
+        return [product.title for product in self.products]
+
+    def missing(self) -> list[str]:
+        """The brand facts that are not there, named rather than implied."""
+        absent = [name for name in _EXPECTED if not self.brand.get("fields", {}).get(name)]
+        if not self.where.currency:
+            absent.append("currency")
+        if not self.where.language:
+            absent.append("language")
+        if not self.products:
+            absent.append("products")
+        return absent
+
+
+# The fields an email is hard to write without, as `brand_context.compose`
+# names them. Absence is reported, never filled in: a guessed audience reads
+# worse than no audience at all.
+_EXPECTED = ("what_you_sell", "audience", "tone")
+
+
+def resolve(
+    session: Session,
+    tenant_id: uuid.UUID,
+    *,
+    focus: str = "",
+    named: Sequence[str] = (),
+    limit: int = SHOWN,
+) -> Context:
+    """Everything known about this brand that both agents need.
+
+    `named` are the products the email has already committed to — the titles
+    the copy cited. They are pinned to the front rather than left to out-score
+    the rest, because a product the copy names and the design cannot see
+    produces an email about one thing showing another.
+    """
+    where = brand_profile.resolve_locale(session, tenant_id)
+    brand = brand_context.compose(session, tenant_id)
+
+    everything = list(session.scalars(select(Product).order_by(Product.title)))
+    wanted = set(named)
+    pinned = [product for product in everything if product.title in wanted]
+    rest = product_lookup.most_relevant(
+        [product for product in everything if product.title not in wanted],
+        focus,
+        limit,
+        where.language_tag,
+    )
+
+    return Context(
+        tenant_id=tenant_id,
+        where=where,
+        brand=brand,
+        focus=focus,
+        named=tuple(named),
+        products=tuple((pinned + rest)[:limit]),
+        catalogue_size=len(everything),
+    )
+
+
+def handed_to(context: Context, agent: str) -> Handover:
+    """Record what this agent is about to be given, and log it.
+
+    Called at the point the context becomes a prompt, so the record is of what
+    was actually used and not of what was available.
+    """
+    sources = {
+        name: str(value.get("source", ""))
+        for name, value in (context.brand.get("fields") or {}).items()
+        if isinstance(value, dict)
+    }
+    handover = Handover(
+        agent=agent,
+        tenant=str(context.tenant_id),
+        focus=context.focus,
+        language=context.where.language,
+        currency=context.where.currency,
+        locale_sources=dict(context.where.sources),
+        brand_sources=sources,
+        products=context.titles,
+        named=list(context.named),
+        catalogue_size=context.catalogue_size,
+        missing=context.missing(),
+    )
+    context.handovers.append(handover)
+    log.info("context.handed_to", **handover.as_dict())
+    return handover
