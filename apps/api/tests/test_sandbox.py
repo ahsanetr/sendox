@@ -166,9 +166,9 @@ def test_a_product_with_no_usable_price_is_not_guessed_at() -> None:
 
 
 def test_description_html_becomes_readable_text() -> None:
-    assert public_brand._plain(product()["body_html"]) == "Three-layer shell with taped seams."
-    assert public_brand._plain("") is None
-    assert public_brand._plain(None) is None
+    assert public_brand.plain_text(product()["body_html"]) == "Three-layer shell with taped seams."
+    assert public_brand.plain_text("") is None
+    assert public_brand.plain_text(None) is None
 
 
 def test_an_empty_catalogue_is_a_note_not_an_exception() -> None:

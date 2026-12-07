@@ -741,3 +741,34 @@ def test_a_draft_with_no_render_says_so_rather_than_serving_nothing(
         headers=owner.auth,
     )
     assert response.status_code == 404
+
+
+def test_a_reduced_product_renders_its_old_price_struck_through() -> None:
+    """The block library has had a `compare_at` slot and a struck-through
+    `was` colour since it was written, and nothing ever filled them: the only
+    record of a reduction was a sentence in the description, which a block
+    cannot strike through. So no email this system rendered had ever shown a
+    sale price as a sale price.
+    """
+    from sendox_api.design import blocks
+    from sendox_api.design import renderer as block_renderer
+    from sendox_api.design.kit import BrandKit
+
+    kit = BrandKit(name="A Brand")
+    reduced = block_renderer.Product(
+        title="Formsydd laken",
+        url="https://shop.example/products/laken",
+        image_url=None,
+        price="499.00 NOK",
+        compare_at="699.00 NOK",
+    )
+    full = block_renderer.Product(
+        title="Ullteppe",
+        url="https://shop.example/products/ullteppe",
+        image_url=None,
+        price="899.00 NOK",
+    )
+
+    assert "line-through" in blocks._price(kit, reduced)
+    assert "699.00" in blocks._price(kit, reduced)
+    assert "line-through" not in blocks._price(kit, full)

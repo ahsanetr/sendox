@@ -14,11 +14,16 @@ from typing import Any
 
 import structlog
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from sendox_api.clients.shopify import ShopifyClient, ShopifyProtectedDataError
+from sendox_api.clients.shopify import (
+    ShopifyClient,
+    ShopifyError,
+    ShopifyProtectedDataError,
+)
 from sendox_api.models import ConsentState, Contact, Event, EventType, Product
-from sendox_api.services import product_images
+from sendox_api.services import catalogue, product_images, public_brand
 
 log = structlog.get_logger(__name__)
 
@@ -29,6 +34,9 @@ class SyncReport:
     orders: int = 0
     products: int = 0
     abandoned_checkouts: int = 0
+    collections: int = 0
+    # How many product rows were grouped as colourways of something.
+    families: int = 0
     skipped: list[str] = field(default_factory=list)
     # Collections the store would not hand over, with the reason. Kept separate
     # from `skipped`, which is about individual records we chose not to keep.
@@ -40,6 +48,8 @@ class SyncReport:
             "orders": self.orders,
             "products": self.products,
             "abandoned_checkouts": self.abandoned_checkouts,
+            "collections": self.collections,
+            "families": self.families,
             "skipped": self.skipped[:20],
             "skipped_total": len(self.skipped),
             "unavailable": self.unavailable,
@@ -148,6 +158,13 @@ def record_event(
 
 
 def upsert_product(session: Session, tenant_id: uuid.UUID, raw: dict[str, Any]) -> Product:
+    """One product from the Admin API, with its variants as structure.
+
+    The Admin API's product shape is the public feed's with more fields, so
+    the variant reading is shared: one place decides what a price, a
+    compare-at and an option value are, and the two ingest paths cannot
+    disagree about a product's price.
+    """
     shopify_id = str(raw.get("id"))
     product = session.execute(
         select(Product).where(
@@ -168,13 +185,99 @@ def upsert_product(session: Session, tenant_id: uuid.UUID, raw: dict[str, Any]) 
     product.product_type = raw.get("product_type") or None
     product.vendor = raw.get("vendor") or None
     product.status = raw.get("status") or None
-    product.price = float(variants[0].get("price") or 0) if variants else None
+    parsed = catalogue.read_variants(raw)
+    from_price, was_price, on_sale = catalogue.pricing(parsed)
+    # The cheapest variant, not the first. A store that lists its largest size
+    # first had its dearest price on the card and called it the product's.
+    product.price = (
+        from_price
+        if from_price is not None
+        else (float(variants[0].get("price") or 0) if variants else None)
+    )
+    product.compare_at_price = was_price
+    product.on_sale = on_sale
+    product.variants = [variant.as_dict() for variant in parsed]
+    product.options = catalogue.read_options(raw, parsed)
     product.image_url = product_images.square(
         (images[0].get("src") if images else None) or ((raw.get("image") or {}).get("src"))
     )
     product.media = product_images.all_media(raw)
     product.tags = [t.strip() for t in str(raw.get("tags") or "").split(",") if t.strip()]
     return product
+
+
+def _language_of(session: Session, tenant_id: uuid.UUID) -> str | None:
+    """The brand's language, for deciding which option means colour.
+
+    Read here rather than passed in because the caller is a sync job with no
+    opinion about language, and reading it wrongly costs a swatch strip.
+    """
+    from sendox_api.services import brand_profile
+
+    try:
+        return brand_profile.resolve_locale(session, tenant_id).language_tag
+    except SQLAlchemyError:
+        # A workspace with no brand profile yet still has a catalogue worth
+        # importing, and the families fall back to what the titles say.
+        return None
+
+
+async def import_collections(client: ShopifyClient, session: Session, tenant_id: uuid.UUID) -> int:
+    """The store's collections and their membership.
+
+    Shopify keeps two kinds and they are listed separately: `custom_collections`
+    are hand-built, `smart_collections` are rule-based. Both are collections to
+    a customer, and an email that links to "all our sheets" does not care which
+    kind it is.
+
+    Membership comes from `collects.json`, which is the join table Shopify
+    exposes — one request per collection, and a collection whose membership
+    cannot be read is still worth storing for its address and its name.
+    """
+    written = 0
+    for path, key in (
+        ("custom_collections.json", "custom_collections"),
+        ("smart_collections.json", "smart_collections"),
+    ):
+        async for group in client.paginate(path, key):
+            shopify_id = str(group.get("id") or "")
+            if not shopify_id:
+                continue
+            handle = str(group.get("handle") or "").strip() or None
+            ids: list[str] = []
+            try:
+                async for collect in client.paginate(
+                    "collects.json", "collects", collection_id=shopify_id
+                ):
+                    product_id = str(collect.get("product_id") or "")
+                    if product_id:
+                        ids.append(product_id)
+            except ShopifyError as exc:
+                log.info(
+                    "shopify_sync.collection_membership_unavailable",
+                    collection=shopify_id,
+                    error=str(exc)[:200],
+                )
+
+            image = group.get("image")
+            catalogue.upsert_collection(
+                session,
+                tenant_id,
+                shopify_id=shopify_id,
+                title=str(group.get("title") or "").strip(),
+                handle=handle,
+                url=(f"https://{client.shop_domain}/collections/{handle}" if handle else None),
+                description=public_brand.plain_text(group.get("body_html"), 600),
+                image_url=(
+                    str(image.get("src")) if isinstance(image, dict) and image.get("src") else None
+                ),
+                product_ids=ids,
+                product_count=len(ids),
+            )
+            written += 1
+    session.flush()
+    log.info("shopify_sync.collections_stored", tenant=str(tenant_id), collections=written)
+    return written
 
 
 async def import_store(
@@ -204,6 +307,23 @@ async def import_store(
                 break
     except ShopifyProtectedDataError as exc:  # pragma: no cover - not gated today
         report.unavailable["products"] = str(exc)
+
+    # The shop's own groupings, so "an email for all our sheets" has the
+    # shop's sheets page to send a customer to rather than the first of
+    # twelve product links.
+    try:
+        report.collections = await import_collections(client, session, tenant_id)
+    except ShopifyError as exc:
+        report.unavailable["collections"] = str(exc)
+
+    # Which rows are colourways of one thing. Over the whole catalogue at
+    # once, because it is a fact about the rows repeating and cannot be read
+    # from any single one.
+    session.flush()
+    report.families = catalogue.assign_families(
+        list(session.scalars(select(Product).where(Product.tenant_id == tenant_id))),
+        _language_of(session, tenant_id),
+    )
 
     # Customers next: orders and checkouts attach to them.
     try:

@@ -57,6 +57,7 @@ from sendox_api.models import (
 from sendox_api.services import (
     assets,
     brand_context,
+    brand_profile,
     brand_resolver,
     email_layouts,
     email_styling,
@@ -166,7 +167,10 @@ def catalogue_block(context: brand_resolver.Context) -> str:
     place a product it is shown, so a list that leaves out the product the
     copy names produces an email about it with no picture of it.
     """
-    products = list(context.products)
+    # One row per family. Eight colourways of one sheet set were eight
+    # entries here, and a product grid built from them showed the same
+    # pillowcase eight times.
+    products = context.leads or list(context.products)
     total = context.catalogue_size
     if not products:
         return (
@@ -174,20 +178,49 @@ def catalogue_block(context: brand_resolver.Context) -> str:
             "layout with no product blocks and return an empty product list."
         )
 
+    colours = context.colours_of
+    money = context.where.currency
     lines = ["# Catalogue", "", "Use these titles exactly as written.", ""]
     for product in products:
-        price = _price_of(product)
+        price = _price_of(product, money)
         image = "has an image" if product.image_url else "**no image**"
-        lines.append(f"- {product.title} · {price} · {image}")
+        notes = [product.title, price, image]
+        if product.on_sale and product.compare_at_price:
+            # Stated so a design can choose a layout that has somewhere to put
+            # it. The figure itself is resolved at render, never written here.
+            notes.append("**reduced** — was " + _amount(product.compare_at_price, product, money))
+        available = colours.get(product.title) or []
+        if len(available) > 1:
+            notes.append(f"{len(available)} colours: {', '.join(available[:6])}")
+        lines.append("- " + " · ".join(notes))
     if total > len(products):
         lines += ["", f"({len(products)} of {total} products shown.)"]
+    if context.collection and context.collection.url:
+        lines += [
+            "",
+            f"This email is about the shop's own **{context.collection.title}** page, "
+            "which holds "
+            f"{context.collection.product_count} products. A call to action for the whole "
+            "group should go there rather than to one product.",
+        ]
     return "\n".join(lines)
 
 
-def _price_of(product: Product) -> str:
+def _amount(value: float, product: Product, fallback: str | None = None) -> str:
+    return f"{value:.2f} {product.currency or fallback or ''}".strip()
+
+
+def _price_of(product: Product, fallback: str | None = None) -> str:
+    """A price with the currency it is in, which is not always on the row.
+
+    The public catalogue feed carries no currency, so every product read from
+    one stored null and a price rendered as a bare "345.00" — a number with no
+    idea what it is. `fallback` is the brand's own currency, which is a fact
+    about the shop and not about the row.
+    """
     if product.price is None:
         return "price not set"
-    return f"{product.price:.2f} {product.currency or ''}".strip()
+    return f"{product.price:.2f} {product.currency or fallback or ''}".strip()
 
 
 def blocks_for(session: Session, titles: list[str], limit: int) -> tuple[list[ProductBlock], str]:
@@ -595,7 +628,9 @@ def _composed_warnings(result: Any, text: str) -> list[str]:
     return warnings
 
 
-def _catalogue_for_composer(session: Session) -> tuple[dict[str, str], dict[str, Any]]:
+def _catalogue_for_composer(
+    session: Session, tenant_id: uuid.UUID
+) -> tuple[dict[str, str], dict[str, Any]]:
     """Titles to ids for the design, and ids to products for the render.
 
     The split is the rule the whole design system rests on: the agent names a
@@ -606,11 +641,22 @@ def _catalogue_for_composer(session: Session) -> tuple[dict[str, str], dict[str,
     photograph the brand has rather than the one square card image a product
     row carries.
     """
+    from sendox_api.design import derive
     from sendox_api.design import renderer as block_renderer
 
     titles: dict[str, str] = {}
     resolved: dict[str, Any] = {}
-    for product in session.scalars(select(Product).order_by(Product.title)):
+    rows = list(session.scalars(select(Product).order_by(Product.title)))
+    kit = derive.load(session, tenant_id)
+    money = brand_profile.resolve_locale(session, tenant_id).currency
+    # Family to its rows, so a card can offer the colours of the thing it
+    # shows. Built once over the whole catalogue rather than per product.
+    siblings: dict[str, list[Product]] = {}
+    for row in rows:
+        if row.family_key:
+            siblings.setdefault(row.family_key, []).append(row)
+
+    for product in rows:
         key = product.shopify_product_id
         if not key:
             continue
@@ -619,9 +665,41 @@ def _catalogue_for_composer(session: Session) -> tuple[dict[str, str], dict[str,
             title=product.title,
             url=product.handle or "",
             image_url=product.image_url,
-            price=_price_of(product),
+            price=_price_of(product, money),
+            # What it used to cost, as a figure the block strikes through. The
+            # slot has existed since the block library was written and nothing
+            # has ever filled it, so no sale price this system rendered has
+            # ever looked like one.
+            compare_at=(
+                _amount(product.compare_at_price, product, money)
+                if product.on_sale and product.compare_at_price
+                else ""
+            ),
+            swatches=_swatches_for(product, siblings.get(product.family_key or "", []), kit),
         )
     return titles, resolved
+
+
+def _swatches_for(product: Product, family: list[Product], kit: Any) -> list[tuple[str, str]]:
+    """The colourways of this product as (hex, url) pairs, for colour dots.
+
+    Only colours the brand kit has a hex for: a dot whose colour we had to
+    guess is a dot that misrepresents a product, and a missing dot costs
+    nothing. The kit's `swatch_map` is the only place the mapping can live —
+    Shopify gives a variant a colour name and never a hex.
+    """
+    out: list[tuple[str, str]] = []
+    for row in family:
+        name = (row.family_variant or "").strip()
+        if not name:
+            continue
+        hex_value = kit.swatch(name) if hasattr(kit, "swatch") else None
+        if not hex_value:
+            continue
+        pair = (hex_value, row.handle or product.handle or "")
+        if pair not in out:
+            out.append(pair)
+    return out
 
 
 # Blocks that set type over a photograph. Anywhere else an image is just an
@@ -695,7 +773,7 @@ async def render_composed(
     brand_resolver.handed_to(context, composer.AGENT)
 
     kit = derive.load(session, tenant_id)
-    titles, resolved = _catalogue_for_composer(session)
+    titles, resolved = _catalogue_for_composer(session, tenant_id)
 
     # The pictures come from the asset pool, not from product rows. A
     # product row holds one square-cropped card image; the pool holds every

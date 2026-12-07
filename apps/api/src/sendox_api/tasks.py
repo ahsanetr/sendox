@@ -674,8 +674,23 @@ def run_sandbox_pipeline(self: Any, tenant_id: str) -> dict[str, Any]:
         with tenant_session(settings, tenant) as session:
             catalogue = await public_brand.fetch_catalogue(url)
             if catalogue.products:
-                public_brand.store_products(session, tenant, url, catalogue)
+                # The language decides which option name means colour, and
+                # therefore which rows are colourways of one thing. It is
+                # whatever a previous crawl recorded; the first crawl of a
+                # shop groups by what its titles say, and the next one — once
+                # the identity stage below has read the locale — regroups.
+                language = brand_profile.resolve_locale(session, tenant).language_tag
+                public_brand.store_products(session, tenant, url, catalogue, language=language)
                 done.append("catalogue")
+
+        # 1b. The shop's own groupings, so an email about "all our sheets" has
+        #     the shop's sheets page to send a customer to. One request plus
+        #     one per collection, a second apart.
+        with tenant_session(settings, tenant) as session:
+            groups = await public_brand.fetch_collections(url)
+            if groups:
+                public_brand.store_collections(session, tenant, groups)
+                done.append(f"{len(groups)} collections")
 
         # 2. The brand's own writing. Rate-limited inside the crawler, because
         #    this is somebody's shop and a crawl must never be why a customer

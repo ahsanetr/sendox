@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 
 from sendox_api.config import Settings
 from sendox_api.db import get_sessionmaker, tenant_session
-from sendox_api.models import BrandProfile, Product
+from sendox_api.models import BrandProfile, Collection, Product
 from sendox_api.services import brand_context, brand_resolver, copywriter, designer
 from tests.helpers import first_workspace, register_and_verify
 
@@ -276,3 +276,151 @@ def test_the_composed_context_carries_the_whole_locale(
     assert found["language"] == "nb"
     assert found["currency"] == "NOK"
     assert found["sources"]["language"] == brand_context.MERCHANT
+
+
+# ------------------------------------------- one entry per thing, not per row
+
+
+def _colourways(settings: Settings, tenant: uuid.UUID) -> None:
+    """Eight rows that are one sheet set, and two that are not."""
+    with tenant_session(settings, tenant) as session:
+        for index, colour in enumerate(
+            ["Isblå", "Mokka", "Morell", "Oliven", "Salvie", "Sollys", "Syrin", "Havre"]
+        ):
+            session.add(
+                Product(
+                    tenant_id=tenant,
+                    shopify_product_id=f"20{index}",
+                    title=f"Formsydd laken - {colour}",
+                    product_type="Laken",
+                    price=499.0 + index,
+                    currency="NOK",
+                    compare_at_price=699.0 if index == 2 else None,
+                    on_sale=index == 2,
+                    options={"Farge": [colour]},
+                    variants=[{"id": f"v{index}", "options": {"Farge": colour}}],
+                )
+            )
+        for index, title in enumerate(["Ullteppe", "Pute i dun"]):
+            session.add(
+                Product(
+                    tenant_id=tenant,
+                    shopify_product_id=f"30{index}",
+                    title=title,
+                    price=899.0,
+                    currency="NOK",
+                )
+            )
+        session.commit()
+    with tenant_session(settings, tenant) as session:
+        from sendox_api.services import catalogue
+
+        rows = list(session.scalars(sqlalchemy.select(Product)))
+        catalogue.assign_families(rows, "nb")
+        session.commit()
+
+
+def test_one_entry_per_family_rather_than_one_per_row(
+    client: TestClient, settings: Settings
+) -> None:
+    """Eight colourways of one sheet set were eight of the twelve slots, and
+    the email showed the same pillowcase eight times."""
+    tenant, _ = _workspace(client)
+    _shop(settings, tenant)
+    _colourways(settings, tenant)
+
+    with tenant_session(settings, tenant) as session:
+        context = brand_resolver.resolve(session, tenant, focus="salget på laken")
+
+    leads = [product.title for product in context.leads]
+
+    assert len([title for title in leads if title.startswith("Formsydd laken")]) == 1
+    assert len(context.titles) > len(leads), "the rows are still there"
+
+
+def test_the_colours_are_available_to_the_design_rather_than_discarded(
+    client: TestClient, settings: Settings
+) -> None:
+    """A swatch strip needs them. Dropping the siblings would mean the only
+    way to show eight colours was eight cards."""
+    tenant, _ = _workspace(client)
+    _shop(settings, tenant)
+    _colourways(settings, tenant)
+
+    with tenant_session(settings, tenant) as session:
+        context = brand_resolver.resolve(session, tenant, focus="laken")
+
+    lead = next(p for p in context.leads if p.title.startswith("Formsydd laken"))
+
+    assert len(context.colours_of[lead.title]) == 8
+    assert "Isblå" in context.colours_of[lead.title]
+
+
+def test_the_family_leads_with_the_colour_that_is_reduced(
+    client: TestClient, settings: Settings
+) -> None:
+    tenant, _ = _workspace(client)
+    _shop(settings, tenant)
+    _colourways(settings, tenant)
+
+    with tenant_session(settings, tenant) as session:
+        context = brand_resolver.resolve(session, tenant, focus="salget på laken")
+
+    lead = next(p for p in context.leads if p.title.startswith("Formsydd laken"))
+
+    assert lead.on_sale is True
+    assert lead.compare_at_price == 699.0
+
+
+def test_the_handover_records_the_families_and_the_collection(
+    client: TestClient, settings: Settings
+) -> None:
+    tenant, _ = _workspace(client)
+    _shop(settings, tenant)
+    _colourways(settings, tenant)
+    with tenant_session(settings, tenant) as session:
+        session.add(
+            Collection(
+                tenant_id=tenant,
+                shopify_collection_id="c1",
+                title="Laken",
+                handle="laken",
+                url="https://shop.example/collections/laken",
+                product_ids=[f"20{i}" for i in range(8)],
+                product_count=8,
+            )
+        )
+        session.commit()
+
+    with tenant_session(settings, tenant) as session:
+        context = brand_resolver.resolve(session, tenant, focus="salget på laken")
+        handover = brand_resolver.handed_to(context, "copywriter")
+
+    assert context.collection is not None
+    assert handover.collection == "https://shop.example/collections/laken"
+    laken = next(f for f in handover.families if f["lead"].startswith("Formsydd laken"))
+    assert len(laken["colours"]) == 8
+
+
+def test_an_email_about_no_collection_points_at_none(
+    client: TestClient, settings: Settings
+) -> None:
+    tenant, _ = _workspace(client)
+    _shop(settings, tenant)
+    with tenant_session(settings, tenant) as session:
+        session.add(
+            Collection(
+                tenant_id=tenant,
+                shopify_collection_id="c2",
+                title="Håndklær",
+                url="https://shop.example/collections/handklaer",
+                product_ids=["999"],
+                product_count=1,
+            )
+        )
+        session.commit()
+
+    with tenant_session(settings, tenant) as session:
+        context = brand_resolver.resolve(session, tenant, focus="en melding om leveringstid")
+
+    assert context.collection is None

@@ -117,7 +117,9 @@ def product_block(context: brand_resolver.Context) -> str:
     ones in the same order. Choosing them here as well is how the copy came
     to name a product the design had never seen.
     """
-    chosen = list(context.products)
+    # One row per family, like the design agent sees. The copy naming eight
+    # colourways of one sheet set reads as eight products and is one.
+    chosen = context.leads or list(context.products)
     if not chosen:
         return (
             "# Products\n\nNone imported. Do not name a product, a price or a "
@@ -132,6 +134,13 @@ def product_block(context: brand_resolver.Context) -> str:
     ]
     for product in chosen:
         price = f"{product.price:.2f} {product.currency or ''}".strip() if product.price else "—"
+        if product.on_sale and product.compare_at_price:
+            # The one place a reduction was ever recorded was a sentence glued
+            # to the description. It is a figure now, so the saving can be
+            # stated exactly or not at all.
+            was = f"{product.compare_at_price:.2f} {product.currency or ''}".strip()
+            saving = product.saving
+            price = f"{price} (was {was}" + (f", {round(saving * 100)}% off)" if saving else ")")
         lines.append(
             f"- **{product.title}** · {price}"
             + (f" · {product.product_type}" if product.product_type else "")
@@ -142,6 +151,24 @@ def product_block(context: brand_resolver.Context) -> str:
             lines.append(f"  Link: {product.handle}")
     if context.catalogue_size > len(chosen):
         lines += ["", f"({len(chosen)} of {context.catalogue_size} products shown.)"]
+
+    colours = context.colours_of
+    stated = [
+        f"- **{title}** comes in {len(names)} colours: {', '.join(names)}"
+        for title, names in colours.items()
+        if len(names) > 1
+    ]
+    if stated:
+        lines += ["", "These are facts too, and may be stated:", *stated]
+
+    if context.collection and context.collection.url:
+        lines += [
+            "",
+            f"The shop groups these on its own **{context.collection.title}** page "
+            f"({context.collection.product_count} products). "
+            "A call to action for the whole group belongs there; its address is resolved "
+            "at render, so name it rather than writing a URL.",
+        ]
     return "\n".join(lines)
 
 
@@ -203,7 +230,7 @@ async def write(
         session, tenant_id, focus=brief.goal, named=brief.product_titles, limit=MAX_PRODUCTS
     )
     looked_up = await product_lookup.ensure_for_brief(
-        session, tenant_id, brief.goal, context.language
+        session, tenant_id, brief.goal, context.language, context.where.currency
     )
     if looked_up:
         brief.product_titles = list(dict.fromkeys([*brief.product_titles, *looked_up[:6]]))

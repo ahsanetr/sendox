@@ -38,11 +38,12 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from sendox_api.models import Product
+from sendox_api.models import Collection, Product
 from sendox_api.services import (
     assets,
     brand_context,
     brand_profile,
+    catalogue,
     image_pool,
     locale,
     product_lookup,
@@ -81,6 +82,10 @@ class Handover:
     # colour it was never given, and a run of empty emails usually traces to
     # here rather than to the model.
     missing: list[str]
+    # One line per family: the row shown and the colourways behind it.
+    families: list[dict[str, Any]]
+    # The shop's own page this email points at, if any.
+    collection: str | None
     # Which pictures were offered, which could carry a headline, and what was
     # left out. An email with the wrong photograph in it is usually an email
     # that was never offered the right one.
@@ -99,6 +104,8 @@ class Handover:
             "named": self.named,
             "catalogue_size": self.catalogue_size,
             "missing": self.missing,
+            "families": self.families,
+            "collection": self.collection,
             "pictures": self.pictures,
         }
 
@@ -116,6 +123,13 @@ class Context:
     named: tuple[str, ...]
     products: tuple[Product, ...]
     catalogue_size: int
+    # The products grouped as a customer sees them: eight colourways of one
+    # sheet set are one entry here and eight rows in `products`.
+    families: tuple[catalogue.Family, ...] = ()
+    # The shop's own page for what this email is about, where there is one.
+    # An email for "all our sheets" should send a customer to the sheets
+    # page, not to the first of twelve product links.
+    collection: Collection | None = None
     # The brand's pictures, ranked for this email. Both agents get the same
     # ones: the copy should know whether there is a photograph of what it is
     # about, and the design can only place a picture it is offered.
@@ -130,6 +144,22 @@ class Context:
     @property
     def titles(self) -> list[str]:
         return [product.title for product in self.products]
+
+    @property
+    def leads(self) -> list[Product]:
+        """One row per family: what the agent is offered by default.
+
+        A brief about bed linen used to be handed twelve rows that were one
+        sheet set in twelve colours, and the email showed the same pillowcase
+        twelve times. The colours are not lost — they are on the family, for a
+        design that wants a swatch strip.
+        """
+        return [family.lead for family in self.families]
+
+    @property
+    def colours_of(self) -> dict[str, list[str]]:
+        """Lead product title to the colourways available in it."""
+        return {family.lead.title: family.colours for family in self.families if family.colours}
 
     def missing(self) -> list[str]:
         """The brand facts that are not there, named rather than implied."""
@@ -180,6 +210,16 @@ def resolve(
     )
 
     shown = (pinned + rest)[:limit]
+    grouped = catalogue.families(shown)
+    # The collection this email is about, from the brief's own words and from
+    # how much of what it shows is inside each one. Nothing, where it is about
+    # no collection: a call to action pointing at a page the email is not
+    # about reads as a mistake rather than as a choice.
+    collections = list(session.scalars(select(Collection)))
+    group = catalogue.best_collection(
+        collections, focus, language=where.language_tag, products=shown
+    )
+
     pictures = image_pool.rank(
         assets.usable(session, tenant_id),
         focus=focus,
@@ -196,6 +236,8 @@ def resolve(
         named=tuple(named),
         products=tuple(shown),
         catalogue_size=len(everything),
+        families=tuple(grouped),
+        collection=group,
         images=pictures,
     )
 
@@ -223,6 +265,8 @@ def handed_to(context: Context, agent: str) -> Handover:
         named=list(context.named),
         catalogue_size=context.catalogue_size,
         missing=context.missing(),
+        families=[family.as_dict() for family in context.families],
+        collection=(context.collection.url if context.collection else None),
         pictures=image_pool.describe(context.images),
     )
     context.handovers.append(handover)

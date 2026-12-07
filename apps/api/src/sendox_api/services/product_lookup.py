@@ -305,7 +305,11 @@ def _tags(item: dict[str, Any]) -> list[str]:
 
 
 async def ensure_for_brief(
-    session: Session, tenant_id: uuid.UUID, goal: str, language: str | None = None
+    session: Session,
+    tenant_id: uuid.UUID,
+    goal: str,
+    language: str | None = None,
+    currency: str | None = None,
 ) -> list[str]:
     """Add the products a brief is about to the catalogue. Returns their titles.
 
@@ -337,12 +341,19 @@ async def ensure_for_brief(
         )
         return []
 
-    public_brand.store_products(session, tenant_id, origin, Catalogue(products=items))
+    public_brand.store_products(
+        session,
+        tenant_id,
+        origin,
+        Catalogue(products=items),
+        language=language,
+        currency=currency,
+    )
     titles = [str(item["title"]).strip()[:500] for item in items]
     log.info(
         "product_lookup.added",
         tenant=str(tenant_id),
-        subject=subject_of(goal),
+        subject=subject_of(goal, language),
         products=len(titles),
         on_sale=sum(1 for item in items if on_sale(item)),
     )

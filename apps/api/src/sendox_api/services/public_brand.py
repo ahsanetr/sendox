@@ -26,6 +26,7 @@ brand, not to people who agreed to hear from us.
 import asyncio
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
@@ -57,9 +58,36 @@ USER_AGENT = (
 
 CATALOGUE_PATH = "/products.json"
 
+# The other list Shopify serves to anyone: the shop's own groupings, which is
+# where "an email for all our sheets" should send a customer.
+COLLECTIONS_PATH = "/collections.json"
+
+# How many collections to read membership for. Each one is a request, so this
+# is bandwidth taken from somebody's shop: the largest few are the ones a
+# brief is likely to be about, and a shop with forty collections does not
+# need forty requests to answer "all our sheets".
+COLLECTION_LIMIT = 12
+
+# One request a second to somebody else's shop, as everywhere else here.
+PACE = 1.0
+
 
 class CannotIngest(RuntimeError):
     """The URL is unusable, or the shop did not give us anything to work with."""
+
+
+@dataclass(frozen=True)
+class PublicCollection:
+    """One of the shop's own groupings, as its public endpoints state it."""
+
+    id: str
+    title: str
+    handle: str
+    url: str
+    product_ids: list[str] = field(default_factory=list)
+    description: str | None = None
+    image_url: str | None = None
+    product_count: int = 0
 
 
 @dataclass
@@ -69,6 +97,10 @@ class Catalogue:
     products: list[dict[str, object]] = field(default_factory=list)
     currency: str = ""
     note: str = ""
+    # The shop's own groupings, with the ids of the products in each. Empty on
+    # a shop that publishes none, which is not an error: an email then has
+    # products to link to and no collection, which is what it had before.
+    collections: list[PublicCollection] = field(default_factory=list)
 
     def __len__(self) -> int:
         return len(self.products)
@@ -181,6 +213,110 @@ async def fetch_catalogue(url: str, *, limit: int = PRODUCT_LIMIT) -> Catalogue:
     return Catalogue(products=[p for p in raw if isinstance(p, dict)], currency="")
 
 
+async def fetch_collections(
+    url: str, *, limit: int = COLLECTION_LIMIT, pace: float = PACE
+) -> list[PublicCollection]:
+    """The shop's own groupings, and which products are in each.
+
+    `/collections.json` lists them; `/collections/<handle>/products.json`
+    says what is inside. That is one request plus one per collection, so the
+    list is cut to the largest few and the requests are a second apart — a
+    brief is about a big collection ("all our sheets"), never about the one
+    with two things in it.
+
+    Never raises. A shop with no collections is a shop whose emails link to
+    products, which is what every email did before this existed.
+    """
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    found: list[PublicCollection] = []
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=True) as client:
+            listing = await client.get(f"{url}{COLLECTIONS_PATH}?limit=250", headers=headers)
+            if listing.status_code != 200:
+                return []
+            payload = listing.json()
+            raw = payload.get("collections") if isinstance(payload, dict) else None
+            if not isinstance(raw, list):
+                return []
+
+            groups = [item for item in raw if isinstance(item, dict) and item.get("handle")]
+            # Biggest first: `products_count` is what the shop says it holds.
+            groups.sort(key=lambda item: -_count_of(item))
+
+            for index, group in enumerate(groups[:limit]):
+                if index:
+                    await asyncio.sleep(pace)
+                handle = str(group.get("handle"))
+                members = await client.get(
+                    f"{url}/collections/{handle}/products.json?limit=250", headers=headers
+                )
+                ids: list[str] = []
+                if members.status_code == 200:
+                    body = members.json()
+                    items = body.get("products") if isinstance(body, dict) else None
+                    ids = [
+                        str(item.get("id"))
+                        for item in (items or [])
+                        if isinstance(item, dict) and item.get("id")
+                    ]
+                image = group.get("image")
+                found.append(
+                    PublicCollection(
+                        id=str(group.get("id") or handle),
+                        title=str(group.get("title") or "").strip(),
+                        handle=handle,
+                        url=f"{url}/collections/{handle}",
+                        product_ids=ids,
+                        description=plain_text(group.get("body_html"), 600),
+                        image_url=(
+                            str(image.get("src"))
+                            if isinstance(image, dict) and image.get("src")
+                            else None
+                        ),
+                        product_count=_count_of(group) or len(ids),
+                    )
+                )
+    except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+        log.info("public_brand.collections_failed", url=url, error=str(exc)[:200])
+        return found
+    return found
+
+
+def _count_of(group: dict[str, object]) -> int:
+    try:
+        return int(str(group.get("products_count") or 0))
+    except ValueError:
+        return 0
+
+
+def store_collections(
+    session: Session, tenant_id: uuid.UUID, groups: Sequence[PublicCollection]
+) -> int:
+    """Write the shop's groupings, replacing what each one holds."""
+    from sendox_api.services import catalogue as catalogue_store
+
+    written = 0
+    for group in groups:
+        if not group.title:
+            continue
+        catalogue_store.upsert_collection(
+            session,
+            tenant_id,
+            shopify_id=group.id,
+            title=group.title,
+            handle=group.handle or None,
+            url=group.url or None,
+            description=group.description,
+            image_url=group.image_url,
+            product_ids=group.product_ids,
+            product_count=group.product_count,
+        )
+        written += 1
+    session.flush()
+    log.info("public_brand.collections_stored", tenant=str(tenant_id), collections=written)
+    return written
+
+
 def _first_variant_price(product: dict[str, object]) -> tuple[float | None, str]:
     variants = product.get("variants")
     if not isinstance(variants, list):
@@ -227,7 +363,7 @@ def sale_note(product: dict[str, object]) -> str:
 
 def _description(product: dict[str, object]) -> str | None:
     note = sale_note(product)
-    body = _plain(product.get("body_html"))
+    body = plain_text(product.get("body_html"))
     return " ".join(part for part in (note, body) if part) or None
 
 
@@ -241,7 +377,7 @@ def _first_image(product: dict[str, object]) -> str | None:
     return None
 
 
-def _plain(html: object, limit: int = 2000) -> str | None:
+def plain_text(html: object, limit: int = 2000) -> str | None:
     if not isinstance(html, str) or not html.strip():
         return None
     text = re.sub(r"<[^>]+>", " ", html)
@@ -249,14 +385,32 @@ def _plain(html: object, limit: int = 2000) -> str | None:
     return re.sub(r"\s+", " ", text).strip()[:limit] or None
 
 
-def store_products(session: Session, tenant_id: uuid.UUID, url: str, catalogue: Catalogue) -> int:
+def store_products(
+    session: Session,
+    tenant_id: uuid.UUID,
+    url: str,
+    catalogue: Catalogue,
+    *,
+    language: str | None = None,
+    currency: str | None = None,
+) -> int:
     """Write the catalogue into this workspace. Idempotent on the shop's id.
 
     Reuses the `products` table rather than inventing a parallel one, because
     the Design Agent and the claim checker both read it and neither should
     need to know where a product came from. `shopify_product_id` carries the
     public id, which is the same identifier the connected path stores.
+
+    `language` is the brand's, and decides which option name means colour —
+    "Farge" on a Norwegian shop — when the rows are grouped into families.
+
+    `currency` is the brand's too, and is used where the feed states none.
+    The public feed does not carry one: all 60 of Bosant's products stored a
+    null currency, so every price in an email would have rendered as a bare
+    "345.00" — a number with no idea what it is.
     """
+    from sendox_api.services import catalogue as catalogue_store
+
     existing = {
         row.shopify_product_id: row
         for row in session.scalars(select(Product).where(Product.tenant_id == tenant_id))
@@ -269,8 +423,21 @@ def store_products(session: Session, tenant_id: uuid.UUID, url: str, catalogue: 
         if not public_id or not title:
             continue
 
-        price, currency = _first_variant_price(item)
+        price, feed_currency = _first_variant_price(item)
         handle = str(item.get("handle") or "").strip() or None
+
+        # The variants, as structure rather than as a sentence. A block can
+        # strike through a figure; it cannot strike through prose.
+        variants = catalogue_store.read_variants(item)
+        options = catalogue_store.read_options(item, variants)
+        from_price, was_price, on_sale = catalogue_store.pricing(variants)
+        # The variants' own price wins where they have one: `_first_variant_price`
+        # takes the first variant, which on a shop that lists its largest size
+        # first is the dearest one.
+        price = from_price if from_price is not None else price
+        # The shop's own currency where the feed omits it, which is always on
+        # `/products.json`. A price is not a number.
+        money = str(item.get("currency") or "") or feed_currency or currency or ""
 
         # A product we already have is updated rather than skipped. Skipping
         # made a re-crawl a no-op, which is wrong on its own terms — a price
@@ -285,9 +452,13 @@ def store_products(session: Session, tenant_id: uuid.UUID, url: str, catalogue: 
             row.description = _description(item)
             row.product_type = str(item.get("product_type") or "").strip() or None
             row.price = price
-            row.currency = currency or None
+            row.currency = money or None
             row.image_url = product_images.square(_first_image(item))
             row.media = product_images.all_media(item)
+            row.variants = [variant.as_dict() for variant in variants]
+            row.options = options
+            row.compare_at_price = was_price
+            row.on_sale = on_sale
             written += 1
             continue
 
@@ -302,22 +473,49 @@ def store_products(session: Session, tenant_id: uuid.UUID, url: str, catalogue: 
                 vendor=(str(item.get("vendor") or "").strip() or None),
                 status="active",
                 price=price,
-                currency=currency or None,
+                currency=money or None,
                 image_url=product_images.square(_first_image(item)),
                 media=product_images.all_media(item),
                 tags=[t.strip() for t in str(item.get("tags") or "").split(",") if t.strip()],
+                variants=[variant.as_dict() for variant in variants],
+                options=options,
+                compare_at_price=was_price,
+                on_sale=on_sale,
             )
         )
         written += 1
 
     session.flush()
-    log.info("public_brand.catalogue_stored", tenant=str(tenant_id), products=written)
+    # Which rows are colourways of one thing, worked out over the whole
+    # catalogue at once: it cannot be known from a single row, because it is
+    # a fact about the rows repeating.
+    grouped = catalogue_store.assign_families(
+        list(session.scalars(select(Product).where(Product.tenant_id == tenant_id))), language
+    )
+    session.flush()
+    log.info(
+        "public_brand.catalogue_stored",
+        tenant=str(tenant_id),
+        products=written,
+        in_families=grouped,
+    )
     return written
 
 
-def ingest_catalogue(session: Session, tenant_id: uuid.UUID, url: str) -> tuple[int, str]:
+def ingest_catalogue(
+    session: Session,
+    tenant_id: uuid.UUID,
+    url: str,
+    *,
+    language: str | None = None,
+    currency: str | None = None,
+) -> tuple[int, str]:
     """Fetch and store in one call, for a caller that is not already async."""
     catalogue = asyncio.run(fetch_catalogue(url))
     if not catalogue.products:
         return 0, catalogue.note or "no products found"
-    return store_products(session, tenant_id, url, catalogue), ""
+    written = store_products(
+        session, tenant_id, url, catalogue, language=language, currency=currency
+    )
+    store_collections(session, tenant_id, asyncio.run(fetch_collections(url)))
+    return written, ""

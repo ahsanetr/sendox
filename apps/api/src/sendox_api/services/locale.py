@@ -572,6 +572,39 @@ VOCABULARY: dict[str, Vocabulary] = {
 VOCABULARY["no"] = VOCABULARY["nb"]
 VOCABULARY["nn"] = VOCABULARY["nb"]
 
+# What a shop calls its colour option. Shopify lets the merchant name their
+# own options, so the only way to know which option is the colour is to know
+# the word for it — and the word is a property of the language, like every
+# other entry in this file. Nothing here names a brand, and a shop that calls
+# it something else simply has no colour option as far as we are concerned,
+# which is better than guessing that its first option is one.
+COLOUR_OPTIONS: dict[str, tuple[str, ...]] = {
+    "en": ("color", "colour", "shade", "finish"),
+    "nb": ("farge", "fargevalg", "color", "colour"),
+    "sv": ("färg", "fargval", "color", "colour"),
+    "da": ("farve", "color", "colour"),
+}
+COLOUR_OPTIONS["no"] = COLOUR_OPTIONS["nb"]
+COLOUR_OPTIONS["nn"] = COLOUR_OPTIONS["nb"]
+
+ALL_COLOUR_OPTIONS: tuple[str, ...] = tuple(
+    sorted({word for words in COLOUR_OPTIONS.values() for word in words})
+)
+
+
+def colour_option_names(language: str | None = None) -> tuple[str, ...]:
+    """The words that mean "colour" as an option name, for one language.
+
+    Every language's at once where it is unknown: reading a Norwegian shop's
+    "Farge" as the colour option is right whatever language we think it is in,
+    and the cost of being wrong is a swatch strip we do not offer.
+    """
+    tag = (language or "").split("-")[0].lower()
+    if tag in COLOUR_OPTIONS:
+        return COLOUR_OPTIONS[tag]
+    return ALL_COLOUR_OPTIONS
+
+
 DEFAULT_LANGUAGE = "en"
 
 
@@ -784,6 +817,7 @@ __all__ = [
     "Currency",
     "Locale",
     "Vocabulary",
+    "colour_option_names",
     "detect",
     "every_vocabulary",
     "merge",
