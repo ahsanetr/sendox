@@ -384,6 +384,31 @@ def store_derived(
     return url
 
 
+def servable(settings: Settings, origin: str) -> str:
+    """Why an image we make here could not be served from `origin`, if so.
+
+    A file written to local disk is served by *this* process, and the origin
+    an email is built against is whatever `TRACKING_BASE_URL` says — which on
+    a laptop pointed at the deployed API is a different machine entirely. The
+    URL then looks perfect and 404s.
+
+    Found by looking: a darkened hero written locally and addressed to the
+    deployed host rendered as a black band with the headline squeezed into
+    its top third, and the design critic — correctly — scored the hero zero
+    for a storage mistake. A derived image that cannot be served is worse
+    than no derived image, so the caller skips the derivation instead.
+    """
+    if asset_store.configured(settings):
+        return ""
+    host = urlparse(origin).hostname or ""
+    if host in ("localhost", "127.0.0.1", "0.0.0.0", "", "host.docker.internal"):
+        return ""
+    return (
+        f"images are stored on local disk here, so {origin} cannot serve them; "
+        "set the asset bucket or point TRACKING_BASE_URL at this process"
+    )
+
+
 def settings_dir(settings: Settings) -> Path:
     """Where derived images — darkened heroes — are written."""
     directory = Path(settings.assets_dir)
@@ -560,6 +585,11 @@ async def darkened_url(
         return None
 
     name = f"{asset.sha256[:24]}-{wanted}.jpg"
+    unservable = servable(settings, origin)
+    if unservable:
+        log.info("assets.darkening_skipped", url=asset.url, reason=unservable)
+        return None
+
     asset.darkened_url = store_derived(
         settings, asset.tenant_id, name, shaded, origin, content_type="image/jpeg"
     )

@@ -536,6 +536,36 @@ A slot whose block field is a list — the lines of a numbered band, for
 example — takes a list of strings as its value instead of one string."""
 
 
+EMAIL_REVIEW_V1 = PromptTemplate(
+    id="email.review",
+    version=1,
+    purpose="Look at the rendered email and score it against one rubric (M11 CP4)",
+    system=(
+        "You are a design critic. You are shown a marketing email as it "
+        "actually renders — photographed at 600px and then at 375px — and you "
+        "score it against a rubric.\n"
+        "\n"
+        "Judge what you can see. Everything a browser can measure exactly is "
+        "given to you already: the height, any horizontal overflow, the "
+        "vertical gaps, which buttons wrap, how far each photograph is being "
+        "stretched. Do not restate those as findings and do not guess at "
+        "numbers — use them.\n"
+        "\n"
+        "Be hard. A 2 means a designer would ship it as it is. Most first "
+        "attempts are not a 2.\n"
+        "\n"
+        "Hard rules:\n"
+        "- Score every criterion, 0, 1 or 2.\n"
+        "- A finding only for a criterion you scored 0 or 1, and one sentence "
+        "each, naming which band it is about.\n"
+        "- Never suggest a change that invents a fact: no discounts, no "
+        "deadlines, no products. You are judging the design.\n"
+        "- Return JSON only."
+    ),
+    body=("{brand_context}\n\n{brief}\n\n{measured}\n\n{schema}"),
+)
+
+
 LIBRARY: dict[str, PromptTemplate] = {
     EMAIL_BRIEF_V1.id: EMAIL_BRIEF_V1,
     EMAIL_CLAIMS_V1.id: EMAIL_CLAIMS_V1,
@@ -543,6 +573,7 @@ LIBRARY: dict[str, PromptTemplate] = {
     EMAIL_DESIGN_V1.id: EMAIL_DESIGN_V1,
     EMAIL_FILL_V1.id: EMAIL_FILL_V1,
     EMAIL_LAYOUT_V2.id: EMAIL_LAYOUT_V2,
+    EMAIL_REVIEW_V1.id: EMAIL_REVIEW_V1,
 }
 
 

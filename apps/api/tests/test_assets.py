@@ -272,3 +272,38 @@ def test_the_designer_is_told_what_each_kind_of_picture_is_for() -> None:
 
     assert "product shot — for a product block, not behind a headline" in block
     assert "an email with none is the wrong design" in block
+
+
+def test_a_derived_image_nothing_can_serve_is_not_made() -> None:
+    """A file written to local disk is served by this process. Addressed to a
+    different host — a laptop pointed at the deployed API — the URL looks
+    perfect and 404s.
+
+    This is not hypothetical: a darkened hero stored locally and addressed to
+    the deployed host rendered as a black band with the headline squeezed
+    into its top third, and the design critic scored the hero zero for what
+    was a storage mistake.
+    """
+    from sendox_api.config import Settings
+    from sendox_api.services import assets
+
+    local = Settings(
+        assets_s3_bucket="", assets_aws_access_key_id="", assets_aws_secret_access_key=""
+    )
+
+    assert assets.servable(local, "http://localhost:8000") == ""
+    assert "cannot serve them" in assets.servable(local, "https://api.example.com")
+
+
+def test_with_a_bucket_configured_any_origin_can_serve_them() -> None:
+    """S3 objects carry their own origin, so the email's origin is irrelevant."""
+    from sendox_api.config import Settings
+    from sendox_api.services import assets
+
+    remote = Settings(
+        assets_s3_bucket="sendox-assets",
+        assets_aws_access_key_id="x",
+        assets_aws_secret_access_key="y",
+    )
+
+    assert assets.servable(remote, "https://api.example.com") == ""

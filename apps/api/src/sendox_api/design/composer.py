@@ -949,6 +949,7 @@ async def compose(
     images: dict[str, str] | None = None,
     asset_pool: list[Any] | None = None,
     destinations: dict[str, str] | None = None,
+    critique: str = "",
     requested_by: uuid.UUID | None = None,
     title: str = "",
     preview: str = "",
@@ -995,7 +996,11 @@ async def compose(
     # here is what was wrong, try again knowing it — and separate loops for
     # each one multiply into minutes of model time for no extra correction.
     rejected: list[str] = []
-    correction = ""
+    # A critic looked at the last attempt and said what was wrong with it.
+    # It enters the same channel as a rejected plan, because it is the same
+    # kind of information — here is what was wrong, design it again knowing
+    # that — and the designer needs no new vocabulary to read it.
+    correction = critique
     design_plan: DesignPlan | None = None
     spec: EmailSpec | None = None
     existing: PromptLog | None = None

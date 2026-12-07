@@ -304,3 +304,29 @@ def test_brief_noise_is_language_specific() -> None:
 
     assert {"lag", "en", "på", "for"} <= nb.stopwords
     assert "laken" not in nb.stopwords
+
+
+# ------------------------------------------------- writing a price their way
+
+
+def test_a_price_is_written_the_way_the_market_writes_it() -> None:
+    """ "280.00 NOK" beside copy that says "280 kr" reads as a foreign shop,
+    and the design critic said so three rounds running."""
+    assert locale.money(280.0, "NOK") == "280\u00a0kr"
+    assert locale.money(1299.5, "NOK") == "1\u00a0299,50\u00a0kr"
+    assert locale.money(49.99, "GBP") == "£49.99"
+    assert locale.money(50.0, "GBP") == "£50.00", "a British shop keeps its pence"
+    assert locale.money(1000.0, "JPY") == "¥1,000", "a currency with no minor unit"
+
+
+def test_an_unknown_currency_is_written_honestly_rather_than_guessed() -> None:
+    """A symbol invented for a currency is worse than an ugly price."""
+    assert locale.money(12.5, "ZWL") == "12.50 ZWL"
+    assert locale.money(12.5, None) == "12.50"
+
+
+def test_where_the_symbol_goes_is_a_property_of_the_currency() -> None:
+    assert locale.CURRENCIES["NOK"].symbol_first is False
+    assert locale.CURRENCIES["GBP"].symbol_first is True
+    assert locale.CURRENCIES["NOK"].drop_whole_decimals is True
+    assert locale.CURRENCIES["GBP"].drop_whole_decimals is False

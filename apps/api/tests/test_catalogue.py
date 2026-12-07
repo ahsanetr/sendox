@@ -344,17 +344,18 @@ def test_a_collection_with_no_address_is_not_offered() -> None:
     assert catalogue.best_collection(groups, "alt sengetøy", language="nb") is None
 
 
-def test_a_price_says_what_currency_it_is_in() -> None:
-    """The public feed carries no currency, so all 60 of a real shop's
-    products stored null and every price in an email would have rendered as a
-    bare "345.00". The brand's currency is a fact about the shop, not about
-    the row, so it fills the gap at both ends."""
+def test_a_price_says_what_currency_it_is_in_and_says_it_their_way() -> None:
+    """Two things were wrong. The public feed carries no currency, so all 60
+    of a real shop's products stored null and a price rendered as a bare
+    "345.00" — a number with no idea what it is. And the format was ours:
+    "280.00 NOK" beside copy saying "280 kr" is what the design critic
+    complained about three rounds running."""
     from sendox_api.services import designer
 
     bare = _row("Laken", price=345.0)
-    stated = _row("Teppe", price=899.0, currency="SEK")
+    stated = _row("Teppe", price=899.0, currency="GBP")
 
-    assert designer._price_of(bare, "NOK") == "345.00 NOK"
-    assert designer._price_of(stated, "NOK") == "899.00 SEK", "the row's own wins"
+    assert designer._price_of(bare, "NOK") == "345\u00a0kr"
+    assert designer._price_of(stated, "NOK") == "£899.00", "the row's own wins"
     assert designer._price_of(bare) == "345.00", "no currency anywhere is still a price"
     assert designer._price_of(_row("x"), "NOK") == "price not set"

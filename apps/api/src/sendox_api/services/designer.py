@@ -33,10 +33,13 @@ version a screen reader and a spam filter both want (FE-6).
 
 from __future__ import annotations
 
+import asyncio
 import json
+import tempfile
 import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import structlog
@@ -48,6 +51,7 @@ from sendox_api.config import Settings
 from sendox_api.db import global_session
 from sendox_api.models import (
     EmailRender,
+    EmailReview,
     LayoutChoiceSource,
     Message,
     Product,
@@ -68,6 +72,7 @@ from sendox_api.services import (
     retrieval,
     templates,
 )
+from sendox_api.services import locale as locale_reader
 from sendox_api.services.email_layouts import Copy, EmailLayout, ProductBlock
 
 log = structlog.get_logger(__name__)
@@ -208,20 +213,22 @@ def catalogue_block(context: brand_resolver.Context) -> str:
 
 
 def _amount(value: float, product: Product, fallback: str | None = None) -> str:
-    return f"{value:.2f} {product.currency or fallback or ''}".strip()
+    return locale_reader.money(value, product.currency or fallback)
 
 
 def _price_of(product: Product, fallback: str | None = None) -> str:
-    """A price with the currency it is in, which is not always on the row.
+    """A price, written the way the brand's own market writes it.
 
-    The public catalogue feed carries no currency, so every product read from
-    one stored null and a price rendered as a bare "345.00" — a number with no
-    idea what it is. `fallback` is the brand's own currency, which is a fact
-    about the shop and not about the row.
+    Two things used to be wrong with this. The public catalogue feed carries
+    no currency, so a price rendered as a bare "345.00" — a number with no
+    idea what it is; `fallback` is the brand's own, which is a fact about the
+    shop and not about the row. And the format was ours rather than theirs:
+    "280.00 NOK" beside copy that said "280 kr" is what the design critic
+    complained about three rounds running, and it was right.
     """
     if product.price is None:
         return "price not set"
-    return f"{product.price:.2f} {product.currency or fallback or ''}".strip()
+    return locale_reader.money(product.price, product.currency or fallback)
 
 
 def blocks_for(session: Session, titles: list[str], limit: int) -> tuple[list[ProductBlock], str]:
@@ -764,6 +771,120 @@ async def make_heroes_readable(
             )
 
 
+def _shot_bytes(taken: list[Any]) -> list[bytes]:
+    """The photographs themselves. Read off a thread: this is a few megabytes
+    from disk and the loop is holding an event loop open."""
+    return [Path(shot.path).read_bytes() for shot in taken]
+
+
+async def look_once(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    *,
+    number: int,
+    html: str,
+    where: Path,
+    spec: Any = None,
+    brand: str = "",
+    brief: str = "",
+    requested_by: uuid.UUID | None = None,
+) -> Any:
+    """Photograph this email once and score it. Never raises.
+
+    A round that could not run comes back with a reason on it and no scores,
+    because "nobody looked" and "looked and found nothing" must never be the
+    same value — that is the one way this step could become a rubber stamp.
+    """
+    from sendox_api.design import review, shots
+
+    this_round = review.Round(number=number)
+    reason = shots.available(settings)
+    if reason:
+        this_round.note = f"not looked at: {reason}"
+        return this_round
+
+    try:
+        taken = shots.take(settings, html, where / f"round-{number}")
+        this_round.shots = taken
+        scores, findings, log_row = await review.critique(
+            settings,
+            session,
+            tenant_id,
+            shots=taken,
+            images=await asyncio.to_thread(_shot_bytes, taken),
+            spec=spec,
+            brand=brand,
+            brief=brief,
+            requested_by=requested_by,
+        )
+        this_round.scores = scores
+        this_round.findings = findings
+        this_round.prompt_log_id = log_row.id if log_row else None
+    except (RuntimeError, ValueError, OSError) as exc:
+        this_round.note = f"could not be looked at: {str(exc)[:200]}"
+    return this_round
+
+
+async def repair_in_place(
+    settings: Settings,
+    session: Session,
+    this_round: Any,
+    *,
+    spec: Any,
+    pool: list[Any],
+) -> list[str]:
+    """The repairs that need no model: drop a band, darken a hero, swap a shot.
+
+    Returns what was done. Darkening is performed here rather than in the
+    repair itself because it fetches the image, shades it and stores the
+    copy, none of which belongs in a function that edits a spec.
+    """
+    from sendox_api.design import review
+
+    done, darken = review.repair(spec, this_round.findings, pool)
+    for index in darken:
+        section = spec.sections[index]
+        asset = next((item for item in pool if item.url == getattr(section, "image_url", "")), None)
+        if asset is None:
+            continue
+        darker = await assets.darkened_url(
+            settings,
+            session,
+            asset,
+            settings.tracking_origin.rstrip("/"),
+            str(getattr(section, "align", "bottom") or "bottom"),
+        )
+        if darker:
+            section.image_url = darker
+            done.append(f"darkened the {section.block} photograph so the type reads")
+    return done
+
+
+def _store_rounds(
+    session: Session, tenant_id: uuid.UUID, row: EmailRender, rounds: list[Any]
+) -> None:
+    """A row per round, because the sequence is the evidence."""
+    for one in rounds:
+        session.add(
+            EmailReview(
+                tenant_id=tenant_id,
+                render_id=row.id,
+                message_id=row.message_id,
+                round=one.number,
+                scores=one.scores,
+                total=one.total,
+                passed=one.passed,
+                findings=[finding.as_dict() for finding in one.findings],
+                shots=[shot.as_dict() for shot in one.shots],
+                repairs=one.repairs,
+                note=one.note,
+                prompt_log_id=getattr(one, "prompt_log_id", None),
+            )
+        )
+    session.flush()
+
+
 async def render_composed(
     settings: Settings,
     session: Session,
@@ -806,41 +927,103 @@ async def render_composed(
     with global_session(settings) as library:
         library_rows = list(templates.catalogue(library))
 
-    composition = await composer.compose(
-        settings,
-        session,
-        tenant_id,
-        message.goal or "",
-        kit,
-        library_rows=library_rows,
-        brand_context=brand_context.as_prompt_block(context.brand),
-        product_context=catalogue_block(context),
-        product_ids=titles,
-        images=images,
-        asset_pool=pool,
-        # The pages this email may send a reader to, by name. The plan names
-        # one and the address is resolved here, the same discipline as a
-        # product: a model asked for a URL invents a plausible one.
-        destinations={
-            name: url
-            for name, url in (
-                ("collection", context.collection.url if context.collection else ""),
-                ("home", kit.site_url),
-            )
-            if url
-        },
-        requested_by=requested_by,
-        title=(message.subject_variants[0] if message.subject_variants else ""),
-        preview=message.preheader,
-    )
-
-    await make_heroes_readable(settings, session, composition.spec, pool)
-
-    result = await block_renderer.render(settings, composition.spec, kit, resolved)
-    if not result.html:
-        raise composer.CannotCompose(
-            f"the design compiled to nothing: {'; '.join(result.errors[:2])}"
+    # The pages this email may send a reader to, by name. The plan names one
+    # and the address is resolved here, the same discipline as a product: a
+    # model asked for a URL invents a plausible one.
+    destinations = {
+        name: url
+        for name, url in (
+            ("collection", context.collection.url if context.collection else ""),
+            ("home", kit.site_url),
         )
+        if url
+    }
+
+    # Design it, look at it, design it again from what was found. At most
+    # `review.MAX_ROUNDS` passes, and it stops the moment a round passes:
+    # each round is a composition, a browser and a critique, and a loop that
+    # argues with itself until it is happy is spending a merchant's money to
+    # do it.
+    from sendox_api.design import review
+
+    where = Path(tempfile.mkdtemp(prefix="sendox-review-"))
+    rounds: list[Any] = []
+    critique = ""
+    composition = None
+    result = None
+    # The best round, not the last one. Each round is a fresh design from the
+    # critique, and a fresh design can be worse: on the laken brief the three
+    # rounds scored 10, 13 and 11, and keeping the last would have shipped
+    # the 11 and reported an improvement that had been thrown away.
+    best: tuple[int, Any, Any] | None = None
+    for attempt in range(1, review.MAX_ROUNDS + 1):
+        composition = await composer.compose(
+            settings,
+            session,
+            tenant_id,
+            message.goal or "",
+            kit,
+            library_rows=library_rows,
+            brand_context=brand_context.as_prompt_block(context.brand),
+            product_context=catalogue_block(context),
+            product_ids=titles,
+            images=images,
+            asset_pool=pool,
+            destinations=destinations,
+            critique=critique,
+            requested_by=requested_by,
+            title=(message.subject_variants[0] if message.subject_variants else ""),
+            preview=message.preheader,
+        )
+
+        await make_heroes_readable(settings, session, composition.spec, pool)
+        result = await block_renderer.render(settings, composition.spec, kit, resolved)
+        if not result.html:
+            raise composer.CannotCompose(
+                f"the design compiled to nothing: {'; '.join(result.errors[:2])}"
+            )
+
+        this_round = await look_once(
+            settings,
+            session,
+            tenant_id,
+            number=attempt,
+            html=result.html,
+            where=where,
+            spec=composition.spec,
+            brand=brand_context.as_prompt_block(context.brand)[:2000],
+            brief=message.goal or "",
+            requested_by=requested_by,
+        )
+        rounds.append(this_round)
+        if best is None or this_round.total > best[0]:
+            best = (this_round.total, composition, result)
+
+        if this_round.passed or not this_round.scores or attempt == review.MAX_ROUNDS:
+            # Passed, or there was no browser to look with, or out of rounds.
+            break
+
+        # The repairs that need no model first — they are certain, and a
+        # redesign might lose what was already working.
+        done = await repair_in_place(
+            settings, session, this_round, spec=composition.spec, pool=pool
+        )
+        if done:
+            this_round.repairs = done
+            rebuilt = await block_renderer.render(settings, composition.spec, kit, resolved)
+            if rebuilt.html:
+                result = rebuilt
+                # The repaired build is what was scored from here on, so it is
+                # what this round's score belongs to.
+                best = (this_round.total, composition, result)
+        critique = review.notes_for_next_round(this_round.findings)
+        if not critique and not done:
+            this_round.note = "nothing to act on: no repairs and no notes"
+            break
+
+    if best is not None:
+        _, composition, result = best
+    assert composition is not None and result is not None
     text = block_renderer.plain_text(composition.spec, kit)
 
     next_version = (
@@ -879,6 +1062,11 @@ async def render_composed(
     session.add(row)
     session.flush()
 
+    # Every round, including one that says there was no browser to look with.
+    # Nothing upstream of here has ever seen the email, and an unlooked-at
+    # email must not read as one that passed.
+    _store_rounds(session, tenant_id, row, rounds)
+
     log.info(
         "designer.composed",
         tenant=str(tenant_id),
@@ -888,6 +1076,9 @@ async def render_composed(
         closest=composition.closest,
         similarity=composition.similarity,
         attempts=composition.attempts,
+        rounds=len(rounds),
+        scored=[one.total for one in rounds],
+        passed=rounds[-1].passed if rounds else False,
         html_bytes=row.html_bytes,
     )
     return row

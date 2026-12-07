@@ -26,7 +26,16 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PgUUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -120,3 +129,48 @@ class EmailRender(UUIDPrimaryKey, TenantScoped, Timestamps, Base):
 
     def __repr__(self) -> str:
         return f"<EmailRender {self.layout_id}@{self.layout_version} v{self.version}>"
+
+
+class EmailReview(UUIDPrimaryKey, TenantScoped, Timestamps, Base):
+    """One round of looking at a rendered email, with its photographs.
+
+    A row per round rather than a summary on the render, because the point is
+    the sequence: what the first attempt scored, what was done about it, and
+    whether it got better. A single final score cannot show an improvement,
+    and "the design agent produces better emails after a critique" is a claim
+    this project has to be able to demonstrate rather than assert.
+    """
+
+    __tablename__ = "email_reviews"
+    __table_args__ = (UniqueConstraint("render_id", "round", name="uq_email_review_render_round"),)
+
+    render_id: Mapped[uuid.UUID] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("email_renders.id", ondelete="CASCADE"), nullable=False
+    )
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), nullable=False
+    )
+    round: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    # The rubric, scored 0-2 per criterion, and their sum.
+    scores: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    passed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    # One per criterion that scored 0 or 1, with what to do about it.
+    findings: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    # What the browser measured, and where the photographs were stored.
+    shots: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    # What was actually changed before the next round, in words.
+    repairs: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    # Why there is no score, when there is none: no browser in this image, no
+    # model configured. An unphotographed email must never read as one that
+    # passed.
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    prompt_log_id: Mapped[uuid.UUID | None] = mapped_column(
+        PgUUID(as_uuid=True), ForeignKey("prompt_logs.id", ondelete="SET NULL"), nullable=True
+    )
+
+    def __repr__(self) -> str:
+        return f"<EmailReview round={self.round} total={self.total} passed={self.passed}>"

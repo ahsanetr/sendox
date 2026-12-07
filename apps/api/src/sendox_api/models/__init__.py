@@ -19,7 +19,7 @@ from sendox_api.models.contact import (
     EventType,
     Product,
 )
-from sendox_api.models.email_render import EmailRender, LayoutChoiceSource
+from sendox_api.models.email_render import EmailRender, EmailReview, LayoutChoiceSource
 from sendox_api.models.email_template import EmailTemplate
 from sendox_api.models.invitation import Invitation
 from sendox_api.models.job import Job, JobState
@@ -49,6 +49,7 @@ __all__ = [
     "Contact",
     "DomainStatus",
     "EmailRender",
+    "EmailReview",
     "EmailTemplate",
     "EmailToken",
     "Event",

@@ -72,20 +72,49 @@ class Currency:
     symbols: tuple[str, ...]
     words: tuple[str, ...] = ()
     decimals: int = 2
+    # Where the symbol goes. "£49.99" and "499 kr" are the same fact written
+    # the way each market writes it, and a price written the other way round
+    # reads as a foreign shop: the design critic flagged "280.00" against
+    # copy that said "280 kr" three rounds running.
+    symbol_first: bool = True
+    # Whether a whole amount is written without its decimals. Norwegian bed
+    # linen is "499 kr", never "499,00 kr"; a British shop writes "£49.99"
+    # and "£50.00" alike.
+    drop_whole_decimals: bool = False
 
 
 CURRENCIES: dict[str, Currency] = {
-    "NOK": Currency("NOK", ("kr",), ("kroner", "kr.", "NOK")),
-    "SEK": Currency("SEK", ("kr",), ("kronor", "kr.", "SEK")),
-    "DKK": Currency("DKK", ("kr",), ("kroner", "kr.", "DKK")),
-    "ISK": Currency("ISK", ("kr",), ("krónur", "ISK"), decimals=0),
+    # The Nordic markets write the amount first and drop the decimals on a
+    # whole price: "499 kr", not "kr 499,00".
+    "NOK": Currency(
+        "NOK",
+        ("kr",),
+        ("kroner", "kr.", "NOK"),
+        symbol_first=False,
+        drop_whole_decimals=True,
+    ),
+    "SEK": Currency(
+        "SEK",
+        ("kr",),
+        ("kronor", "kr.", "SEK"),
+        symbol_first=False,
+        drop_whole_decimals=True,
+    ),
+    "DKK": Currency(
+        "DKK",
+        ("kr",),
+        ("kroner", "kr.", "DKK"),
+        symbol_first=False,
+        drop_whole_decimals=True,
+    ),
+    "ISK": Currency("ISK", ("kr",), ("krónur", "ISK"), decimals=0, symbol_first=False),
     "EUR": Currency("EUR", ("€",), ("euro", "EUR")),
     "GBP": Currency("GBP", ("£",), ("pounds", "GBP")),
     "USD": Currency("USD", ("$", "US$"), ("dollars", "USD")),
     "CAD": Currency("CAD", ("$", "C$"), ("CAD",)),
     "AUD": Currency("AUD", ("$", "A$"), ("AUD",)),
     "CHF": Currency("CHF", ("CHF",), ("franken", "francs")),
-    "PLN": Currency("PLN", ("zł",), ("złoty", "PLN")),
+    "PLN": Currency("PLN", ("zł",), ("złoty", "PLN"), symbol_first=False, drop_whole_decimals=True),
     "JPY": Currency("JPY", ("¥",), ("yen", "JPY"), decimals=0),
     "INR": Currency("INR", ("₹",), ("rupees", "INR")),
     "SAR": Currency("SAR", ("SAR",), ("riyal",)),
@@ -766,6 +795,30 @@ def _currency_in(node: Any) -> str | None:
     return None
 
 
+def money(amount: float, currency: str | None) -> str:
+    """A price written the way the brand's own market writes it.
+
+    "499 kr" for a Norwegian shop, "£49.99" for a British one. Nothing here
+    is a guess: the symbol, where it goes and whether a whole amount keeps
+    its decimals are properties of the currency, recorded above.
+
+    An unknown currency gets the amount and the code, which is honest and
+    ugly, rather than a symbol invented for it.
+    """
+    known = CURRENCIES.get((currency or "").upper())
+    if known is None:
+        return f"{amount:.2f} {currency}".strip() if currency else f"{amount:.2f}"
+
+    whole = abs(amount - round(amount)) < 0.005
+    places = 0 if (known.drop_whole_decimals and whole) else known.decimals
+    figure = f"{amount:,.{places}f}"
+    if not known.symbol_first:
+        # Nordic markets use a space for thousands and a comma for decimals.
+        figure = figure.replace(",", "\u00a0").replace(".", ",")
+    symbol = known.symbols[0]
+    return f"{symbol}{figure}" if known.symbol_first else f"{figure}\u00a0{symbol}"
+
+
 def detect(html: str, *, catalogue_currencies: list[str] | None = None) -> Locale:
     """Read the locale off a home page, plus whatever the catalogue says.
 
@@ -857,5 +910,6 @@ __all__ = [
     "detect",
     "every_vocabulary",
     "merge",
+    "money",
     "vocabulary_for",
 ]
