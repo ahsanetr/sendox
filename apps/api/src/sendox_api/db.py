@@ -185,6 +185,36 @@ def global_session(settings: Settings) -> Iterator[Session]:
             raise
 
 
+@contextmanager
+def owner_session(settings: Settings) -> Iterator[Session]:
+    """A privileged session, for the operator-managed shared library.
+
+    `email_templates` is read-only to the application role on purpose: the
+    initial migration grants it SELECT and revokes the rest, because those
+    rows are shown to every workspace's moodboards and a compromised
+    application session must not be able to rewrite what every merchant is
+    shown.
+
+    Which left the operator routes with nowhere to write from. They used
+    `get_sessionmaker`, and that is an owner session only on a laptop — in
+    production `app_database_url` points at `sendox_app`, so uploading a
+    template would have failed with "permission denied for table
+    email_templates" the first time anybody tried it there. Found while
+    building the library importer, whose approval step writes the same table.
+
+    So this connects on the privileged URL, like Alembic and the nightly
+    dump, and is used *only* by operator paths that are already behind the
+    operator check. Never for a request on a merchant's behalf.
+    """
+    with _sessionmaker_for(settings.database_url)() as session:
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+
+
 def current_tenant(session: Session) -> UUID | None:
     """Read back the tenant context, for assertions and debugging."""
     return _read_uuid_setting(session, TENANT_SETTING)

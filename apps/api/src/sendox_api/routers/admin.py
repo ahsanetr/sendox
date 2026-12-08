@@ -19,7 +19,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 
-from sendox_api.db import get_sessionmaker, global_session
+from sendox_api.db import get_sessionmaker, global_session, owner_session
 from sendox_api.dependencies import PlatformAdmin, SettingsDep
 from sendox_api.services import admin, asset_store, templates
 
@@ -135,7 +135,7 @@ async def put_template(
     """
     del operator
     try:
-        with get_sessionmaker(settings)() as owner:
+        with owner_session(settings) as owner:
             row = templates.upsert(owner, slug, payload.model_dump())
             body = _as_dict(row)
             owner.commit()
@@ -176,7 +176,7 @@ async def reread_template(
     except templates.CannotAnalyse as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
-    with get_sessionmaker(settings)() as owner:
+    with owner_session(settings) as owner:
         row = templates.upsert(owner, slug, fields)
         body = _as_dict(row)
         owner.commit()
@@ -188,7 +188,7 @@ async def remove_template(
     slug: str, operator: PlatformAdmin, settings: SettingsDep
 ) -> dict[str, Any]:
     del operator
-    with get_sessionmaker(settings)() as owner:
+    with owner_session(settings) as owner:
         removed = templates.remove(owner, slug)
         owner.commit()
 
@@ -319,7 +319,7 @@ async def add_design(
         fields = {"name": Path(file.filename or "design").stem[:120], "kind": "reference"}
         note = f"The model could not read this design: {exc}. Describe it by hand."
 
-    with get_sessionmaker(settings)() as owner:
+    with owner_session(settings) as owner:
         slug = templates.slug_for(owner, str(fields["name"]))
         fields["image_url"] = _store_design(settings, slug, body, suffix)
         row = templates.upsert(owner, slug, fields)
@@ -364,7 +364,7 @@ async def upload_image(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="the file was empty")
 
     url = _store_design(settings, slug, body, suffix)
-    with get_sessionmaker(settings)() as owner:
+    with owner_session(settings) as owner:
         templates.upsert(owner, slug, {"image_url": url})
         owner.commit()
 

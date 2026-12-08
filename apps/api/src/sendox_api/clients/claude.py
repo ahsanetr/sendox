@@ -146,12 +146,21 @@ async def complete(
         system_blocks.append(block)
 
     try:
-        message = await client.messages.create(
+        # Streamed, not awaited whole. The composer asks for sixteen thousand
+        # tokens while looking at six screenshots, and a non-streaming request
+        # of that shape is the one that stalls: on 8 December a design call sat
+        # on an ESTABLISHED socket for seventy-five minutes with no bytes, no
+        # error and no timeout firing, because the per-request clock cannot
+        # tell a slow answer from a dead connection. A stream is read as it
+        # arrives, so a connection that stops delivering raises instead of
+        # waiting, and the SDK's own helper reassembles the message.
+        async with client.messages.stream(
             model=model or settings.anthropic_model,
             max_tokens=max_tokens,
             system=system_blocks,
             messages=[{"role": "user", "content": content}],
-        )
+        ) as stream:
+            message = await stream.get_final_message()
     except AnthropicError as exc:
         raise ClaudeCallFailed(str(exc)) from exc
 
