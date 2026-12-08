@@ -24,7 +24,7 @@ import enum
 import uuid
 from typing import Any
 
-from sqlalchemy import Boolean, Enum, ForeignKey, String, Text
+from sqlalchemy import Boolean, Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -78,6 +78,21 @@ class LibraryImport(UUIDPrimaryKey, Timestamps, Base):
     # The email as we will show it: our own screenshots, under `library/`.
     shot_wide_key: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     shot_narrow_key: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    # What the file was, before anything had read it. A queue of rows that
+    # all say "image" and "(unread)" cannot be told apart, and the first
+    # production batch was thirty-five of those.
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # A thumbnail of the upload itself, made at accept time, so a row has a
+    # face before the model has looked at it. Only for pictures: an `.eml` is
+    # not an image until it has been cleaned and photographed.
+    shot_thumb_key: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+
+    # sha256 of the raw upload. The same file submitted twice is one
+    # reference, and a double-click on an upload button should not cost two
+    # vision calls. (The first production batch had no duplicates — thirty-five
+    # distinct files — but it was one POST of 79MB, which is its own problem.)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False, default="", index=True)
+
     # Our render of the derived spec, photographed. The review card puts it
     # beside the original, which is the only way a reviewer can see what the
     # description actually captured — the comparison verdict is a sentence

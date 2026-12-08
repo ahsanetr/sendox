@@ -73,6 +73,9 @@ def _row(row: LibraryImport) -> dict[str, Any]:
         "approved_slug": row.approved_slug,
         "has_spec": bool(row.spec),
         "sections": len((row.spec or {}).get("sections") or []),
+        # What the file is, for a row nothing has read yet.
+        "size_bytes": row.size_bytes,
+        "thumb": f"/admin/library/imports/{row.id}/shot/thumb" if row.shot_thumb_key else None,
         # Served by this API, never from the bucket: these are pictures of
         # somebody's mail.
         "shot_wide": f"/admin/library/imports/{row.id}/shot/wide" if row.shot_wide_key else None,
@@ -114,7 +117,15 @@ async def upload(
                 refused.append({"why": "the file was empty"})
                 continue
             if len(data) > MAX_BYTES:
-                refused.append({"why": "the file is larger than 25MB"})
+                refused.append(
+                    {
+                        "why": (
+                            f"{len(data) / 1048576:.1f}MB is over the "
+                            f"{MAX_BYTES // 1048576}MB limit for one file"
+                        ),
+                        "code": "too_large",
+                    }
+                )
                 continue
             # The suffix is all that is taken from the name. The name itself
             # is the operator's own export, and those carry an address.
@@ -128,6 +139,9 @@ async def upload(
                     note=note,
                     uploaded_by=operator.id,
                 )
+            except library_import.AlreadyHere as exc:
+                refused.append({"why": str(exc), "code": "duplicate"})
+                continue
             except library_import.CannotProcess as exc:
                 refused.append({"why": str(exc)})
                 continue
@@ -140,6 +154,22 @@ async def upload(
         import_library_file.delay(queued["id"])
 
     return {"accepted": accepted, "refused": refused}
+
+
+@router.get("/limits", summary="What the uploader will accept")
+async def limits(operator: PlatformAdmin) -> dict[str, Any]:
+    """So the page can refuse a file before spending minutes sending it.
+
+    The first production batch was 79MB in a single request. One file at a
+    time is the fix for that; knowing the ceiling before starting is the fix
+    for the 8MB screenshot that would have been refused at the end of it.
+    """
+    del operator
+    return {
+        "max_bytes": MAX_BYTES,
+        "max_files": MAX_FILES,
+        "accepts": sorted(library_import.ALLOWED),
+    }
 
 
 @router.get("/imports", summary="The review queue")
@@ -197,7 +227,7 @@ async def shot(
     import_id: uuid.UUID, which: str, operator: PlatformAdmin, settings: SettingsDep
 ) -> Response:
     del operator
-    if which not in ("wide", "narrow", "ours"):
+    if which not in ("wide", "narrow", "ours", "thumb"):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
     with owner_session(settings) as session:
         row = session.get(LibraryImport, import_id)
@@ -206,6 +236,7 @@ async def shot(
                 "wide": row.shot_wide_key,
                 "narrow": row.shot_narrow_key,
                 "ours": row.shot_ours_key,
+                "thumb": row.shot_thumb_key,
             }[which]
             if row
             else ""

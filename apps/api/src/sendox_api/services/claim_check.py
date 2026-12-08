@@ -58,7 +58,24 @@ AGENT = "claim-checker"
 
 # Claim kinds whose truth this system holds no data about at all. Not "we
 # looked and did not find it" — there is no table to look in.
+#
+# One source can still back them, and only one: the brief. A merchant who
+# writes "30% off everything this weekend" is the authority on their own
+# offer, and the catalogue frequently cannot corroborate it — a Shopify sale
+# run through a discount code leaves `compare_at_price` untouched on every
+# product. The December evaluation blocked nine emails of eleven and
+# twenty-seven of the thirty-nine blockers were this one sentence, with the
+# figure sitting in the brief the whole time.
+#
+# The figure still has to be *theirs*. `supports` requires every number in
+# the claim to appear in the source sentence, so a brief saying "run a sale"
+# backs "our sale is on" and refuses "40% off" — which is the line between
+# quoting the merchant and inventing on their behalf.
 UNHOLDABLE = {"discount", "deadline", "stock"}
+
+# The label `gather` files the brief under, and the only label an unholdable
+# claim may be backed by.
+BRIEF = "what you asked for"
 
 # Kinds where an unsupported claim is a promise to a customer, so a blocker
 # even though a page we have not crawled might have backed it up.
@@ -487,7 +504,7 @@ class Evidence:
             if raw.strip():
                 self.sentences.append(Sentence.build(label, raw.strip()))
 
-    def supports(self, needle: str) -> str | None:
+    def supports(self, needle: str, *, only: str = "") -> str | None:
         """The source sentence that backs this claim, or nothing.
 
         Three gates, in increasing order of how often they fire.
@@ -525,6 +542,12 @@ class Evidence:
         negated = _negated(needle)
 
         for sentence in self.sentences:
+            # `only` restricts the search to one source. The discount, deadline
+            # and stock kinds use it to ask a narrower question than "is this
+            # anywhere in the brand's material": is it in what the merchant
+            # actually asked for.
+            if only and sentence.label != only:
+                continue
             if numbers and not numbers <= sentence.numbers:
                 continue
             if negated != sentence.negated:
@@ -621,9 +644,29 @@ def _recently(read_at: object) -> bool:
     return datetime.now(UTC) - when <= timedelta(days=PROMOTION_FRESH_DAYS)
 
 
-def gather(session: Session) -> Evidence:
-    """Everything the workspace holds that a claim could be true against."""
+def gather(session: Session, brief: str = "") -> Evidence:
+    """Everything the workspace holds that a claim could be true against.
+
+    `brief` is what the merchant asked for, and it is a source like any other.
+    A merchant who writes "30% off everything this weekend" has stated a fact
+    about their own shop — they are the authority on their own offer, and the
+    catalogue often cannot back it: a Shopify sale set up through a discount
+    code leaves `compare_at_price` untouched on every product.
+
+    Without this the December evaluation blocked nine emails of eleven, and
+    twenty-seven of the thirty-nine blockers were one sentence: "the email
+    states a discount that nothing here can back up". The discount was in the
+    brief in most of those. Refusing to send what the merchant asked for,
+    because we could not find their own words in their own catalogue, is the
+    wrong kind of strict.
+
+    What it does not do is let the *model* invent a figure. Only the brief's
+    own words are evidence, so "30%" is backed when the brief says 30% and
+    refused when the brief says "a sale".
+    """
     evidence = Evidence()
+    if brief.strip():
+        evidence.add("what you asked for", brief)
 
     families: dict[str, set[str]] = {}
     for product in session.scalars(select(Product)):
@@ -911,14 +954,17 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
     to the ordinary evidence check, where they belong.
     """
     if claim.kind in UNHOLDABLE:
+        if evidence.supports(claim.text, only=BRIEF):
+            return None
         return Finding(
             check="claim",
             severity=Severity.BLOCKER,
             summary=f"The email states a {claim.kind} that nothing here can back up.",
             detail=(
                 f"This system holds no {claim.kind} data at all — there is no table to "
-                "check it against. Either it is true and should come from the store, or "
-                "the agent invented it. Both are reasons not to send it."
+                "check it against, and your brief does not state it either. Say it in "
+                "the brief and it will pass; otherwise it is the agent's invention, and "
+                "that is a reason not to send it."
             ),
             quote=claim.text,
             where=claim.where,

@@ -426,17 +426,32 @@ def import_library_file(self: Any, import_id: str) -> dict[str, Any]:
     import uuid as _uuid
 
     from sendox_api.db import owner_session
+    from sendox_api.models import ImportStatus
     from sendox_api.services import library_import
 
     settings = get_settings()
-    with owner_session(settings) as session:
-        row = asyncio.run(library_import.process(settings, session, _uuid.UUID(import_id)))
-        return {
-            "import": import_id,
-            "status": row.status.value,
-            "flags": [flag.get("code") for flag in row.flags or []],
-            "failure": row.failure,
-        }
+    wanted = _uuid.UUID(import_id)
+    try:
+        with owner_session(settings) as session:
+            row = asyncio.run(library_import.process(settings, session, wanted))
+            answer = {
+                "import": import_id,
+                "status": row.status.value,
+                "flags": [flag.get("code") for flag in row.flags or []],
+                "failure": row.failure,
+            }
+    except Exception as exc:
+        # The work transaction rolled back, taking the status with it. Say so
+        # in a transaction of its own, or the row sits at `processing` for
+        # ever and the operator has nothing to read.
+        library_import.mark(
+            settings,
+            wanted,
+            ImportStatus.FAILED,
+            f"{type(exc).__name__}: {exc}",
+        )
+        raise
+    return answer
 
 
 @celery_app.task(name="sendox.read_swatch_colours", bind=True, max_retries=1)

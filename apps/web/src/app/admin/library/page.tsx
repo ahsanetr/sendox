@@ -1,18 +1,19 @@
 "use client";
 
-import { AlertTriangle, BookOpen, Check, RefreshCw, Upload, X } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { AlertTriangle, BookOpen, Check, FileText, Image as ImageIcon, RefreshCw, Upload, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   approveLibraryImport,
   getLibraryImport,
+  getLibraryLimits,
   getLibraryOverview,
   getLibraryQueue,
   libraryShotUrl,
   patchLibraryImport,
   rejectLibraryImport,
   retryLibraryImport,
-  uploadLibraryFiles,
+  uploadLibraryFile,
   type LibraryImport,
   type LibraryImportLog,
 } from "@/lib/api";
@@ -33,6 +34,35 @@ import { Button, EmptyState, Pill, Section } from "@/components/app/primitives";
  */
 
 const ACCEPT = ".eml,.png,.jpg,.jpeg,.pdf";
+
+// Three at a time. One at a time makes thirty-five files a long wait on a
+// connection that is mostly idle; all at once was the first batch — a single
+// 79MB request where one bad file fails every other.
+const AT_ONCE = 3;
+
+/** A size a person can read. */
+function readableSize(bytes: number): string {
+  if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+/** What is happening to one chosen file, from the moment it is chosen.
+ *
+ *  `uploading` lives here; everything after it is the server's, and the row
+ *  keeps its place in the same list so a file does not jump between sections
+ *  as it progresses.
+ */
+type Sending = {
+  key: string;
+  name: string;
+  size: number;
+  kind: string;
+  progress: number;
+  state: "waiting" | "uploading" | "uploaded" | "refused" | "cancelled";
+  why?: string;
+  cancel?: () => void;
+};
 
 // How often the queue is re-read while anything is still moving. Stops once
 // nothing is: a review page left open overnight should not poll until morning.
@@ -100,8 +130,34 @@ export default function LibraryImporterPage() {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [dragging, setDragging] = useState(false);
-  const [sending, setSending] = useState(false);
+  const [queue, setQueue] = useState<Sending[]>([]);
+  const [limits, setLimits] = useState<{ max_bytes: number; max_files: number } | null>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const sending = queue.some(
+    (item) => item.state === "waiting" || item.state === "uploading",
+  );
+
+  // The ceiling, so a file can be refused before minutes are spent sending it.
+  useEffect(() => {
+    let alive = true;
+    void getLibraryLimits()
+      .then((found) => {
+        if (alive) setLimits(found);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Closing the tab mid-upload loses whatever has not reached the server.
+  // The browser decides the wording; all a page can do is ask.
+  useEffect(() => {
+    if (!sending) return undefined;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [sending]);
 
   const { data, error: denied, refresh } = usePolledResource(
     async () => {
@@ -117,28 +173,78 @@ export default function LibraryImporterPage() {
     (item) => item.status === "uploaded" || item.status === "processing",
   );
 
+  const update = useCallback((key: string, change: Partial<Sending>) => {
+    setQueue((current) =>
+      current.map((item) => (item.key === key ? { ...item, ...change } : item)),
+    );
+  }, []);
+
+  /** Take a batch: list it immediately, then send a few at a time.
+   *
+   *  Listed first so the page can show what it is about to do — thirty-five
+   *  files is a minute of uploading, and a drop zone that says "Uploading…"
+   *  for a minute is indistinguishable from one that has hung.
+   */
   const send = useCallback(
-    async (files: File[]) => {
-      if (!files.length) return;
-      setSending(true);
+    async (chosen: File[]) => {
+      if (!chosen.length) return;
       setError(null);
-      try {
-        const answer = await uploadLibraryFiles(files, note);
-        if (answer.refused.length) {
-          setError(
-            `${answer.refused.length} file(s) refused: ${answer.refused
-              .map((one) => one.why)
-              .join("; ")}`,
+
+      const ceiling = limits?.max_bytes ?? 25 * 1048576;
+      const stamp = Date.now();
+      const taken: Sending[] = chosen.map((file, index) => ({
+        key: `${stamp}-${index}-${file.name}`,
+        name: file.name,
+        size: file.size,
+        kind: (file.name.split(".").pop() ?? "").toLowerCase(),
+        progress: 0,
+        // Refused here rather than after the bytes have gone up the wire.
+        state: file.size > ceiling ? "refused" : "waiting",
+        why:
+          file.size > ceiling
+            ? `${readableSize(file.size)} is over the ${readableSize(ceiling)} limit`
+            : undefined,
+      }));
+      setQueue((current) => [...current, ...taken]);
+
+      const pending = taken.filter((item) => item.state === "waiting");
+      const files = new Map(taken.map((item, index) => [item.key, chosen[index]]));
+
+      let next = 0;
+      const worker = async () => {
+        while (next < pending.length) {
+          const item = pending[next++];
+          const file = files.get(item.key);
+          if (!file) continue;
+          const handle = uploadLibraryFile(file, note, (fraction) =>
+            update(item.key, { progress: fraction }),
           );
+          update(item.key, { state: "uploading", cancel: handle.cancel });
+          try {
+            const answer = await handle.done;
+            const refused = answer.refused[0];
+            update(item.key, {
+              state: refused ? "refused" : "uploaded",
+              why: refused?.why,
+              progress: 1,
+              cancel: undefined,
+            });
+          } catch (cause) {
+            const message = cause instanceof Error ? cause.message : "the upload failed";
+            update(item.key, {
+              state: message === "cancelled" ? "cancelled" : "refused",
+              why: message === "cancelled" ? undefined : message,
+              cancel: undefined,
+            });
+          }
+          refresh();
         }
-        refresh();
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "the upload failed");
-      } finally {
-        setSending(false);
-      }
+      };
+
+      await Promise.all(Array.from({ length: AT_ONCE }, worker));
+      refresh();
     },
-    [note, refresh],
+    [limits, note, refresh, update],
   );
 
   if (denied) {
@@ -182,7 +288,9 @@ export default function LibraryImporterPage() {
         >
           <Upload aria-hidden className="h-6 w-6 text-muted-foreground" />
           <p className="text-sm font-medium">
-            {sending ? "Uploading…" : "Drag a batch here, or choose files"}
+            {sending
+              ? `${queue.filter((one) => one.state === "uploaded").length} of ${queue.length} uploaded`
+              : "Drag a batch here, or choose files"}
           </p>
           <p className="max-w-prose text-[0.8125rem] text-muted-foreground">
             Tracking pixels are removed before anything is fetched, links are never
@@ -214,6 +322,23 @@ export default function LibraryImporterPage() {
         </div>
         {error && (
           <p className="mt-3 text-[0.8125rem] text-destructive-soft-foreground">{error}</p>
+        )}
+
+        {queue.length > 0 && (
+          <div className="mt-4 flex flex-col gap-1.5">
+            {queue.map((item) => (
+              <SendingRow key={item.key} item={item} />
+            ))}
+            {!sending && (
+              <button
+                type="button"
+                onClick={() => setQueue([])}
+                className="mt-1 self-start text-[0.8125rem] text-muted-foreground underline"
+              >
+                Clear this list
+              </button>
+            )}
+          </div>
         )}
       </Section>
 
@@ -270,11 +395,40 @@ export default function LibraryImporterPage() {
                 key={item.id}
                 className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-3"
               >
+                {/* Until the model has read it, a row is told apart by what
+                    the file is: a thumbnail, its kind, its size and when it
+                    arrived. Thirty-five rows reading "image · (unread)" are
+                    thirty-five identical rows. */}
+                {item.thumb ? (
+                  /* eslint-disable-next-line @next/next/no-img-element --
+                     served by the API behind the operator check. */
+                  <img
+                    src={libraryShotUrl(item.thumb)}
+                    alt=""
+                    className="h-12 w-12 shrink-0 rounded border border-border object-cover object-top"
+                  />
+                ) : (
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded border border-border bg-surface-sunken">
+                    {item.kind === "eml" ? (
+                      <FileText aria-hidden className="h-4 w-4 text-muted-foreground" />
+                    ) : (
+                      <ImageIcon aria-hidden className="h-4 w-4 text-muted-foreground" />
+                    )}
+                  </span>
+                )}
                 <Pill tone={STATUS_TONE[item.status] ?? "neutral"}>{item.status}</Pill>
                 <span className="text-sm font-medium">
-                  {item.subject || item.source_brand || "(unread)"}
+                  {item.subject || item.source_brand || "not read yet"}
                 </span>
-                <span className="text-[0.8125rem] text-muted-foreground">{item.kind}</span>
+                <span className="text-[0.8125rem] text-muted-foreground">
+                  {item.kind}
+                  {item.size_bytes ? ` · ${readableSize(item.size_bytes)}` : ""}
+                  {" · "}
+                  {new Date(item.at).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </span>
                 {item.approved_slug && (
                   <span className="text-[0.8125rem] text-muted-foreground">
                     {item.approved_slug}
@@ -308,6 +462,59 @@ export default function LibraryImporterPage() {
     </>
   );
 }
+
+function SendingRow({ item }: { item: Sending }) {
+  const tone =
+    item.state === "refused"
+      ? "border-destructive-soft"
+      : item.state === "cancelled"
+        ? "border-border"
+        : "border-border";
+  return (
+    <div className={`flex flex-wrap items-center gap-3 rounded-lg border ${tone} bg-card px-3 py-2`}>
+      {item.kind === "eml" ? (
+        <FileText aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
+      ) : (
+        <ImageIcon aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
+      )}
+      {/* The name is shown while it is on this machine and never sent: the
+          API takes only the suffix, because an export is named after the
+          account it came from. */}
+      <span className="min-w-0 flex-1 truncate text-[0.8125rem]">{item.name}</span>
+      <span className="shrink-0 text-[0.75rem] tabular-nums text-muted-foreground">
+        {readableSize(item.size)}
+      </span>
+      {item.state === "uploading" && (
+        <span className="h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-muted">
+          <span
+            className="block h-full rounded-full bg-primary transition-[width] duration-150"
+            style={{ width: `${Math.round(item.progress * 100)}%` }}
+          />
+        </span>
+      )}
+      <span className="shrink-0 text-[0.75rem] font-semibold">
+        {item.state === "uploading"
+          ? `${Math.round(item.progress * 100)}%`
+          : item.state === "waiting"
+            ? "queued"
+            : item.state}
+      </span>
+      {item.why && (
+        <span className="w-full text-[0.75rem] text-destructive-soft-foreground">{item.why}</span>
+      )}
+      {item.cancel && (
+        <button
+          type="button"
+          onClick={item.cancel}
+          className="shrink-0 text-[0.75rem] text-muted-foreground underline"
+        >
+          Cancel
+        </button>
+      )}
+    </div>
+  );
+}
+
 
 function Counts({ title, counts }: { title: string; counts: Record<string, number> }) {
   const entries = Object.entries(counts);

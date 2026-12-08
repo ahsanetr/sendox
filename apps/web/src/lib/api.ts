@@ -1748,6 +1748,8 @@ export type LibraryImport = {
   shot_wide: string | null;
   shot_narrow: string | null;
   shot_ours: string | null;
+  size_bytes: number;
+  thumb: string | null;
   at: string;
 };
 
@@ -1808,24 +1810,71 @@ export const rejectLibraryImport = (id: string) =>
 export const retryLibraryImport = (id: string) =>
   request<LibraryImport>(`/admin/library/imports/${id}/retry`, { method: "POST" });
 
-/** Upload a batch. Not through `request`: this is multipart, and the files are
- *  sent exactly as they are — the API takes only the suffix from the name,
- *  because an export's filename carries the account it came from. */
-export async function uploadLibraryFiles(files: File[], note: string) {
-  const form = new FormData();
-  for (const file of files) form.append("files", file);
-  if (note) form.append("note", note);
-  const response = await fetch(`${API_BASE}/admin/library/imports`, {
-    method: "POST",
-    body: form,
-    credentials: "include",
-    cache: "no-store",
+export const getLibraryLimits = () =>
+  request<{ max_bytes: number; max_files: number; accepts: string[] }>(
+    "/admin/library/limits",
+  );
+
+export type UploadHandle = {
+  done: Promise<{ accepted: LibraryImport[]; refused: { why: string; code?: string }[] }>;
+  cancel: () => void;
+};
+
+/** Upload **one** file, reporting real progress and cancellable.
+ *
+ *  XHR rather than `fetch`, because `fetch` cannot report upload progress: it
+ *  resolves when the response arrives, so a 8MB screenshot is a spinner that
+ *  sits still for a minute and then jumps to done. `upload.onprogress` is the
+ *  only way to say how far a browser has actually got.
+ *
+ *  One file per request, because the first production batch went up as a
+ *  single 79MB POST: one oversized file would have failed all thirty-five,
+ *  and nothing could report which one was at fault.
+ *
+ *  The API takes only the suffix from the name — an export's filename carries
+ *  the account it was exported from, so it is never stored.
+ */
+export function uploadLibraryFile(file: File, note: string, onProgress: (fraction: number) => void): UploadHandle {
+  const request = new XMLHttpRequest();
+  const done = new Promise<{
+    accepted: LibraryImport[];
+    refused: { why: string; code?: string }[];
+  }>((resolve, reject) => {
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(event.loaded / event.total);
+    };
+    request.onload = () => {
+      const body = (() => {
+        try {
+          return JSON.parse(request.responseText) as unknown;
+        } catch {
+          return null;
+        }
+      })();
+      if (request.status >= 200 && request.status < 300) {
+        onProgress(1);
+        resolve(
+          body as {
+            accepted: LibraryImport[];
+            refused: { why: string; code?: string }[];
+          },
+        );
+      } else {
+        reject(new ApiError(readDetail(body, request.statusText), request.status));
+      }
+    };
+    request.onerror = () => reject(new ApiError("the upload failed", 0));
+    request.onabort = () => reject(new ApiError("cancelled", 0));
   });
-  const body = (await response.json().catch(() => null)) as unknown;
-  if (!response.ok) {
-    throw new ApiError(readDetail(body, response.statusText), response.status);
-  }
-  return body as { accepted: LibraryImport[]; refused: { why: string }[] };
+
+  const form = new FormData();
+  form.append("files", file);
+  if (note) form.append("note", note);
+  request.open("POST", `${API_BASE}/admin/library/imports`);
+  request.withCredentials = true;
+  request.send(form);
+
+  return { done, cancel: () => request.abort() };
 }
 
 /** Where a photograph of an import is served from. Through the API, never the

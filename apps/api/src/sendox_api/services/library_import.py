@@ -22,6 +22,7 @@ reviewer needs beside it, or `failed` with a reason.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import subprocess
 import tempfile
@@ -63,6 +64,10 @@ class Shots:
     narrow: bytes
 
 
+class AlreadyHere(CannotProcess):
+    """This exact file is already in the queue."""
+
+
 def accept(
     settings: Settings,
     session: Session,
@@ -76,13 +81,29 @@ def accept(
 
     The uploaded filename never reaches here. The operator's exports are named
     after the account they came from, so the name carries a personal address;
-    the object is named after the row instead.
+    the object is named after the row instead. What is kept is what a person
+    needs to tell one row from another before anything has read it: the kind,
+    the size, the time, and a thumbnail where the file is a picture.
     """
     kind = ALLOWED.get(suffix.lower().lstrip("."))
     if kind is None:
         raise CannotProcess(f"{suffix} is not a kind of file this can read")
 
+    digest = hashlib.sha256(data).hexdigest()
+    twin = session.scalars(
+        select(LibraryImport).where(
+            LibraryImport.digest == digest,
+            LibraryImport.status != ImportStatus.REJECTED,
+        )
+    ).first()
+    if twin is not None:
+        # Byte-identical to something already here. Two vision calls and two
+        # browser runs is too much to spend on a double-click.
+        raise AlreadyHere("this exact file is already in the queue")
+
     row = LibraryImport(kind=kind, status=ImportStatus.UPLOADED, source_note=note[:2000])
+    row.digest = digest
+    row.size_bytes = len(data)
     row.uploaded_by = uploaded_by
     session.add(row)
     session.flush()
@@ -95,9 +116,40 @@ def accept(
         content_type="message/rfc822" if kind is ImportKind.EML else f"application/{suffix}",
         cache_control="private, max-age=0, no-store",
     )
+    if kind is ImportKind.IMAGE:
+        thumb = _thumbnail(data)
+        if thumb is not None:
+            row.shot_thumb_key = f"{SHOT_PREFIX}/{row.id.hex}-thumb.png"
+            asset_store.put(
+                settings,
+                row.shot_thumb_key,
+                thumb,
+                content_type="image/png",
+                cache_control=asset_store.LIBRARY_CACHE,
+            )
+
     session.flush()
     log.info("library_import.accepted", id=str(row.id), kind=kind.value, bytes=len(data))
     return row
+
+
+def _thumbnail(data: bytes, width: int = 320) -> bytes | None:
+    """A small picture of the upload, for the queue.
+
+    Made at accept time rather than after processing, because the whole point
+    is to tell rows apart *before* the model has read them — thirty-five rows
+    reading "image · (unread)" are thirty-five identical rows.
+    """
+    try:
+        from PIL import Image as Pillow
+
+        image = Pillow.open(io.BytesIO(data))
+        image.thumbnail((width, width * 4))
+        out = io.BytesIO()
+        image.convert("RGB").save(out, format="PNG", optimize=True)
+        return out.getvalue()
+    except Exception:  # noqa: BLE001 — a thumbnail is a convenience, not a gate
+        return None
 
 
 def _pdf_first_page(data: bytes) -> bytes:
@@ -269,14 +321,46 @@ def pair(session: Session, row: LibraryImport) -> LibraryImport | None:
     return None
 
 
+def mark(settings: Settings, import_id: uuid.UUID, status: ImportStatus, failure: str = "") -> None:
+    """Record a status change in a transaction of its own, immediately.
+
+    This is not tidiness. The first production batch sat at `uploaded` for an
+    hour while the worker was visibly busy, because the whole of `process` ran
+    inside one transaction: the move to `processing` was flushed and never
+    committed, so no other connection could see it, and a row went from
+    `uploaded` straight to `ready` with nothing in between.
+
+    The same transaction held the *failure* path, so a task that crashed rolled
+    back the reason it crashed along with everything else — leaving a row at
+    `uploaded` for ever with nothing anywhere saying why.
+    """
+    from sendox_api.db import owner_session
+
+    with owner_session(settings) as session:
+        row = session.get(LibraryImport, import_id)
+        if row is None:
+            return
+        row.status = status
+        if failure:
+            row.failure = failure[:2000]
+        elif status is ImportStatus.READY:
+            row.failure = ""
+
+
 async def process(settings: Settings, session: Session, import_id: uuid.UUID) -> LibraryImport:
-    """Everything, for one file. Never raises: a failure lands on the row."""
+    """Everything, for one file. Never raises: a failure lands on the row.
+
+    `session` carries the work — the derived spec, the logs, the shots. The
+    status transitions go through `mark`, which commits each one on its own so
+    that a queue of thirty-five files reports what it is doing while it does
+    it.
+    """
     row = session.get(LibraryImport, import_id)
     if row is None:
         raise CannotProcess("that import is not here any more")
 
-    row.status = ImportStatus.PROCESSING
-    session.flush()
+    mark(settings, import_id, ImportStatus.PROCESSING)
+    session.expire(row)
 
     try:
         await _run(settings, session, row)

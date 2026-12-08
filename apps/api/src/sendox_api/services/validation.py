@@ -140,7 +140,10 @@ async def validate(
     findings: list[Finding] = []
 
     # --- claims (FE-1). Shape first, because it cannot be unavailable.
-    evidence = claim_check.gather(session)
+    # The brief goes in as evidence: the merchant is the authority on their
+    # own offer, and a sale run through a discount code leaves nothing in the
+    # catalogue to find.
+    evidence = claim_check.gather(session, brief=message.goal or "")
     # The brand's own money and language, so "499 kr" and "40 % rabatt" are
     # claims here and not just prose. Unknown falls back to every currency and
     # every language at once, which over-matches rather than under-matches.
