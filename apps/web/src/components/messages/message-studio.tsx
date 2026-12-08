@@ -1180,6 +1180,24 @@ function ReviewPanel({ review }: { review: DesignReview | null }) {
                 Changed: {round.repairs.join("; ")}
               </p>
             )}
+
+            {round.shots.some((shot) => shot.url) && (
+              <div className="mt-2 flex gap-2">
+                {round.shots
+                  .filter((shot) => shot.url)
+                  .map((shot) => (
+                    <a
+                      key={shot.width}
+                      href={shot.url ?? "#"}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs underline decoration-dotted"
+                    >
+                      {shot.width === 375 ? "phone" : "desktop"} ({shot.height}px)
+                    </a>
+                  ))}
+              </div>
+            )}
           </li>
         ))}
       </ol>

@@ -861,8 +861,51 @@ async def repair_in_place(
     return done
 
 
+def _keep_shots(
+    settings: Settings, tenant_id: uuid.UUID, row: EmailRender, one: Any
+) -> list[dict[str, Any]]:
+    """Put this round's photographs where they can be looked at.
+
+    They are written to a temporary directory on whichever worker took them,
+    which is nobody's idea of viewable: the reviewing worker is a different
+    process on a different machine from the API. Stored like every other
+    derived image — tenant-prefixed, so a workspace purge is still a prefix
+    delete — and the row keeps the URL instead of a path that will not exist
+    in ten minutes.
+
+    A failure to store one loses the picture and keeps the score. The
+    measurements and the findings are the review; the photographs are the
+    evidence for them, and evidence that could not be filed is not a reason
+    to throw away the verdict.
+    """
+    kept: list[dict[str, Any]] = []
+    for shot in one.shots:
+        stored = shot.as_dict()
+        try:
+            data = Path(shot.path).read_bytes()
+            name = f"reviews/{row.id}/round-{one.number}-{shot.width}.png"
+            stored["url"] = assets.store_derived(
+                settings,
+                tenant_id,
+                name,
+                data,
+                settings.tracking_origin.rstrip("/"),
+                content_type="image/png",
+            )
+        except (OSError, ValueError) as exc:
+            stored["url"] = ""
+            stored["not_stored"] = str(exc)[:120]
+        stored.pop("path", None)
+        kept.append(stored)
+    return kept
+
+
 def _store_rounds(
-    session: Session, tenant_id: uuid.UUID, row: EmailRender, rounds: list[Any]
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    row: EmailRender,
+    rounds: list[Any],
 ) -> None:
     """A row per round, because the sequence is the evidence."""
     for one in rounds:
@@ -876,7 +919,7 @@ def _store_rounds(
                 total=one.total,
                 passed=one.passed,
                 findings=[finding.as_dict() for finding in one.findings],
-                shots=[shot.as_dict() for shot in one.shots],
+                shots=_keep_shots(settings, tenant_id, row, one),
                 repairs=one.repairs,
                 note=one.note,
                 prompt_log_id=getattr(one, "prompt_log_id", None),
@@ -1025,7 +1068,7 @@ async def review_render(
         row.spec = spec.model_dump(mode="json")
     session.flush()
 
-    _store_rounds(session, tenant_id, row, rounds)
+    _store_rounds(settings, session, tenant_id, row, rounds)
     log.info(
         "designer.reviewed",
         tenant=str(tenant_id),

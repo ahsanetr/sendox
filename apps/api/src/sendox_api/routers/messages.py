@@ -518,11 +518,9 @@ async def read_review(
                     "findings": row.findings,
                     "repairs": row.repairs,
                     "note": row.note,
-                    # The photographs are stored where the worker wrote them;
-                    # the UI shows what was measured rather than the images,
-                    # which live on the worker's disk and not behind the API.
                     "shots": [
                         {
+                            "url": shot.get("url") or None,
                             "width": shot.get("width"),
                             "height": shot.get("height"),
                             "overflow": shot.get("overflow"),

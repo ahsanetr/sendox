@@ -1362,6 +1362,8 @@ export type ReviewRound = {
   /** Why there is no score, when there is none. */
   note: string;
   shots: {
+    /** Where the photograph is stored, or null if it could not be kept. */
+    url: string | null;
     width: number;
     height: number;
     overflow: number;
