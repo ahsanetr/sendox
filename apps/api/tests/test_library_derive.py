@@ -287,3 +287,58 @@ def test_the_vocabulary_states_the_shape_of_every_field() -> None:
     assert "true or false" in described
     # And it still says what a section is, which is the thing that was wrong.
     assert "no `props`" in described
+
+
+def test_a_height_that_is_a_word_is_dropped_for_the_default() -> None:
+    """`height: "medium"` is a real intention `mj-hero` cannot express, and
+    MJML refuses the whole document over it — three valid specs came back
+    `does_not_render` for this one attribute."""
+    fixed = derive.coerce_sections(
+        {
+            "sections": [
+                {
+                    "block": "hero_overlay",
+                    "image_url": "/x.png",
+                    "headline": "H",
+                    "height": "medium",
+                }
+            ]
+        }
+    )
+
+    assert "height" not in fixed["sections"][0]
+    assert EmailSpec.model_validate({"title": "t", "sections": fixed["sections"]})
+
+
+def test_a_real_css_length_is_kept() -> None:
+    fixed = derive.coerce_sections(
+        {
+            "sections": [
+                {"block": "hero_overlay", "image_url": "/x.png", "headline": "H", "height": "420px"}
+            ]
+        }
+    )
+
+    assert fixed["sections"][0]["height"] == "420px"
+
+
+def test_the_vocabulary_warns_against_a_word_where_a_length_belongs() -> None:
+    assert '"420px"' in derive.blocks_for_import()
+
+
+def test_a_render_failure_says_what_the_compiler_refused() -> None:
+    """ "Did not compile" on its own sends a reviewer looking at a spec that is
+    almost entirely fine."""
+    found = derive.flags(
+        derived=derive.Derived(spec=spec_with("logo_header", "letter_text"), why_it_works="p"),
+        rendered_html="",
+        render_errors=["ValidationError: Line 54 (mj-hero) — Attribute height has invalid value"],
+        missing_images=0,
+        picture_only=False,
+        existing_shapes={},
+        brand_counts={},
+        industry_counts={},
+    )
+
+    assert found[0]["code"] == "does_not_render"
+    assert "mj-hero" in found[0]["detail"]

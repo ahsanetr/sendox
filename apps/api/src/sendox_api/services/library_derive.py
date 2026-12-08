@@ -145,7 +145,7 @@ def blocks_for_import() -> str:
             if named == "block":
                 continue
             mark = "" if info.is_required() else ", optional"
-            fields.append(f"      {named}: {_shape(info.annotation)}{mark}")
+            fields.append(f"      {named}: {_shape(info.annotation, named)}{mark}")
         doc = (model.__doc__ or "").strip().split("\n")[0]
         lines.append(f"- `{name}` — {doc}")
         lines.extend(fields or ["      no fields"])
@@ -169,7 +169,15 @@ def blocks_for_import() -> str:
     return "\n".join(lines)
 
 
-def _shape(annotation: Any) -> str:
+# Fields typed `str` whose real domain is a CSS length. MJML validates them
+# strictly and rejects the whole document for one bad value, which is how a
+# perfectly good spec came back `does_not_render`: the model wrote
+# `height: "medium"` and `mj-hero` wanted `"420px"`.
+LENGTH_FIELDS = ("height", "width")
+LENGTH = re.compile(r"^\d+(?:\.\d+)?(px|%)$")
+
+
+def _shape(annotation: Any, named: str = "") -> str:
     """What a field will accept, in words a model can follow.
 
     The first version of this listed field *names* and whether they were
@@ -202,6 +210,8 @@ def _shape(annotation: Any) -> str:
             f"{named}: {_shape(info.annotation)}" for named, info in annotation.model_fields.items()
         )
         return "{" + inner + "}"
+    if named in LENGTH_FIELDS and annotation is str:
+        return 'a CSS length like "420px" — never a word like "medium"'
     if annotation is bool:
         return "true or false"
     if annotation in (int, float):
@@ -279,6 +289,11 @@ def coerce_sections(spec: dict[str, Any]) -> dict[str, Any]:
             real = [arg for arg in args if arg is not type(None)]
 
             if typing.get_origin(annotation) is typing.Literal and value not in args:
+                continue
+            if named in LENGTH_FIELDS and isinstance(value, str) and not LENGTH.match(value):
+                # `height: "medium"` is a real intention the block cannot
+                # express. MJML rejects the whole document over it, so the
+                # default — a hero the right height — beats losing the email.
                 continue
             if annotation is bool and isinstance(value, str):
                 value = value.strip().lower() in ("true", "yes", "1")
@@ -525,6 +540,7 @@ def flags(
     *,
     derived: Derived,
     rendered_html: str,
+    render_errors: list[str] | None = None,
     missing_images: int,
     picture_only: bool,
     existing_shapes: dict[str, list[str]],
@@ -548,8 +564,16 @@ def flags(
             }
         )
     elif not rendered_html:
+        why = "; ".join(render_errors or [])[:300]
         found.append(
-            {"code": "does_not_render", "detail": "the specification is valid but did not compile"}
+            {
+                "code": "does_not_render",
+                "detail": (
+                    f"the specification is valid but did not compile: {why}"
+                    if why
+                    else "the specification is valid but did not compile"
+                ),
+            }
         )
 
     if spec is not None:

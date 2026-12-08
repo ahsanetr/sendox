@@ -440,6 +440,7 @@ async def _run(settings: Settings, session: Session, row: LibraryImport) -> None
     image_urls: tuple[str, ...] = ()
     image_sizes: dict[str, tuple[int, int]] = {}
     missing_images = 0
+    render_errors: list[str] = []
     picture_only = row.kind is not ImportKind.EML
 
     with tempfile.TemporaryDirectory(prefix="sendox-import-") as work:
@@ -516,6 +517,12 @@ async def _run(settings: Settings, session: Session, row: LibraryImport) -> None
                 settings, spec, library_derive.neutral_kit(), stand_ins(spec)
             )
             rendered_html = built.html or ""
+            # MJML validates strictly and refuses the whole document for one
+            # bad attribute, so "did not compile" on its own sends a reviewer
+            # looking at a spec that is almost entirely fine. Its complaint is
+            # specific — `mj-hero height has invalid value` — and belongs on
+            # the card.
+            render_errors = list(built.errors or [])
 
         if rendered_html:
             ours = _photograph(settings, rendered_html, Path(work) / "ours")
@@ -553,6 +560,7 @@ async def _run(settings: Settings, session: Session, row: LibraryImport) -> None
     row.flags = library_derive.flags(
         derived=derived,
         rendered_html=rendered_html,
+        render_errors=render_errors,
         missing_images=missing_images,
         picture_only=picture_only,
         existing_shapes=library_shapes(session),
