@@ -78,6 +78,11 @@ class LibraryImport(UUIDPrimaryKey, Timestamps, Base):
     # The email as we will show it: our own screenshots, under `library/`.
     shot_wide_key: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     shot_narrow_key: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    # Our render of the derived spec, photographed. The review card puts it
+    # beside the original, which is the only way a reviewer can see what the
+    # description actually captured — the comparison verdict is a sentence
+    # about two pictures, and one of them has to be visible.
+    shot_ours_key: Mapped[str] = mapped_column(String(300), nullable=False, default="")
 
     # Cleaned HTML only — recipient stripped, pixels removed, tracking links
     # turned into inert text, images rehosted. The original is never stored.

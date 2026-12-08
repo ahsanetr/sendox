@@ -79,6 +79,7 @@ def _row(row: LibraryImport) -> dict[str, Any]:
         "shot_narrow": (
             f"/admin/library/imports/{row.id}/shot/narrow" if row.shot_narrow_key else None
         ),
+        "shot_ours": f"/admin/library/imports/{row.id}/shot/ours" if row.shot_ours_key else None,
         "at": row.created_at.isoformat(),
     }
 
@@ -194,11 +195,19 @@ async def shot(
     import_id: uuid.UUID, which: str, operator: PlatformAdmin, settings: SettingsDep
 ) -> Response:
     del operator
-    if which not in ("wide", "narrow"):
+    if which not in ("wide", "narrow", "ours"):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
     with owner_session(settings) as session:
         row = session.get(LibraryImport, import_id)
-        key = (row.shot_wide_key if which == "wide" else row.shot_narrow_key) if row else ""
+        key = (
+            {
+                "wide": row.shot_wide_key,
+                "narrow": row.shot_narrow_key,
+                "ours": row.shot_ours_key,
+            }[which]
+            if row
+            else ""
+        )
     if not key:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
     data = asset_store.fetch(settings, key)

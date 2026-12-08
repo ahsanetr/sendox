@@ -85,6 +85,14 @@ export default function AdminPage() {
       <PageHeader
         title="Operator"
         description={`Every workspace on this installation, and the shared library. Signed in as ${me?.user.email ?? ""}.`}
+        action={
+          <a
+            href="/admin/library"
+            className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg border border-input bg-card px-4 font-medium text-foreground transition-colors duration-200 hover:bg-surface-sunken"
+          >
+            Import references
+          </a>
+        }
       />
 
       <Section title="Workspaces" tone="teal">

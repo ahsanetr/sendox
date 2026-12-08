@@ -1720,6 +1720,118 @@ export const deleteAdminTemplate = (slug: string) =>
   });
 
 /** Upload a design for an entry that already exists. */
+/** The reference library importer: operator-only, and the API answers 404 to
+ *  anyone else — so this module asks and reports rather than deciding. */
+export type LibraryFlag = { code: string; detail: string };
+
+export type LibraryImport = {
+  id: string;
+  kind: "eml" | "image" | "pdf";
+  status: "uploaded" | "processing" | "ready" | "failed" | "approved" | "rejected";
+  subject: string;
+  source_brand: string;
+  email_type: string;
+  industry: string;
+  layout_pattern: string;
+  why_it_works: string;
+  structure: string[];
+  flags: LibraryFlag[];
+  animated: boolean;
+  compare_verdict: string;
+  compare_note: string;
+  failure: string;
+  source_note: string;
+  paired_with: string | null;
+  approved_slug: string;
+  has_spec: boolean;
+  sections: number;
+  shot_wide: string | null;
+  shot_narrow: string | null;
+  shot_ours: string | null;
+  at: string;
+};
+
+export type LibraryImportLog = {
+  stage: string;
+  model: string;
+  system: string;
+  prompt: string;
+  response: string;
+  input_tokens: number;
+  output_tokens: number;
+  latency_ms: number;
+  error: string;
+  at: string;
+};
+
+export type LibraryOverview = {
+  total: number;
+  with_spec: number;
+  email_type: Record<string, number>;
+  industry: Record<string, number>;
+  untagged: { email_type: number; industry: number };
+};
+
+export const getLibraryQueue = () =>
+  request<{ imports: LibraryImport[]; counts: Record<string, number> }>(
+    "/admin/library/imports",
+  );
+
+export const getLibraryImport = (id: string) =>
+  request<LibraryImport & { spec: unknown; logs: LibraryImportLog[] }>(
+    `/admin/library/imports/${id}`,
+  );
+
+export const getLibraryOverview = () =>
+  request<LibraryOverview>("/admin/library/overview");
+
+export const patchLibraryImport = (
+  id: string,
+  body: Partial<
+    Pick<
+      LibraryImport,
+      "email_type" | "industry" | "layout_pattern" | "why_it_works" | "source_brand"
+    >
+  >,
+) =>
+  request<LibraryImport>(`/admin/library/imports/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+
+export const approveLibraryImport = (id: string) =>
+  request<LibraryImport>(`/admin/library/imports/${id}/approve`, { method: "POST" });
+
+export const rejectLibraryImport = (id: string) =>
+  request<LibraryImport>(`/admin/library/imports/${id}/reject`, { method: "POST" });
+
+export const retryLibraryImport = (id: string) =>
+  request<LibraryImport>(`/admin/library/imports/${id}/retry`, { method: "POST" });
+
+/** Upload a batch. Not through `request`: this is multipart, and the files are
+ *  sent exactly as they are — the API takes only the suffix from the name,
+ *  because an export's filename carries the account it came from. */
+export async function uploadLibraryFiles(files: File[], note: string) {
+  const form = new FormData();
+  for (const file of files) form.append("files", file);
+  if (note) form.append("note", note);
+  const response = await fetch(`${API_BASE}/admin/library/imports`, {
+    method: "POST",
+    body: form,
+    credentials: "include",
+    cache: "no-store",
+  });
+  const body = (await response.json().catch(() => null)) as unknown;
+  if (!response.ok) {
+    throw new ApiError(readDetail(body, response.statusText), response.status);
+  }
+  return body as { accepted: LibraryImport[]; refused: { why: string }[] };
+}
+
+/** Where a photograph of an import is served from. Through the API, never the
+ *  bucket: these are pictures of somebody's mail. */
+export const libraryShotUrl = (path: string) => `${API_BASE}${path}`;
+
 export async function uploadTemplateImage(slug: string, file: File) {
   const form = new FormData();
   form.append("file", await shrinkForUpload(file));

@@ -379,6 +379,14 @@ async def _run(settings: Settings, session: Session, row: LibraryImport) -> None
             row.compare_verdict, row.compare_note = await library_derive.compare(
                 settings, session, row.id, original=original, ours=ours.wide
             )
+            row.shot_ours_key = f"{SHOT_PREFIX}/{row.id.hex}-ours.png"
+            asset_store.put(
+                settings,
+                row.shot_ours_key,
+                ours.wide,
+                content_type="image/png",
+                cache_control=asset_store.LIBRARY_CACHE,
+            )
 
         row.shot_wide_key = f"{SHOT_PREFIX}/{row.id.hex}-600.png"
         asset_store.put(
