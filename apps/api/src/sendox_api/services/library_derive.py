@@ -240,8 +240,10 @@ async def derive(
     except (ValueError, json.JSONDecodeError) as exc:
         _unreadable(session, import_id, "derive", str(exc))
         raise
+    raw_spec = answer.get("spec")
+    spec: dict[str, Any] = raw_spec if isinstance(raw_spec, dict) else {}
     return Derived(
-        spec=answer.get("spec") if isinstance(answer.get("spec"), dict) else {},
+        spec=spec,
         structure=[str(line) for line in (answer.get("structure") or [])][:20],
         email_type=library_tags.nearest(
             str(answer.get("email_type", "")), library_tags.EMAIL_TYPES

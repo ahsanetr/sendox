@@ -205,8 +205,8 @@ def library_shapes(session: Session) -> dict[str, list[str]]:
     """
     from sendox_api.design import references
 
-    shapes = {
-        slug: [section.block for section in spec.sections]
+    shapes: dict[str, list[str]] = {
+        slug: [str(section.block) for section in spec.sections]
         for slug, spec in references.REFERENCES.items()
     }
     for row in session.scalars(

@@ -63,7 +63,7 @@ OUT = ROOT / "var" / "design-eval"
 STRUCTURAL = ("spacing", "hero", "images")
 
 
-def structural(run: "Run") -> int:
+def structural(run: Run) -> int:
     return sum(run.scores.get(name, 0) for name in STRUCTURAL)
 
 
@@ -360,10 +360,8 @@ async def pairwise(settings: Settings) -> None:
     only references whose screenshot this machine can find are eligible: a
     comparison needs both pictures.
     """
-    from sendox_api.clients import claude
-    from sendox_api.design import inspiration, references
+    from sendox_api.design import inspiration, references, review, shots
     from sendox_api.design import plan as plan_rules
-    from sendox_api.design import review, shots
 
     runs = load()
     if not runs:
@@ -399,14 +397,17 @@ async def pairwise(settings: Settings) -> None:
         if not html or not mine:
             continue
 
-        slug, _, picture = max(
-            goldens, key=lambda item: plan_rules.similarity(mine, item[1])
+        slug, _, picture = max(goldens, key=lambda item: plan_rules.similarity(mine, item[1]))
+        taken = await asyncio.to_thread(
+            shots.take, settings, html, OUT / f"pairwise-{run.render_id[:8]}"
         )
-        taken = await asyncio.to_thread(shots.take, settings, html, OUT / f"pairwise-{run.render_id[:8]}")
         desktop = next((shot for shot in taken if shot.width >= 600), None)
         if desktop is None:
             continue
-        ours = Path(desktop.path).read_bytes()
+        # Off the loop: a few megabytes from disk inside an async function is
+        # exactly what ASYNC240 is about, and the loop is holding a browser
+        # and two model calls open behind it.
+        ours = await asyncio.to_thread(Path(desktop.path).read_bytes)
 
         try:
             with tenant_session(settings, uuid.UUID(run.tenant)) as session:
@@ -431,7 +432,7 @@ async def pairwise(settings: Settings) -> None:
     print(f"\nwritten to {save(runs)}")
 
 
-def pictures_of(settings: Settings, run: "Run") -> list[str]:
+def pictures_of(settings: Settings, run: Run) -> list[str]:
     """Where this run's photographs actually are.
 
     A review stores a URL built from `tracking_origin`, which on a laptop with
@@ -560,7 +561,7 @@ def report(settings: Settings) -> None:
                 reasons[key] = reasons.get(key, 0) + 1
         if reasons:
             for reason, count in sorted(reasons.items(), key=lambda item: -item[1]):
-                print(f"  {count}×  {reason}")
+                print(f"  {count}x  {reason}")
         else:
             print("  nothing")
 

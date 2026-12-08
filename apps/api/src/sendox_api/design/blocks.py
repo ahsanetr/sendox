@@ -163,6 +163,13 @@ def hero_overlay(section: HeroOverlay, kit: BrandKit, _: list[Resolved]) -> str:
     The padding is what positions the text. A hero whose subject sits low
     needs its words at the top, which is `align`, not a different block.
     """
+    # No photograph, no hero. `mj-hero` with an empty background renders as
+    # 400px of flat colour with the words at the bottom of it, which is
+    # exactly the "large empty black block" the first laken email was marked
+    # down for. The words are worth more in a band that admits it has no
+    # picture than in one pretending to.
+    if not section.image_url.strip():
+        return section_intro(SectionIntro(heading=section.headline, body=section.body), kit, [])
     backdrop = section.backdrop or kit.colors.primary
     padding = "40px 40px 40px" if section.align == "top" else "400px 40px 0 40px"
     body = (
@@ -407,14 +414,26 @@ def footer(_: Footer, kit: BrandKit, __: list[Resolved]) -> str:
             f'<mj-text align="center" color="{kit.colors.on_primary_muted}"'
             f' font-size="12px" padding="0 0 14px">{joined}</mj-text>'
         )
-    # The brand's own mark when it has one drawn for a dark surface, and the
-    # name set as type when it does not. Never `logo_url`: that one is drawn
-    # for white and would disappear here entirely.
+    # The brand's own mark when it has one drawn for a dark surface. Failing
+    # that, the light mark on a plate pale enough to read it on — a logo a
+    # reader recognises is worth more than the name in letter-spaced capitals,
+    # and the light mark on the dark band directly would disappear.
+    #
+    # The name as type is the last resort rather than the second, which is a
+    # change: it was the fallback for every brand without a monochrome mark,
+    # which is most of them.
     if kit.logo_on_dark_url:
         mark = (
             f'<mj-image src="{esc(kit.logo_on_dark_url)}" alt="{esc(kit.name)}"'
             f' width="{kit.logo_width}" href="{esc(kit.site_url)}"'
             f' padding="0 0 14px" />'
+        )
+    elif kit.logo_url:
+        mark = (
+            f'<mj-image src="{esc(kit.logo_url)}" alt="{esc(kit.name)}"'
+            f' width="{kit.logo_width}" href="{esc(kit.site_url)}"'
+            f' container-background-color="#ffffff" border-radius="6px"'
+            f' padding="14px 18px" />'
         )
     else:
         mark = (
@@ -551,6 +570,17 @@ def product_feature(section: ProductFeature, kit: BrandKit, products: list[Resol
 
 
 def lifestyle_image(section: LifestyleImage, kit: BrandKit, _: list[Resolved]) -> str:
+    """A photograph on its own, or nothing at all.
+
+    Nothing at all when there is no photograph: an `mj-image` with an empty
+    `src` renders as a coloured rectangle the height of its padding, and the
+    design critic read one of those as "the centre tile is an empty beige
+    block, so the grid reads as a mistake". A band that cannot show its
+    picture has no reason to exist, and dropping it is better than a hole —
+    the rest of the email still reads.
+    """
+    if not section.image_url.strip():
+        return ""
     href = f' href="{esc(section.url)}"' if section.url else ""
     return f"""<mj-section background-color="{kit.colors.bg}" padding="56px 22px 0"
              css-class="mob-pad">

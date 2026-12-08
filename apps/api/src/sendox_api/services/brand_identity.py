@@ -479,6 +479,34 @@ def _pixels(image: object) -> list[tuple[int, ...]]:
     return list(reader())
 
 
+# The width a logo is drawn at in an email, from `BrandKit.logo_width`. An
+# image narrower than the slot it fills is upscaled, and upscaled artwork
+# looks like a mistake rather than a brand.
+MIN_LOGO_WIDTH = 120
+
+
+def big_enough(data: bytes, least: int = MIN_LOGO_WIDTH) -> bool:
+    """Whether this image can fill the slot a logo is drawn in.
+
+    A favicon is never a logo, and this is not a theoretical worry: Brooklinen's
+    footer carried `favicon.png?width=16&height=16` as its mark on a dark band,
+    rendered at 120px. The design critic found it twice — "a 16px image shown
+    at 120px, so it renders as a blurred smudge" — and it cost the brand a
+    point on `images` in both reviews.
+
+    Checked on the pixels rather than on the URL. A query string saying
+    `width=600` is a request to a CDN, not a measurement, and the one on that
+    favicon said 16.
+    """
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        image = Image.open(io.BytesIO(data))
+    except (UnidentifiedImageError, OSError, ValueError):
+        return False
+    return image.width >= least
+
+
 def looks_like_a_mark(data: bytes) -> bool:
     """Whether an image is flat artwork rather than a photograph.
 
@@ -813,6 +841,12 @@ async def discover(origin: str) -> Identity:
             if data[:200].lstrip().startswith((b"<svg", b"<?xml")):
                 # Asked for a PNG and given the vector anyway.
                 identity.logo_is_inline_svg = True
+                continue
+            elif not big_enough(data):
+                # A real logo asset is at least as wide as the slot it fills.
+                # Anything smaller is a favicon, a sprite or an icon, and
+                # filing one as the brand's mark puts a smudge on every email.
+                log.info("brand_identity.logo_too_small", url=url)
                 continue
             elif looks_like_a_mark(data):
                 surface = classify_image(data)

@@ -447,3 +447,39 @@ def test_a_logo_that_could_not_be_downloaded_is_not_a_logo_that_does_not_exist()
     assert record(Identity(read=True, logo_checked=False)).logo_url == "https://shop.test/logo.png"
     # Read the page and looked at every candidate: there is no such logo now.
     assert record(Identity(read=True, logo_checked=True)).logo_url is None
+
+
+# --------------------------------------------------- a favicon is not a logo
+
+
+def a_png(width: int, height: int = 40) -> bytes:
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (width, height), (10, 10, 10)).save(out, format="PNG")
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("width", [16, 32, 64, 119])
+def test_an_image_too_small_for_the_slot_is_not_a_logo(width: int) -> None:
+    """Brooklinen's footer carried `favicon.png?width=16&height=16` as its
+    mark, drawn at 120px. The critic found it in both reviews: "a 16px image
+    shown at 120px, so it renders as a blurred smudge"."""
+    assert brand_identity.big_enough(a_png(width)) is False
+
+
+@pytest.mark.parametrize("width", [120, 240, 600])
+def test_an_image_that_can_fill_the_slot_is_kept(width: int) -> None:
+    assert brand_identity.big_enough(a_png(width)) is True
+
+
+def test_the_measurement_is_the_pixels_not_the_url() -> None:
+    """That favicon's own query string said `width=600`. A request to a CDN is
+    not a measurement."""
+    assert brand_identity.big_enough(a_png(16)) is False
+
+
+def test_something_that_is_not_an_image_is_not_a_logo() -> None:
+    assert brand_identity.big_enough(b"certainly not a png") is False

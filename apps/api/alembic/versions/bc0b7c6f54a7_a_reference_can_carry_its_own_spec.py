@@ -14,7 +14,7 @@ from alembic import op
 # dialect, which fails at runtime inside the container rather than at review
 # time. Importing it here means every generated migration has it. Ruff's unused
 # import rule is waived for this file in pyproject.toml.
-from sqlalchemy.dialects import postgresql  # noqa: F401
+from sqlalchemy.dialects import postgresql
 
 revision: str = "bc0b7c6f54a7"
 down_revision: str | None = "3fa535194abd"

@@ -20,7 +20,7 @@ from alembic import op
 # dialect, which fails at runtime inside the container rather than at review
 # time. Importing it here means every generated migration has it. Ruff's unused
 # import rule is waived for this file in pyproject.toml.
-from sqlalchemy.dialects import postgresql  # noqa: F401
+from sqlalchemy.dialects import postgresql
 
 revision: str = "3fa535194abd"
 down_revision: str | None = "606faa38d852"
@@ -62,7 +62,6 @@ def upgrade() -> None:
         op.f("ix_library_import_logs_import_id"), "library_import_logs", ["import_id"], unique=False
     )
     # ### end Alembic commands ###
-
 
     op.execute("REVOKE ALL ON library_import_logs FROM sendox_app")
 

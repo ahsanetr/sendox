@@ -134,8 +134,10 @@ async def upload(
             accepted.append(_row(row))
         session.commit()
 
-    for item in accepted:
-        import_library_file.delay(item["id"])
+    # A different name from the upload loop above: `item` was an `UploadFile`
+    # there and a row dict here, and reusing it typed one as the other.
+    for queued in accepted:
+        import_library_file.delay(queued["id"])
 
     return {"accepted": accepted, "refused": refused}
 

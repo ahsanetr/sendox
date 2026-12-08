@@ -772,3 +772,48 @@ def test_a_reduced_product_renders_its_old_price_struck_through() -> None:
     assert "line-through" in blocks._price(kit, reduced)
     assert "699.00" in blocks._price(kit, reduced)
     assert "line-through" not in blocks._price(kit, full)
+
+
+def styling_kit():
+    """A kit belonging to nobody, for the block-level checks."""
+    from sendox_api.design.kit import BrandKit
+
+    return BrandKit(name="Testbrand")
+
+
+# ------------------------------------------- a band with no picture is no band
+
+
+def test_a_lifestyle_band_with_no_photograph_renders_nothing() -> None:
+    """An `mj-image` with an empty `src` is a coloured rectangle the height of
+    its padding. The critic read one as "the centre tile is an empty beige
+    block, so the grid reads as a mistake"."""
+    from sendox_api.design import blocks
+    from sendox_api.design.spec import LifestyleImage
+
+    assert blocks.lifestyle_image(LifestyleImage(image_url="   "), styling_kit(), []) == ""
+
+
+def test_a_lifestyle_band_with_a_photograph_still_renders_it() -> None:
+    from sendox_api.design import blocks
+    from sendox_api.design.spec import LifestyleImage
+
+    out = blocks.lifestyle_image(LifestyleImage(image_url="/library/x.webp"), styling_kit(), [])
+
+    assert "mj-image" in out and "/library/x.webp" in out
+
+
+def test_a_hero_with_no_photograph_keeps_its_words_without_the_empty_band() -> None:
+    """400px of flat colour with the words at the bottom is what the first
+    laken email was marked down for."""
+    from sendox_api.design import blocks
+    from sendox_api.design.spec import HeroOverlay
+
+    out = blocks.hero_overlay(
+        HeroOverlay(image_url="", headline="Winter sale", body="Up to 40%"),
+        styling_kit(),
+        [],
+    )
+
+    assert "mj-hero" not in out
+    assert "Winter sale" in out and "Up to 40%" in out
