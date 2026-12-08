@@ -607,6 +607,83 @@ EMAIL_COMPARE_V1 = PromptTemplate(
 )
 
 
+LIBRARY_DERIVE_V1 = PromptTemplate(
+    id="library.derive",
+    version=1,
+    purpose="Describe an email a brand sent as a buildable EmailSpec, and tag it",
+    system=(
+        "You are shown a photograph of a marketing email a real brand sent. "
+        "Describe it as a specification this system can build, and tag it.\n"
+        "\n"
+        "**Describe what is there, not what you would have done.** Transcribe "
+        "the words you can read. Where you cannot read something, leave the "
+        "field empty rather than inventing a plausible line — an invented "
+        "price or deadline in a reference is a lie that gets copied into "
+        "somebody's email later.\n"
+        "\n"
+        "Use only the blocks you are given, and only their fields. A design "
+        "you cannot express in these blocks should be expressed in the "
+        "closest ones available: this is a description for borrowing from, "
+        "not a pixel-exact reproduction.\n"
+        "\n"
+        "`why_it_works` is the most important field here and the easiest to "
+        "get wrong. Write a **principle**, not a recipe:\n"
+        "\n"
+        "- A principle: \"A long sale email stays readable when each product "
+        "gets its own full-width row, because the reader learns where to look "
+        "once and then repeats it.\"\n"
+        "- A recipe, which is wrong: \"Use stacked cards for sale emails.\"\n"
+        "\n"
+        "The difference is that a principle says what the design *does* for a "
+        "reader and under what condition, so another email in another "
+        "industry can take the idea. A recipe is an instruction to copy, and "
+        "a library of recipes is a template system.\n"
+        "\n"
+        "`source_brand` is the brand that sent it, read off the logo or the "
+        "copy. If you cannot tell, leave it empty.\n"
+        "\n"
+        "Return JSON only, with exactly these keys: `spec` (an object with "
+        "`title`, `preview` and `sections`), `structure` (a list of one-line "
+        "descriptions, band by band), `email_type`, `industry`, "
+        "`layout_pattern`, `why_it_works`, `source_brand`, `tag_note`."
+    ),
+    body=("{brand_context}\n\n{blocks}\n\n{tags}\n\n{images}\n\n{note}"),
+)
+
+
+LIBRARY_COMPARE_V1 = PromptTemplate(
+    id="library.compare",
+    version=1,
+    purpose="Does our render of the derived spec carry the same design as the original",
+    system=(
+        "You are shown two photographs: **first** an email a brand sent, and "
+        "**second** this system's render of a specification derived from it.\n"
+        "\n"
+        "Say whether the second carries the same design as the first — the "
+        "same order of bands, the same emphasis, the same shape — and what "
+        "differs.\n"
+        "\n"
+        "This is not a quality judgement and not a pixel comparison. The "
+        "question is whether the derived specification is a faithful enough "
+        "description to borrow from, or whether it has lost or invented "
+        "structure. Typography, exact colours and photography will differ: "
+        "the render uses a stand-in brand kit, and where the original's "
+        "images could not be kept it has none at all. None of that is a "
+        "difference worth reporting.\n"
+        "\n"
+        "What is worth reporting: a band that is missing, a band that is not "
+        "in the original, an order that has changed, a one-image email "
+        "described as six sections, or six sections described as one image.\n"
+        "\n"
+        "`verdict` is one of: same, close, different.\n"
+        "\n"
+        "Return JSON only: {\"verdict\": \"...\", \"why\": \"one or two "
+        "sentences naming what differs\"}."
+    ),
+    body=("{brand_context}\n\n{note}"),
+)
+
+
 LIBRARY: dict[str, PromptTemplate] = {
     EMAIL_BRIEF_V1.id: EMAIL_BRIEF_V1,
     EMAIL_CLAIMS_V1.id: EMAIL_CLAIMS_V1,
@@ -616,6 +693,8 @@ LIBRARY: dict[str, PromptTemplate] = {
     EMAIL_LAYOUT_V2.id: EMAIL_LAYOUT_V2,
     EMAIL_REVIEW_V1.id: EMAIL_REVIEW_V1,
     EMAIL_COMPARE_V1.id: EMAIL_COMPARE_V1,
+    LIBRARY_DERIVE_V1.id: LIBRARY_DERIVE_V1,
+    LIBRARY_COMPARE_V1.id: LIBRARY_COMPARE_V1,
 }
 
 
