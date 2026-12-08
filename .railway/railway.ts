@@ -282,6 +282,19 @@ export default defineRailway((ctx) => {
       ...sendingMail,
       // Library design uploads are written here.
       ...assets,
+      // Who may reach the operator dashboard and the reference importer.
+      //
+      // The API alone: `dependencies.platform_admin` is the only reader, and
+      // it answers 404 to everyone else so a merchant cannot tell the
+      // dashboard exists. Unset means *nobody* is an operator, which is the
+      // safe default and was also the live state until this was added —
+      // `/admin/library` answered 404 to its own author.
+      //
+      // A shared variable rather than a literal, because the list is both an
+      // access control and somebody's personal address, and neither belongs
+      // in git. Read from configuration and never from the database, so a
+      // write to `users` can never grant it.
+      PLATFORM_ADMINS: ctx.shared.PLATFORM_ADMINS,
       SENTRY_DSN: ctx.shared.SENTRY_DSN_API,
     },
   });
