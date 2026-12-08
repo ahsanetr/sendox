@@ -363,3 +363,26 @@ def test_the_best_round_is_the_one_kept_not_the_last() -> None:
             best = (one.total, one.number)
 
     assert best == (16, 2)
+
+
+# ------------------------------------------------- what the critic can read
+
+
+def test_a_picture_declares_what_it_actually_is() -> None:
+    """The screenshotter writes PNG, and assuming that was fine until the
+    first picture came from somewhere else. The reference library stores
+    WebP, and the API rejected the whole call — "specified image/png,
+    appears to be image/webp" — so the critic could not be shown the sent
+    emails its own scores were about to be compared against.
+    """
+    assert review.media_type(b"\x89PNG\r\n\x1a\n rest") == "image/png"
+    assert review.media_type(b"\xff\xd8\xff\xe0 rest") == "image/jpeg"
+    assert review.media_type(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == "image/webp"
+    assert review.media_type(b"GIF89a") == "image/gif"
+
+
+def test_an_unrecognised_picture_fails_at_the_api_rather_than_here() -> None:
+    """Guessing quietly would turn a bad image into a bad score. Everything
+    this pipeline produces is PNG, so that is the guess, and the API is the
+    one that gets to reject it."""
+    assert review.media_type(b"not a picture at all") == "image/png"

@@ -260,6 +260,30 @@ def rubric_block() -> str:
     return "\n".join(lines)
 
 
+# What a picture is, from its first bytes. The screenshotter writes PNG, and
+# assuming that was fine until the first picture came from somewhere else: the
+# reference library stores WebP, and the API rejected the call outright —
+# "specified image/png, appears to be image/webp". A critic that can only read
+# its own screenshots cannot be shown anything to compare them against.
+_MAGIC = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF8", "image/gif"),
+)
+
+
+def media_type(data: bytes) -> str:
+    """The media type of this picture, read rather than assumed."""
+    for magic, kind in _MAGIC:
+        if data.startswith(magic):
+            return kind
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    # Unknown: PNG is what everything in this pipeline produces, and a wrong
+    # guess fails loudly at the API rather than quietly here.
+    return "image/png"
+
+
 def parse(text: str) -> tuple[dict[str, int], list[Finding]]:
     """The critic's reply, as scores and findings. Raises on nonsense.
 
@@ -350,7 +374,7 @@ async def critique(
         agent=AGENT,
         assembled=assembled,
         requested_by=requested_by,
-        images=[claude.Image(data=data, media_type="image/png") for data in images],
+        images=[claude.Image(data=data, media_type=media_type(data)) for data in images],
     )
     scores, findings = parse(text)
     return scores, findings, row

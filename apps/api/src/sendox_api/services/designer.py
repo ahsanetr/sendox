@@ -731,44 +731,141 @@ def _swatches_for(
 OVERLAY_BLOCKS = ("hero_overlay",)
 
 
-async def make_heroes_readable(
-    settings: Settings, session: Session, spec: Any, pool: list[Any]
-) -> None:
-    """Swap a bright hero for a darkened copy of itself.
+def _pool_asset(pool: list[Any], url: str) -> Any:
+    """The pool row for this image, matched the way a CDN serves it.
 
-    The alternative is white type on a white sheet, which is what Bosant's
-    photography would have produced: 163 of its 194 pictures are bright
-    enough that white type on them is invisible, and the agent cannot be
-    expected to only ever choose from the other 31.
-
-    Done here rather than in the block, because the block renders a URL and
-    this has to fetch an image, shade it and store it — and done after
-    composition rather than at ingest, because most pictures never end up in
-    a hero and darkening all of them would be paying for 163 copies to use
-    perhaps one.
+    An exact match on the URL was not enough and this is why the check never
+    fired on the email that needed it: the design names a picture, the
+    renderer resolves it, and the address that comes back can carry a size or
+    a version — `?width=600&v=177…` — while the pool stored the one it
+    measured. Same photograph, different string, and the lookup silently
+    returned nothing.
     """
-    by_url = {row.url: row for row in pool}
+    if not url:
+        return None
+    exact = next((row for row in pool if row.url == url), None)
+    if exact is not None:
+        return exact
+    bare = url.split("?", 1)[0]
+    return next((row for row in pool if (row.url or "").split("?", 1)[0] == bare), None)
+
+
+async def make_heroes_readable(
+    settings: Settings, session: Session, spec: Any, pool: list[Any], kit: Any = None
+) -> list[str]:
+    """Make sure the words on every photograph can actually be read.
+
+    Returns what was done, for the render's warnings. The contrast between
+    the type and the third of the picture it sits on is a WCAG ratio, not a
+    judgement: it is computed, and if it fails the words are moved, and if
+    moving them is not enough the picture is darkened behind them, and if
+    that still fails it is reported rather than rendered and hoped over.
+
+    This replaces asking "is this photograph bright?" — which was a question
+    about the whole image and the best third of it, and passed a hero whose
+    white headline sat on a pale cream wall. The design critic scored that
+    email 15 of 16.
+    """
+    from sendox_api.design import legibility
+
     origin = settings.tracking_origin.rstrip("/")
+    text_colour = getattr(getattr(kit, "colors", None), "on_primary", "#ffffff") or "#ffffff"
+    notes: list[str] = []
 
     for section in spec.sections:
         if section.block not in OVERLAY_BLOCKS:
             continue
         current = getattr(section, "image_url", "")
-        asset = by_url.get(current)
-        if asset is None or not assets.needs_darkening(asset):
+        asset = _pool_asset(pool, current)
+        if asset is None:
+            # Nothing measured, so nothing can be said about it. Reported,
+            # because an unmeasured hero is exactly where this used to pass.
+            if current:
+                notes.append(
+                    f"the {section.block} photograph is not one we have measured, "
+                    "so its type could not be checked for contrast"
+                )
             continue
-        # Where the words go, which only the section knows. `hero_overlay`
-        # defaults to the bottom.
+
         area = str(getattr(section, "align", "bottom") or "bottom")
-        replacement = await assets.darkened_url(settings, session, asset, origin, area)
-        if replacement:
-            section.image_url = replacement
-            log.info(
-                "designer.hero_darkened",
-                block=section.block,
-                luminance=asset.luminance,
-                url=replacement,
+        here = legibility.read(asset, area, text_colour)
+        if here.readable:
+            continue
+
+        # 1. Move the words, which costs nothing and changes no pixel.
+        elsewhere = legibility.best_place(asset, text_colour)
+        if elsewhere.readable and elsewhere.area != area:
+            section.align = elsewhere.area
+            notes.append(
+                f"moved the {section.block} wording to the {elsewhere.area} of the "
+                f"photograph, where it reads at {elsewhere.contrast:.1f}:1"
             )
+            continue
+
+        # 2. Darken behind them.
+        darker = await assets.darkened_url(settings, session, asset, origin, area)
+        if not darker:
+            notes.append(
+                f"the type on the {section.block} photograph reads at "
+                f"{here.contrast:.1f}:1, below {legibility.MIN_CONTRAST}:1, and a "
+                "darkened copy could not be made"
+            )
+            continue
+        section.image_url = darker
+
+        # 3. Check the copy we just made, rather than assuming it worked.
+        shaded = _pool_asset(pool, darker) or await _measure_now(settings, darker)
+        after = legibility.read(shaded, area, text_colour) if shaded else None
+        if after is not None and not after.readable:
+            notes.append(
+                f"the {section.block} photograph was darkened and its type still "
+                f"reads at only {after.contrast:.1f}:1"
+            )
+        log.info(
+            "designer.hero_darkened",
+            block=section.block,
+            before=round(here.contrast, 2),
+            after=round(after.contrast, 2) if after else None,
+            area=area,
+        )
+
+    return notes
+
+
+async def _measure_now(settings: Settings, url: str) -> Any:
+    """Measure one image we just made, so the re-check is a measurement.
+
+    The darkened copy is ours and seconds old, so it is not in the pool and
+    never will be. Without this the second half of "darken, then check" would
+    be an assumption.
+    """
+    import httpx
+
+    from sendox_api.models import BrandAsset
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=assets.REQUEST_TIMEOUT,
+            follow_redirects=True,
+            headers={"User-Agent": assets.USER_AGENT},
+        ) as client:
+            data = await assets.fetch(client, url)
+    except (httpx.HTTPError, OSError) as exc:
+        log.info("designer.darkened_not_measured", url=url, error=str(exc)[:160])
+        return None
+    measured = assets.measure(data) if data else None
+    if measured is None:
+        return None
+    return BrandAsset(
+        url=url,
+        sha256=measured.sha256,
+        luminance=measured.luminance,
+        luminance_top=measured.luminance_top,
+        luminance_middle=measured.luminance_middle,
+        luminance_bottom=measured.luminance_bottom,
+        text_color=measured.text_color,
+        safe_text_area=measured.safe_text_area,
+    )
 
 
 def _shot_bytes(taken: list[Any]) -> list[bytes]:
@@ -1046,7 +1143,7 @@ async def review_render(
             this_round.note = f"could not design it again: {str(exc)[:160]}"
             break
 
-        await make_heroes_readable(settings, session, composition.spec, pool)
+        await make_heroes_readable(settings, session, composition.spec, pool, kit)
         built = await block_renderer.render(settings, composition.spec, kit, resolved)
         if not built.html:
             this_round.repairs = done
@@ -1179,7 +1276,7 @@ async def render_composed(
         preview=message.preheader,
     )
 
-    await make_heroes_readable(settings, session, composition.spec, pool)
+    legible = await make_heroes_readable(settings, session, composition.spec, pool, kit)
     result = await block_renderer.render(settings, composition.spec, kit, resolved)
     if not result.html:
         raise composer.CannotCompose(
@@ -1215,7 +1312,7 @@ async def render_composed(
             for title in section.products
             if title in titles
         ],
-        warnings=_composed_warnings(result, text),
+        warnings=_composed_warnings(result, text) + legible,
         design_plan=composition.plan.model_dump(by_alias=True),
         spec=composition.spec.model_dump(mode="json"),
         inspirations=composition.inspirations,
