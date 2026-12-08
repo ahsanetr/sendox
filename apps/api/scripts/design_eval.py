@@ -45,10 +45,13 @@ from sendox_api.models import (
     Product,
     Validation,
 )
-from sendox_api.services import brand_profile, copywriter, designer
+from sendox_api.services import brand_profile, copywriter, designer, validation
+
+# The same limit the build task gives its checks.
+from sendox_api.tasks import VALIDATION_SECONDS
 
 ROOT = Path(__file__).resolve().parent.parent
-SET = ROOT / "tests" / "fixtures" / "design_eval.json"
+SET = Path(__file__).resolve().parent / "design_eval.json"
 OUT = ROOT / "var" / "design-eval"
 
 
@@ -223,6 +226,16 @@ async def generate(settings: Settings, brand: str, tenant: uuid.UUID, run: Run) 
             row = session.get(Message, uuid.UUID(run.message_id))
             render = await designer.render(settings, session, tenant, row)
             run.render_id = str(render.id)
+
+            # The same checks the build task runs, with the same bound. The
+            # evaluation has to exercise what production does, not a quieter
+            # version of it — and validation lives in the task rather than in
+            # the designer, so calling the designer alone would skip it.
+            checked = await asyncio.wait_for(
+                validation.validate(settings, session, tenant, row),
+                timeout=VALIDATION_SECONDS,
+            )
+            render.validation_id = checked.id
             session.commit()
     except Exception as exc:  # noqa: BLE001 — one brand failing is a result
         run.error = f"{type(exc).__name__}: {exc}"[:300]

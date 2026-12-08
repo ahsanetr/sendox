@@ -51,6 +51,9 @@ RUN uv sync --extra ai --no-install-project
 COPY src ./src
 COPY alembic.ini ./
 COPY alembic ./alembic
+# The operational scripts: the brand evaluation, the design evaluation, the
+# asset migration. A few kilobytes, and they are run where the data is.
+COPY scripts ./scripts
 RUN uv sync --extra ai
 
 # Bake the local embedding model (all-MiniLM-L6-v2, ~79MB) into the image.

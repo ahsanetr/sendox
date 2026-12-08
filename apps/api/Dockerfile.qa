@@ -66,16 +66,11 @@ print('embedding model cached')"
 # Chromium alone, not the three engines Playwright can install. An email is
 # not tested cross-browser here; it is photographed, and one renderer that
 # matches what the mobile check already uses is the honest choice.
-COPY scripts/package.json ./scripts/package.json
+COPY scripts ./scripts
 RUN cd scripts \
     && npm install --omit=dev --no-audit --no-fund \
     && npx playwright install --with-deps chromium \
     && npm cache clean --force
-
-# The screenshot script itself, beside its manifest. `apps/api/scripts` in a
-# checkout and `/app/scripts` in the image are the same path relative to the
-# package, so the one code path that finds it works in both.
-COPY scripts/email-shots.mjs ./scripts/email-shots.mjs
 
 CMD ["celery", "-A", "sendox_api.worker.celery_app", "worker", \
      "--loglevel=INFO", "--pool=threads", "--concurrency=1", "-Q", "qa"]
