@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from sendox_api.design.spec import EmailSpec
 from sendox_api.services import library_derive as derive
 from sendox_api.services import library_tags as tags
 
@@ -211,3 +212,78 @@ def test_the_stand_in_kit_belongs_to_nobody() -> None:
     """Rendering the derived spec in the source brand's colours would be a
     better-looking comparison and a worse test."""
     assert derive.neutral_kit().name == "Reference"
+
+
+# --------------------------------- the shapes a model gets slightly wrong
+
+
+def test_a_section_nested_under_props_is_lifted() -> None:
+    """The importer asked for a flat `EmailSpec` while showing the design
+    plan's vocabulary, so twenty-three of twenty-eight files came back with
+    every field one level too deep."""
+    lifted = derive.flatten_sections(
+        {"sections": [{"block": "hero_overlay", "props": {"headline": "H", "image_url": ""}}]}
+    )
+
+    assert lifted["sections"][0] == {"block": "hero_overlay", "headline": "H", "image_url": ""}
+
+
+def test_a_button_given_as_a_string_becomes_a_button() -> None:
+    """`"SHOP NOW"` has one obvious reading, and rejecting the whole email
+    over it costs another vision call."""
+    fixed = derive.coerce_sections(
+        {"sections": [{"block": "closing_cta", "heading": "Last chance", "button": "Buy"}]}
+    )
+
+    assert fixed["sections"][0]["button"] == {"label": "Buy", "url": ""}
+
+
+def test_a_literal_outside_its_list_falls_back_to_the_default() -> None:
+    """`align: "center"` where only top and bottom exist: the field is
+    optional, so the default beats discarding the description."""
+    fixed = derive.coerce_sections(
+        {
+            "sections": [
+                {"block": "hero_overlay", "image_url": "", "headline": "H", "align": "center"}
+            ]
+        }
+    )
+
+    assert "align" not in fixed["sections"][0]
+    assert EmailSpec.model_validate({"title": "t", "sections": fixed["sections"]})
+
+
+def test_a_string_where_a_boolean_belongs_is_read_as_one() -> None:
+    fixed = derive.coerce_sections(
+        {"sections": [{"block": "closing_cta", "heading": "H", "pill": "true"}]}
+    )
+
+    assert fixed["sections"][0]["pill"] is True
+
+
+def test_a_block_that_does_not_exist_is_dropped_not_kept() -> None:
+    """Keeping it only fails the whole spec later."""
+    fixed = derive.coerce_sections(
+        {"sections": [{"block": "logo_header"}, {"block": "carousel", "slides": 3}]}
+    )
+
+    assert [section["block"] for section in fixed["sections"]] == ["logo_header"]
+
+
+def test_a_field_the_block_does_not_have_is_dropped() -> None:
+    fixed = derive.coerce_sections(
+        {"sections": [{"block": "logo_header", "headline": "not a field here"}]}
+    )
+
+    assert fixed["sections"][0] == {"block": "logo_header"}
+
+
+def test_the_vocabulary_states_the_shape_of_every_field() -> None:
+    """Field names alone produced `button: "SHOP NOW"` and `pill: "true"`."""
+    described = derive.blocks_for_import()
+
+    assert "{label: text, url: text}" in described
+    assert 'one of "top" | "bottom"' in described
+    assert "true or false" in described
+    # And it still says what a section is, which is the thing that was wrong.
+    assert "no `props`" in described

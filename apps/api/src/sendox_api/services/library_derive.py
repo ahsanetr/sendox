@@ -144,11 +144,11 @@ def blocks_for_import() -> str:
         for named, info in model.model_fields.items():
             if named == "block":
                 continue
-            mark = "required" if info.is_required() else "optional"
-            fields.append(f"{named} ({mark})")
+            mark = "" if info.is_required() else ", optional"
+            fields.append(f"      {named}: {_shape(info.annotation)}{mark}")
         doc = (model.__doc__ or "").strip().split("\n")[0]
         lines.append(f"- `{name}` — {doc}")
-        lines.append(f"    {', '.join(fields) if fields else 'no fields'}")
+        lines.extend(fields or ["      no fields"])
     lines += [
         "",
         "**Every required field must be present**, even when you have nothing to",
@@ -169,6 +169,46 @@ def blocks_for_import() -> str:
     return "\n".join(lines)
 
 
+def _shape(annotation: Any) -> str:
+    """What a field will accept, in words a model can follow.
+
+    The first version of this listed field *names* and whether they were
+    required, and nothing about their type — so `button` came back as the
+    string "SHOP NOW" rather than `{"label": ..., "url": ...}`, `align` as
+    "center" where only top and bottom exist, and `pill` as a string. Shape
+    errors replaced the nesting errors one for one.
+
+    Read off the annotations rather than written down, so a field that changes
+    type says so here the same day.
+    """
+    import typing
+
+    from pydantic import BaseModel
+
+    origin = typing.get_origin(annotation)
+    args = typing.get_args(annotation)
+
+    if origin is typing.Literal:
+        return "one of " + " | ".join(f'"{value}"' for value in args)
+    if origin in (list, set, tuple):
+        inner = _shape(args[0]) if args else "text"
+        return f"a list of {inner}"
+    if origin is typing.Union or str(origin) == "<class 'types.UnionType'>":
+        real = [arg for arg in args if arg is not type(None)]
+        rendered = " or ".join(_shape(arg) for arg in real)
+        return f"{rendered}, or null"
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        inner = ", ".join(
+            f"{named}: {_shape(info.annotation)}" for named, info in annotation.model_fields.items()
+        )
+        return "{" + inner + "}"
+    if annotation is bool:
+        return "true or false"
+    if annotation in (int, float):
+        return "a number"
+    return "text"
+
+
 def flatten_sections(spec: dict[str, Any]) -> dict[str, Any]:
     """Lift a section's `props` up into the section.
 
@@ -187,6 +227,78 @@ def flatten_sections(spec: dict[str, Any]) -> dict[str, Any]:
             section = {**inner, **section}
         lifted.append(section)
     return {**spec, "sections": lifted}
+
+
+def coerce_sections(spec: dict[str, Any]) -> dict[str, Any]:
+    """Repair the near-misses rather than rejecting the whole description.
+
+    A spec is all-or-nothing: one optional field of the wrong shape and the
+    entire email is "no usable spec", which costs another vision call to ask
+    again. These three slips accounted for every remaining failure after the
+    nesting was fixed, and each has one obvious reading:
+
+    * a button given as `"SHOP NOW"` means `{"label": "SHOP NOW", "url": ""}`;
+    * `"true"` means `true`;
+    * a Literal given a value outside its list — `align: "center"` where only
+      top and bottom exist — means the model had something in mind the block
+      cannot express, and the field is optional, so the default is a better
+      answer than discarding the email.
+
+    Anything not understood is dropped rather than guessed at. A key the block
+    does not have is not information, and leaving it in only fails validation
+    later.
+    """
+    import typing
+
+    from pydantic import BaseModel
+
+    from sendox_api.design import spec as spec_module
+
+    sections = spec.get("sections")
+    if not isinstance(sections, list):
+        return spec
+
+    mended: list[Any] = []
+    for section in sections:
+        if not isinstance(section, dict):
+            continue
+        model = spec_module.BY_BLOCK.get(str(section.get("block")))
+        if model is None:
+            # A block that does not exist cannot be rendered under any
+            # reading, and keeping it fails the whole spec.
+            continue
+        out: dict[str, Any] = {"block": section.get("block")}
+        for named, value in section.items():
+            if named == "block":
+                continue
+            info = model.model_fields.get(named)
+            if info is None:
+                continue
+            annotation = info.annotation
+            args = typing.get_args(annotation)
+            real = [arg for arg in args if arg is not type(None)]
+
+            if typing.get_origin(annotation) is typing.Literal and value not in args:
+                continue
+            if annotation is bool and isinstance(value, str):
+                value = value.strip().lower() in ("true", "yes", "1")
+            if isinstance(value, str) and real:
+                nested = real[0]
+                if isinstance(nested, type) and issubclass(nested, BaseModel):
+                    labels = [f for f in nested.model_fields if f in ("label", "text", "heading")]
+                    if labels:
+                        # The string is the label; the model's other required
+                        # fields get an empty one. `Button` needs a `url` too,
+                        # and a button pointing nowhere is what a reference's
+                        # button is — we do not keep other brands' links.
+                        value = {
+                            named_field: ""
+                            for named_field, field_info in nested.model_fields.items()
+                            if field_info.is_required()
+                        } | {labels[0]: value}
+            out[named] = value
+        mended.append(out)
+    return {**spec, "sections": mended}
 
 
 def neutral_kit() -> BrandKit:
@@ -345,7 +457,9 @@ async def derive(
         _unreadable(session, import_id, "derive", str(exc))
         raise
     raw_spec = answer.get("spec")
-    spec: dict[str, Any] = flatten_sections(raw_spec) if isinstance(raw_spec, dict) else {}
+    spec: dict[str, Any] = (
+        coerce_sections(flatten_sections(raw_spec)) if isinstance(raw_spec, dict) else {}
+    )
     return Derived(
         spec=spec,
         structure=[str(line) for line in (answer.get("structure") or [])][:20],
