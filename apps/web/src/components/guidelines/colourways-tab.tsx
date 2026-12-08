@@ -180,7 +180,7 @@ export function ColourwaysTab() {
       show as a dot in an email. The rest are named in words instead — a dot in the wrong
       colour says something false about the product.`}
     >
-      {error && <p className="text-[0.8125rem] text-critical">{error}</p>}
+      {error && <p className="text-[0.8125rem] text-destructive">{error}</p>}
 
       <div className="flex flex-col gap-5">
         {data.families.map((family) => (

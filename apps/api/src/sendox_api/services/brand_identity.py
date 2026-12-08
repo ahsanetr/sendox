@@ -718,6 +718,15 @@ async def discover(origin: str) -> Identity:
         # Read before the chrome is stripped: the signals live in the head and
         # in the platform's own scripts, which the text crawl removes.
         identity.locale = locale_reader.detect(html)
+        # What the shop calls itself, which is not what the workspace is
+        # called. Until this was read, every email signed itself with the
+        # workspace name — so a sandbox workspace called "Bosant (real)" sent
+        # emails footed "BOSANT (REAL)", and the design critic flagged it as
+        # an unfinished placeholder two rounds running. It is the same signal
+        # the evaluation already checks: og:site_name, then the shop's own
+        # structured data, then its title.
+        if facts.name:
+            identity.locale._offer("display_name", facts.name, locale_reader.STRUCTURED)
 
         # --- colours
         css = await _stylesheets(client, html, origin)

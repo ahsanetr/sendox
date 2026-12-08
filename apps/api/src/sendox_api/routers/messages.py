@@ -33,6 +33,7 @@ from sendox_api.clients import claude
 from sendox_api.clients.mjml import MjmlRenderError
 from sendox_api.db import tenant_session
 from sendox_api.dependencies import SettingsDep, Workspace
+from sendox_api.design import review
 from sendox_api.models import (
     EmailRender,
     MemberRole,
@@ -475,6 +476,69 @@ class DecisionIn(BaseModel):
 
 def _validation_detail(row: Validation, prompt_log: PromptLog | None = None) -> dict[str, Any]:
     return validation.as_detail(row, prompt_log)
+
+
+@router.get("/{message_id}/review", summary="What the design critic saw, round by round")
+async def read_review(
+    message_id: uuid.UUID, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    """Every round of looking at the latest build, oldest first.
+
+    The sequence is the point: what the first attempt scored, what was
+    changed, and whether it got better. A single final score cannot show an
+    improvement, and an improvement is the claim this step exists to support.
+
+    `{"rounds": []}` rather than a 404 when it has not been looked at —
+    looking happens on its own queue a minute or two behind the build, so an
+    empty list is the normal state of a fresh render.
+    """
+    from sendox_api.models import EmailReview
+
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        message = session.get(Message, message_id)
+        if message is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such message")
+        render = designer.latest(session, message_id)
+        if render is None:
+            return {"rounds": [], "render_id": None}
+
+        rounds = session.scalars(
+            select(EmailReview)
+            .where(EmailReview.render_id == render.id)
+            .order_by(EmailReview.round)
+        ).all()
+        return {
+            "render_id": str(render.id),
+            "rounds": [
+                {
+                    "round": row.round,
+                    "total": row.total,
+                    "passed": row.passed,
+                    "scores": row.scores,
+                    "findings": row.findings,
+                    "repairs": row.repairs,
+                    "note": row.note,
+                    # The photographs are stored where the worker wrote them;
+                    # the UI shows what was measured rather than the images,
+                    # which live on the worker's disk and not behind the API.
+                    "shots": [
+                        {
+                            "width": shot.get("width"),
+                            "height": shot.get("height"),
+                            "overflow": shot.get("overflow"),
+                            "gaps": shot.get("gaps"),
+                            "stretched": shot.get("stretched"),
+                            "wrapped_buttons": shot.get("wrapped_buttons"),
+                        }
+                        for shot in row.shots or []
+                    ],
+                    "looked_at": row.created_at.isoformat(),
+                }
+                for row in rounds
+            ],
+            "best": max((row.total for row in rounds), default=0),
+            "criteria": list(review.RUBRIC),
+        }
 
 
 @router.get("/{message_id}/validation", summary="The latest validation of this draft")

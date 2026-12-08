@@ -22,6 +22,11 @@ settings = get_settings()
 # startup, where somebody debugging it is already looking.
 freshness.warn_if_stale()
 
+# The queue the visual QA loop runs on. Named here because three places need
+# to agree about it: the router below, the worker that drains it, and the
+# task that enqueues onto it.
+QA_QUEUE = "qa"
+
 celery_app = Celery(
     "sendox",
     broker=settings.redis_url,
@@ -39,6 +44,12 @@ celery_app.conf.update(
     task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,
     result_expires=3600,
+    # Looking at an email holds a browser open for a minute or two and a few
+    # hundred megabytes with it. On the shared queue, four of those at once
+    # would starve every send, sync and crawl behind them — so the QA work
+    # goes to its own queue, drained by its own worker at concurrency one.
+    # Everything else keeps the default queue and its four threads.
+    task_routes={"sendox.review_render": {"queue": QA_QUEUE}},
     # Periodic jobs land here as phases need them (e.g. the 15-minute Shopify
     # incremental sync in phase 2.1).
     beat_schedule={

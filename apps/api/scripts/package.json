@@ -1,0 +1,8 @@
+{
+  "name": "sendox-browser",
+  "private": true,
+  "description": "The browser the visual QA loop drives. Its own manifest, beside the script, so the worker image installs one dependency and not the whole web workspace.",
+  "dependencies": {
+    "playwright": "^1.64.0"
+  }
+}

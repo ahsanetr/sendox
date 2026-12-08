@@ -70,6 +70,7 @@ import {
 import { LogoGuide, TypeGuide } from "./brand-book";
 import { BrandVoice } from "./brand-voice";
 import { KitPreview } from "./kit-preview";
+import { AddressingTab } from "./addressing-tab";
 import { ColourwaysTab } from "./colourways-tab";
 import { PicturesTab } from "./pictures-tab";
 
@@ -390,7 +391,12 @@ export function BrandGuidelines() {
             className="rise mt-4 flex flex-col gap-4"
             key={tab}
           >
-            {tab === "brand" && <BrandVoice />}
+            {tab === "brand" && (
+              <>
+                <AddressingTab />
+                <BrandVoice />
+              </>
+            )}
             {tab === "logo" && (
               <LogoTab
                 draft={draft}

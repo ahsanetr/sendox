@@ -301,7 +301,13 @@ def derive(session: Session, tenant_id: uuid.UUID) -> BrandKit:
         palette.on_primary_muted = "#444444"
         palette.on_primary_faint = "#6b6b6b"
 
-    name = (tenant.name if tenant else "") or "Your brand"
+    # What the brand calls itself, then what the workspace is called, then a
+    # placeholder. The workspace name is an internal label — "Bosant (real)",
+    # "Acme staging" — and it used to be what every email signed itself with.
+    from sendox_api.services import brand_profile
+
+    stated = brand_profile.resolve_locale(session, tenant_id).display_name
+    name = (stated or "").strip() or (tenant.name if tenant else "") or "Your brand"
     site = (tenant.source_url if tenant else "") or ""
 
     return BrandKit(

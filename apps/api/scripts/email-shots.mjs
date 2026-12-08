@@ -13,9 +13,26 @@
 // where the large empty gaps are. A critic told "there is a 220px gap below
 // section 4" writes a useful instruction; one left to infer it from a picture
 // invents one.
-import { chromium } from "playwright";
+// Playwright is resolved from wherever it is installed, which is not always
+// beside this script: the worker image installs it in `scripts/node_modules`
+// next door, and a developer's checkout already has it in the web workspace
+// for the mobile check. Node resolves a bare import from the *script's* tree
+// and not from the working directory, so the location is passed in rather
+// than guessed at — otherwise the same file works in one layout and not the
+// other.
 import { mkdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const where = process.env.SENDOX_PLAYWRIGHT_DIR;
+const loaded = where
+  ? await import(pathToFileURL(join(where, "node_modules", "playwright", "index.js")).href)
+  : await import("playwright");
+const chromium = loaded.chromium ?? loaded.default?.chromium;
+if (!chromium) {
+  console.error("playwright was found but has no chromium export");
+  process.exit(2);
+}
 
 const [file, outDir] = process.argv.slice(2);
 if (!file || !outDir) {
@@ -34,10 +51,18 @@ async function shoot(width, name) {
     // that downscales it anyway.
     deviceScaleFactor: 1,
   });
-  await page.goto("file://" + resolve(file), { waitUntil: "load" });
-  // Pictures are the point of the photograph, so wait for them — but not
-  // forever: a CDN that will not answer must not hang the pipeline.
-  await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
+  // `load` waits for every subresource, so one slow image on somebody's CDN
+  // takes the whole review down with it — which is what happened: a thirty
+  // second timeout on an email whose pictures were fine except one.
+  //
+  // So: wait for the document, then give the pictures a bounded moment, then
+  // photograph whatever is there. An image that never arrived shows up in
+  // the measurements as one that did not load, which is a finding rather
+  // than a failure.
+  await page
+    .goto("file://" + resolve(file), { waitUntil: "domcontentloaded", timeout: 20000 })
+    .catch(() => {});
+  await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
 
   const measured = await page.evaluate(() => {
     const doc = document.documentElement;

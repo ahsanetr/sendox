@@ -314,6 +314,75 @@ def collect_pictures(self: Any, tenant_id: str) -> dict[str, Any]:
     return asyncio.run(run())
 
 
+@celery_app.task(name="sendox.backfill_display_names", bind=True, max_retries=1)
+def backfill_display_names(self: Any, tenant_id: str | None = None) -> dict[str, Any]:
+    """Read the shop's own name into the locale for workspaces crawled before
+    it was being recorded. No network: it is already in `site_facts`."""
+    import uuid as _uuid
+
+    from sqlalchemy import select
+
+    from sendox_api.db import get_sessionmaker, tenant_session
+    from sendox_api.models import Tenant
+    from sendox_api.services import brand_profile
+
+    settings = get_settings()
+    if tenant_id:
+        wanted = [_uuid.UUID(tenant_id)]
+    else:
+        with get_sessionmaker(settings)() as session:
+            wanted = list(session.scalars(select(Tenant.id)))
+
+    named: dict[str, str] = {}
+    for tenant in wanted:
+        with tenant_session(settings, tenant) as session:
+            found = brand_profile.backfill_display_name(session, tenant)
+            if found:
+                named[str(tenant)] = found
+    return {"status": "ok", "looked": len(wanted), "named": named}
+
+
+@celery_app.task(name="sendox.review_render", bind=True, max_retries=0)
+def review_render(
+    self: Any, tenant_id: str, render_id: str, requested_by: str | None = None
+) -> dict[str, Any]:
+    """Look at a built email and improve it. Routed to the `qa` queue.
+
+    `max_retries=0` for the same reason as the pipeline: each round is a
+    browser, a model call and sometimes a whole redesign, and retrying the
+    expensive half to fix the cheap half is how a loop like this quietly
+    costs a merchant ten times what it should. A review that fails is
+    recorded as one that failed.
+    """
+    import asyncio
+    import uuid as _uuid
+
+    from sendox_api.db import tenant_session
+    from sendox_api.services import designer
+
+    settings = get_settings()
+    tenant = _uuid.UUID(tenant_id)
+
+    async def run() -> dict[str, Any]:
+        with tenant_session(settings, tenant) as session:
+            rounds = await designer.review_render(
+                settings,
+                session,
+                tenant,
+                _uuid.UUID(render_id),
+                requested_by=_uuid.UUID(requested_by) if requested_by else None,
+            )
+            return {
+                "status": "ok",
+                "render_id": render_id,
+                "rounds": len(rounds),
+                "scored": [one.total for one in rounds],
+                "passed": any(one.passed for one in rounds),
+            }
+
+    return asyncio.run(run())
+
+
 @celery_app.task(name="sendox.read_swatch_colours", bind=True, max_retries=1)
 def read_swatch_colours(self: Any, tenant_id: str) -> dict[str, Any]:
     """Read each colourway's colour off its own photograph.

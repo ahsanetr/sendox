@@ -885,6 +885,190 @@ def _store_rounds(
     session.flush()
 
 
+async def review_render(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    render_id: uuid.UUID,
+    *,
+    requested_by: uuid.UUID | None = None,
+) -> list[Any]:
+    """Photograph a built email, score it, improve it, and keep the best.
+
+    Runs on its own queue because it holds a browser open for a minute or
+    two: on the shared queue four of these at once would starve every send
+    and sync behind them.
+
+    Round one photographs the email that was built. After that, the
+    mechanical complaints are repaired in place — a band dropped, a hero
+    darkened, a photograph swapped — and everything else goes back to the
+    designer as a note, which produces a fresh design to photograph. At most
+    `review.MAX_ROUNDS`, stopping the moment a round passes.
+
+    The best round is kept, not the last: a fresh design can be worse, and on
+    the first real brief the three rounds scored 10, 13 and 11.
+    """
+    from sendox_api.design import composer, derive, review
+    from sendox_api.design import renderer as block_renderer
+    from sendox_api.design.spec import EmailSpec
+
+    row = session.get(EmailRender, render_id)
+    if row is None:
+        raise RuntimeError("the render disappeared before it could be looked at")
+    message = session.get(Message, row.message_id)
+    if message is None:
+        raise RuntimeError("the draft disappeared before its render could be looked at")
+
+    rounds: list[Any] = []
+    where = Path(tempfile.mkdtemp(prefix="sendox-review-"))
+
+    # Everything a repair or a redesign needs, rebuilt from what is stored.
+    kit = derive.load(session, tenant_id)
+    titles, resolved = _catalogue_for_composer(session, tenant_id)
+    context = brand_resolver.resolve(
+        session,
+        tenant_id,
+        focus=_focus(message),
+        named=named_products(message),
+        limit=MAX_PRODUCTS,
+    )
+    pool = context.images.rows
+    spec = EmailSpec.model_validate(row.spec) if row.spec else None
+    html = row.html
+    best: tuple[int, str, str, str] | None = None
+
+    for attempt in range(1, review.MAX_ROUNDS + 1):
+        this_round = await look_once(
+            settings,
+            session,
+            tenant_id,
+            number=attempt,
+            html=html,
+            where=where,
+            spec=spec,
+            brand=brand_context.as_prompt_block(context.brand)[:2000],
+            brief=message.goal or "",
+            requested_by=requested_by,
+        )
+        rounds.append(this_round)
+        if best is None or this_round.total > best[0]:
+            best = (this_round.total, html, row.mjml, row.text)
+
+        if this_round.passed or not this_round.scores or attempt == review.MAX_ROUNDS:
+            break
+
+        # The certain repairs first: a redesign might lose what was working.
+        done: list[str] = []
+        if spec is not None:
+            done = await repair_in_place(settings, session, this_round, spec=spec, pool=pool)
+            if done:
+                rebuilt = await block_renderer.render(settings, spec, kit, resolved)
+                if rebuilt.html:
+                    html, row.mjml, row.text = (
+                        rebuilt.html,
+                        rebuilt.mjml,
+                        block_renderer.plain_text(spec, kit),
+                    )
+                    best = (this_round.total, html, row.mjml, row.text)
+
+        notes = review.notes_for_next_round(this_round.findings)
+        if not notes:
+            this_round.repairs = done
+            this_round.note = "nothing left to act on: the findings name no change"
+            break
+
+        with global_session(settings) as library:
+            library_rows = list(templates.catalogue(library))
+        try:
+            composition = await composer.compose(
+                settings,
+                session,
+                tenant_id,
+                message.goal or "",
+                kit,
+                library_rows=library_rows,
+                brand_context=brand_context.as_prompt_block(context.brand),
+                product_context=catalogue_block(context),
+                product_ids=titles,
+                images=context.images.by_name(),
+                asset_pool=pool,
+                destinations=_destinations(context, kit),
+                critique=notes,
+                requested_by=requested_by,
+                title=(message.subject_variants[0] if message.subject_variants else ""),
+                preview=message.preheader,
+            )
+        except (composer.CannotCompose, generation.GenerationUnavailable) as exc:
+            this_round.repairs = done
+            this_round.note = f"could not design it again: {str(exc)[:160]}"
+            break
+
+        await make_heroes_readable(settings, session, composition.spec, pool)
+        built = await block_renderer.render(settings, composition.spec, kit, resolved)
+        if not built.html:
+            this_round.repairs = done
+            this_round.note = "the new design did not compile, so the previous one stands"
+            break
+
+        done.append("designed again from the critique")
+        this_round.repairs = done
+        spec, html = composition.spec, built.html
+        row.mjml, row.text = built.mjml, block_renderer.plain_text(composition.spec, kit)
+        row.design_plan = composition.plan.model_dump(by_alias=True)
+        row.inspirations = composition.inspirations
+        row.reason = composition.plan.idea
+
+    if best is not None:
+        _, row.html, row.mjml, row.text = best
+        row.html_bytes = len(row.html.encode())
+    if spec is not None:
+        row.spec = spec.model_dump(mode="json")
+    session.flush()
+
+    _store_rounds(session, tenant_id, row, rounds)
+    log.info(
+        "designer.reviewed",
+        tenant=str(tenant_id),
+        render=str(render_id),
+        rounds=len(rounds),
+        scored=[one.total for one in rounds],
+        passed=any(one.passed for one in rounds),
+    )
+    return rounds
+
+
+def _queue_review(
+    tenant_id: uuid.UUID, render_id: uuid.UUID, requested_by: uuid.UUID | None
+) -> None:
+    """Ask for this render to be looked at. Never fails the build.
+
+    A broker that will not take the message leaves the email exactly as it
+    is — built, validated, unreviewed — which is the state everything already
+    handles. Failing the build because the critic could not be queued would
+    trade a finished email for no email.
+    """
+    from sendox_api.tasks import review_render
+
+    try:
+        review_render.delay(
+            str(tenant_id), str(render_id), str(requested_by) if requested_by else None
+        )
+    except Exception as exc:  # noqa: BLE001 - any broker failure is the same here
+        log.warning("designer.review_not_queued", render=str(render_id), error=str(exc)[:200])
+
+
+def _destinations(context: Any, kit: Any) -> dict[str, str]:
+    """The pages this email may send a reader to, by name."""
+    return {
+        name: url
+        for name, url in (
+            ("collection", context.collection.url if context.collection else ""),
+            ("home", kit.site_url),
+        )
+        if url
+    }
+
+
 async def render_composed(
     settings: Settings,
     session: Session,
@@ -927,103 +1111,38 @@ async def render_composed(
     with global_session(settings) as library:
         library_rows = list(templates.catalogue(library))
 
-    # The pages this email may send a reader to, by name. The plan names one
-    # and the address is resolved here, the same discipline as a product: a
-    # model asked for a URL invents a plausible one.
-    destinations = {
-        name: url
-        for name, url in (
-            ("collection", context.collection.url if context.collection else ""),
-            ("home", kit.site_url),
-        )
-        if url
-    }
+    # The plan names a destination and the address is resolved here, the same
+    # discipline as a product: a model asked for a URL invents a plausible one.
+    destinations = _destinations(context, kit)
 
-    # Design it, look at it, design it again from what was found. At most
-    # `review.MAX_ROUNDS` passes, and it stops the moment a round passes:
-    # each round is a composition, a browser and a critique, and a loop that
-    # argues with itself until it is happy is spending a merchant's money to
-    # do it.
-    from sendox_api.design import review
+    # One composition here. Looking at it costs a browser and a minute or
+    # two, so it runs on its own queue — see `sendox.review_render` — and a
+    # merchant gets their email now rather than after the third round.
+    composition = await composer.compose(
+        settings,
+        session,
+        tenant_id,
+        message.goal or "",
+        kit,
+        library_rows=library_rows,
+        brand_context=brand_context.as_prompt_block(context.brand),
+        product_context=catalogue_block(context),
+        product_ids=titles,
+        images=images,
+        asset_pool=pool,
+        destinations=destinations,
+        requested_by=requested_by,
+        title=(message.subject_variants[0] if message.subject_variants else ""),
+        preview=message.preheader,
+    )
 
-    where = Path(tempfile.mkdtemp(prefix="sendox-review-"))
-    rounds: list[Any] = []
-    critique = ""
-    composition = None
-    result = None
-    # The best round, not the last one. Each round is a fresh design from the
-    # critique, and a fresh design can be worse: on the laken brief the three
-    # rounds scored 10, 13 and 11, and keeping the last would have shipped
-    # the 11 and reported an improvement that had been thrown away.
-    best: tuple[int, Any, Any] | None = None
-    for attempt in range(1, review.MAX_ROUNDS + 1):
-        composition = await composer.compose(
-            settings,
-            session,
-            tenant_id,
-            message.goal or "",
-            kit,
-            library_rows=library_rows,
-            brand_context=brand_context.as_prompt_block(context.brand),
-            product_context=catalogue_block(context),
-            product_ids=titles,
-            images=images,
-            asset_pool=pool,
-            destinations=destinations,
-            critique=critique,
-            requested_by=requested_by,
-            title=(message.subject_variants[0] if message.subject_variants else ""),
-            preview=message.preheader,
+    await make_heroes_readable(settings, session, composition.spec, pool)
+    result = await block_renderer.render(settings, composition.spec, kit, resolved)
+    if not result.html:
+        raise composer.CannotCompose(
+            f"the design compiled to nothing: {'; '.join(result.errors[:2])}"
         )
 
-        await make_heroes_readable(settings, session, composition.spec, pool)
-        result = await block_renderer.render(settings, composition.spec, kit, resolved)
-        if not result.html:
-            raise composer.CannotCompose(
-                f"the design compiled to nothing: {'; '.join(result.errors[:2])}"
-            )
-
-        this_round = await look_once(
-            settings,
-            session,
-            tenant_id,
-            number=attempt,
-            html=result.html,
-            where=where,
-            spec=composition.spec,
-            brand=brand_context.as_prompt_block(context.brand)[:2000],
-            brief=message.goal or "",
-            requested_by=requested_by,
-        )
-        rounds.append(this_round)
-        if best is None or this_round.total > best[0]:
-            best = (this_round.total, composition, result)
-
-        if this_round.passed or not this_round.scores or attempt == review.MAX_ROUNDS:
-            # Passed, or there was no browser to look with, or out of rounds.
-            break
-
-        # The repairs that need no model first — they are certain, and a
-        # redesign might lose what was already working.
-        done = await repair_in_place(
-            settings, session, this_round, spec=composition.spec, pool=pool
-        )
-        if done:
-            this_round.repairs = done
-            rebuilt = await block_renderer.render(settings, composition.spec, kit, resolved)
-            if rebuilt.html:
-                result = rebuilt
-                # The repaired build is what was scored from here on, so it is
-                # what this round's score belongs to.
-                best = (this_round.total, composition, result)
-        critique = review.notes_for_next_round(this_round.findings)
-        if not critique and not done:
-            this_round.note = "nothing to act on: no repairs and no notes"
-            break
-
-    if best is not None:
-        _, composition, result = best
-    assert composition is not None and result is not None
     text = block_renderer.plain_text(composition.spec, kit)
 
     next_version = (
@@ -1055,6 +1174,7 @@ async def render_composed(
         ],
         warnings=_composed_warnings(result, text),
         design_plan=composition.plan.model_dump(by_alias=True),
+        spec=composition.spec.model_dump(mode="json"),
         inspirations=composition.inspirations,
         rendered_by=requested_by,
         rendered_at=datetime.now(UTC),
@@ -1062,10 +1182,11 @@ async def render_composed(
     session.add(row)
     session.flush()
 
-    # Every round, including one that says there was no browser to look with.
-    # Nothing upstream of here has ever seen the email, and an unlooked-at
-    # email must not read as one that passed.
-    _store_rounds(session, tenant_id, row, rounds)
+    # Hand it to the QA queue. Enqueued rather than awaited: looking at it
+    # takes a browser and a minute or two, and the merchant who pressed the
+    # button should have their email before that. The rounds appear beside
+    # the draft as they land.
+    _queue_review(tenant_id, row.id, requested_by)
 
     log.info(
         "designer.composed",
@@ -1076,9 +1197,6 @@ async def render_composed(
         closest=composition.closest,
         similarity=composition.similarity,
         attempts=composition.attempts,
-        rounds=len(rounds),
-        scored=[one.total for one in rounds],
-        passed=rounds[-1].passed if rounds else False,
         html_bytes=row.html_bytes,
     )
     return row

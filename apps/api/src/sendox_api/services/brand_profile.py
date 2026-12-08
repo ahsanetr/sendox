@@ -56,6 +56,12 @@ def update_profile(
     logo_url: str | None = None,
     brand_colors: list[str] | None = None,
     corrections: dict[str, list[str] | None] | None = None,
+    display_name: str | None = None,
+    sender_name: str | None = None,
+    sender_email: str | None = None,
+    footer_text: str | None = None,
+    language: str | None = None,
+    currency: str | None = None,
 ) -> BrandProfile:
     """Apply the answers given, leaving the rest alone.
 
@@ -72,6 +78,20 @@ def update_profile(
         profile.audience = audience.strip() or None
     if tone is not None:
         profile.tone = tone
+    # How the brand addresses its customers. Each of these was read off the
+    # shop and may be wrong: the merchant's answer wins and a later crawl
+    # leaves it alone, which is what `locale.merge` is for. An empty string
+    # clears the correction and puts the reading back.
+    for name, given in (
+        ("display_name", display_name),
+        ("sender_name", sender_name),
+        ("sender_email", sender_email),
+        ("footer_text", footer_text),
+        ("language", language),
+        ("currency", currency),
+    ):
+        if given is not None:
+            setattr(profile, name, given.strip() or None)
     if never_say is not None:
         profile.never_say = never_say.strip() or None
     if voice_notes is not None:
@@ -332,6 +352,42 @@ def record_identity(
 
 
 # --------------------------------------------------------------- the locale
+
+
+def backfill_display_name(session: Session, tenant_id: uuid.UUID) -> str | None:
+    """Give a workspace crawled before this existed the name its shop uses.
+
+    No network: the shop's own name has been in `site_facts` since the guided
+    crawl shipped — it is the same field the brand evaluation checks — and it
+    was simply never read into the locale. Every email those workspaces built
+    signed itself with the *workspace* name instead, which is an internal
+    label: a sandbox workspace called "Bosant (real)" sent emails footed
+    "BOSANT (REAL)".
+
+    Returns the name recorded, or nothing if the crawl never found one. The
+    merchant's own answer is never touched.
+    """
+    profile = get_profile(session, tenant_id)
+    if profile is None:
+        return None
+    if profile.display_name:
+        return None  # theirs, and not ours to overwrite
+
+    found = str((profile.site_facts or {}).get("name") or "").strip()
+    if not found:
+        return None
+
+    observed = dict(profile.locale_observed or {})
+    if str(observed.get("display_name") or "").strip():
+        return None
+    sources = dict(observed.get("sources") or {})
+    observed["display_name"] = found
+    sources["display_name"] = locale.STRUCTURED
+    observed["sources"] = sources
+    profile.locale_observed = observed
+    session.flush()
+    log.info("brand_profile.display_name_backfilled", tenant=str(tenant_id), name=found)
+    return found
 
 
 def record_locale(

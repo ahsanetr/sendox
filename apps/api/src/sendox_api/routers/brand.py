@@ -55,6 +55,14 @@ class ProfileIn(BaseModel):
         ]
         | None
     ) = None
+    # How the brand addresses its customers. Read off the shop, correctable
+    # here, and never re-guessed afterwards.
+    display_name: str | None = Field(default=None, max_length=200)
+    sender_name: str | None = Field(default=None, max_length=200)
+    sender_email: str | None = Field(default=None, max_length=320)
+    footer_text: str | None = Field(default=None, max_length=4000)
+    language: str | None = Field(default=None, max_length=16)
+    currency: str | None = Field(default=None, max_length=3)
 
 
 class ExclusionIn(BaseModel):
@@ -69,6 +77,31 @@ def _require_editor(workspace: Workspace, action: str) -> None:
             status.HTTP_403_FORBIDDEN,
             detail=f"{action} requires the {exc.required} role; you are {exc.actual}",
         ) from exc
+
+
+def _addressing(session: Any, tenant_id: uuid.UUID) -> dict[str, Any]:
+    """The resolved locale, field by field, with where each value came from."""
+    found = brand_profile.resolve_locale(session, tenant_id)
+    stated = brand_profile.get_profile(session, tenant_id)
+    return {
+        "display_name": found.display_name,
+        "sender_name": found.sender_name,
+        "sender_email": found.sender_email,
+        "footer_text": found.footer_text,
+        "language": found.language,
+        "currency": found.currency,
+        "sources": found.sources,
+        # What the merchant has set themselves, so the screen can show which
+        # boxes are their answer and which are ours.
+        "yours": {
+            "display_name": stated.display_name if stated else None,
+            "sender_name": stated.sender_name if stated else None,
+            "sender_email": stated.sender_email if stated else None,
+            "footer_text": stated.footer_text if stated else None,
+            "language": stated.language if stated else None,
+            "currency": stated.currency if stated else None,
+        },
+    }
 
 
 @router.get("/profile", summary="The brand onboarding answers")
@@ -90,6 +123,7 @@ async def read_profile(workspace: Workspace, settings: SettingsDep) -> dict[str,
                 "brand_colors": [],
                 "site_facts": {},
                 "corrections": {},
+                "addressing": {},
                 "completed_at": None,
             }
         return {
@@ -106,6 +140,11 @@ async def read_profile(workspace: Workspace, settings: SettingsDep) -> dict[str,
             # text, and which expected pages it did not find.
             "site_facts": profile.site_facts or {},
             "corrections": profile.corrections or {},
+            # How the brand addresses its customers, resolved: what the shop
+            # says, with the merchant's own answers on top, and where each
+            # value came from. The display name is what an email signs itself
+            # with — not the workspace's name, which is an internal label.
+            "addressing": _addressing(session, workspace.tenant_id),
             "completed_at": profile.completed_at.isoformat() if profile.completed_at else None,
         }
 

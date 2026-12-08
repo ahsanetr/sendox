@@ -9,14 +9,16 @@
  *  Four services share one repository and two of them share a Dockerfile. The
  *  API, the Celery worker and Celery Beat are the same image run three ways —
  *  identical code, different entrypoints — which is why `rootDirectory` is the
- *  same for all three and only `start` differs.
+ *  same for all three and only `start` differs. The QA worker is the one
+ *  exception: same source, same root directory, but built from
+ *  `Dockerfile.qa`, because it is the only service that opens a browser and
+ *  Chromium is a few hundred megabytes nobody else would ever use.
  *
- *  Build context: both Dockerfiles copy with paths relative to their own
+ *  Build context: every Dockerfile copies with paths relative to its own
  *  directory (`COPY src ./src`, `COPY server.js ./`), so the build context has
  *  to be that directory rather than the repository root. `rootDirectory` sets
- *  it, and Railway then picks up the `Dockerfile` it finds there. There is no
- *  `dockerfilePath` key in the IaC DSL because the root directory makes one
- *  unnecessary.
+ *  it and Railway then picks up the `Dockerfile` it finds there, which is why
+ *  only the QA service names one with `build.dockerfilePath`.
  *
  *  **No secrets are set here.** Every secret is a reference to a shared
  *  variable on the environment — `ctx.shared.NAME`, which compiles to
@@ -289,8 +291,12 @@ export default defineRailway((ctx) => {
    *  same in both places means the worker we test is the worker we ship. */
   const worker = service("worker", {
     source: github(REPO, { branch: BRANCH, rootDirectory: PYTHON_ROOT, checkSuites: true }),
+    // `-Q celery` is explicit: without it this worker would also drain the
+    // QA queue, four browsers at a time, which is the thing the separate
+    // service exists to prevent.
     start:
-      "celery -A sendox_api.worker.celery_app worker --loglevel=INFO --pool=threads --concurrency=4",
+      "celery -A sendox_api.worker.celery_app worker --loglevel=INFO " +
+      "--pool=threads --concurrency=4 -Q celery",
     deploy: RESTART,
     // The only service holding every credential, because it is the only one
     // that runs every task: sending, Shopify sync, the agents, and the dump.
@@ -302,6 +308,34 @@ export default defineRailway((ctx) => {
       ...sendingMail,
       ...backups,
       // Darkened heroes and recoloured logos are written here.
+      ...assets,
+      SENTRY_DSN: ctx.shared.SENTRY_DSN_WORKER,
+    },
+  });
+
+  /** The worker that looks at the emails.
+   *
+   *  Its own service for two reasons, and both are about not starving
+   *  anything. It drains only the `qa` queue at concurrency one, so a review
+   *  holding a browser open for two minutes cannot sit in front of a send;
+   *  and it is the only service built from `Dockerfile.qa`, so Chromium and
+   *  its system libraries are paid for once rather than on every image.
+   *
+   *  It needs the model key — a review is a vision call, and a round that
+   *  cannot reach a model is a round that records why — and the asset
+   *  credentials, because darkening a hero writes a derived image. */
+  const qa = service("qa", {
+    source: github(REPO, { branch: BRANCH, rootDirectory: PYTHON_ROOT, checkSuites: true }),
+    build: { builder: "DOCKERFILE", dockerfilePath: "Dockerfile.qa" },
+    start:
+      "celery -A sendox_api.worker.celery_app worker --loglevel=INFO " +
+      "--pool=threads --concurrency=1 -Q qa",
+    deploy: RESTART,
+    replicas: 1,
+    env: {
+      ...wiring,
+      ...boot,
+      ...model,
       ...assets,
       SENTRY_DSN: ctx.shared.SENTRY_DSN_WORKER,
     },
@@ -332,6 +366,6 @@ export default defineRailway((ctx) => {
   // Every resource the project should have. An apply deletes what this list
   // omits, so nothing may be left out of it.
   return project("sendox", {
-    resources: [db, cache, chroma, chromaData, api, worker, beat, mjml],
+    resources: [db, cache, chroma, chromaData, api, worker, qa, beat, mjml],
   });
 });

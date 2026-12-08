@@ -110,6 +110,17 @@ class EmailRender(UUIDPrimaryKey, TenantScoped, Timestamps, Base):
     # references it admits borrowing from.
     inspirations: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
 
+    # The EmailSpec this was built from, as the composer assembled it.
+    #
+    # Stored because the visual QA loop runs in another process on another
+    # queue: it photographs this render, and a mechanical repair — drop that
+    # band, darken that hero, swap that photograph — is an edit to the spec,
+    # which it would otherwise have no way to make. The design plan beside it
+    # says what the agent *intended*; this is what was actually built.
+    spec: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+
     # The validation of the email this render produced. Stored here because
     # "has this been checked" is a question about the built email, and before
     # this it could only be answered by looking for a separate row that

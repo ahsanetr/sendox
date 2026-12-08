@@ -25,6 +25,7 @@ import {
   type PromptRecord,
   type EngagementDetail,
   type SendRunDetail,
+  type DesignReview,
   type ValidationDetail,
   type DesignPlan,
   type ValidationFinding,
@@ -35,6 +36,7 @@ import {
   getMessagePrompt,
   getMessages,
   getRender,
+  getReview,
   getValidation,
   rejectMessage,
   buildMessage,
@@ -105,6 +107,7 @@ export function MessageStudio() {
   const [rendering, setRendering] = useState(false);
   const [tab, setTab] = useState<"copy" | "email">("copy");
   const [validation, setValidation] = useState<ValidationDetail | null>(null);
+  const [review, setReview] = useState<DesignReview | null>(null);
   const [checking, setChecking] = useState(false);
   const [run, setRun] = useState<SendRunDetail | null>(null);
   const [engagement, setEngagement] = useState<EngagementDetail | null>(null);
@@ -117,20 +120,23 @@ export function MessageStudio() {
     setSubjectIndex(0);
     setRender(null);
     setValidation(null);
+    setReview(null);
     setEngagement(null);
     setTab("copy");
     setSelected(await getMessage(workspaceId, messageId));
     // Separately, and after: a draft that has never been rendered or checked
     // is the normal case, and the copy should not wait on finding that out.
-    const [built, checked, dispatched] = await Promise.all([
+    const [built, checked, dispatched, looked] = await Promise.all([
       getRender(workspaceId, messageId),
       getValidation(workspaceId, messageId),
       getSendRun(workspaceId, messageId),
+      getReview(workspaceId, messageId),
     ]);
     setRender(built.render);
     setValidation(checked.validation);
     setRun(dispatched.run);
     setEngagement(dispatched.engagement);
+    setReview(looked);
   }
 
   /** Start a dispatch, or control one that is running.
@@ -412,6 +418,7 @@ export function MessageStudio() {
               engagement={engagement}
               sending={sending}
               onDispatch={(action) => void dispatch(action)}
+              review={review}
             />
           </>
         ) : (
@@ -709,6 +716,7 @@ function Rail({
   engagement,
   sending,
   onDispatch,
+  review,
 }: {
   message: MessageDetail;
   subjectIndex: number;
@@ -726,6 +734,7 @@ function Rail({
   engagement: EngagementDetail | null;
   sending: boolean;
   onDispatch: (action: "start" | "pause" | "resume" | "stop") => void;
+  review: DesignReview | null;
 }) {
   return (
     <aside
@@ -747,6 +756,8 @@ function Rail({
         sending={sending}
         onDispatch={onDispatch}
       />
+
+      <ReviewPanel review={review} />
 
       <fieldset className="panel p-4">
         <legend className="px-1 text-[0.8125rem] font-semibold">
@@ -1093,6 +1104,90 @@ function LayoutPanel({
  *  reviewer looking for what is wrong with this email wants them in the same
  *  column.
  */
+function ReviewPanel({ review }: { review: DesignReview | null }) {
+  /** What the design critic saw, round by round.
+   *
+   *  The sequence is the point. A single final score cannot show that the
+   *  email got better, and "the agent improves its own design after looking
+   *  at it" is the claim this step exists to support — so every round is
+   *  here, with what was changed between them.
+   */
+  if (!review || review.rounds.length === 0) return null;
+
+  const best = review.rounds.reduce((top, one) => (one.total > top.total ? one : top));
+
+  return (
+    <section className="panel p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-[0.8125rem] font-semibold">How it looks</h3>
+        <Pill tone={best.passed ? "positive" : "attention"}>
+          {best.total} of {review.criteria.length * 2}
+        </Pill>
+        <span className="text-xs text-muted-foreground">
+          {review.rounds.length === 1
+            ? "looked at once"
+            : `${review.rounds.length} rounds, best kept`}
+        </span>
+      </div>
+
+      <ol className="mt-3 flex flex-col gap-3">
+        {review.rounds.map((round) => (
+          <li key={round.round} className="border-l-2 border-border pl-3">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="text-[0.8125rem] font-medium">Round {round.round}</span>
+              {round.scores && Object.keys(round.scores).length > 0 ? (
+                <span className="text-xs text-muted-foreground">
+                  {round.total} of {review.criteria.length * 2}
+                  {round.round === best.round && " · kept"}
+                </span>
+              ) : (
+                <span className="text-xs text-attention-soft-foreground">{round.note}</span>
+              )}
+            </div>
+
+            {Object.keys(round.scores ?? {}).length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-1">
+                {Object.entries(round.scores).map(([name, score]) => (
+                  <span
+                    key={name}
+                    className={`rounded px-1.5 py-0.5 text-xs ${
+                      score === 2
+                        ? "bg-positive-soft text-positive-soft-foreground"
+                        : score === 1
+                          ? "bg-attention-soft text-attention-soft-foreground"
+                          : "bg-destructive-soft text-destructive-soft-foreground"
+                    }`}
+                    title={`${name}: ${score} of 2`}
+                  >
+                    {name} {score}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {round.findings.length > 0 && (
+              <ul className="mt-1 flex flex-col gap-1">
+                {round.findings.map((finding, index) => (
+                  <li key={index} className="text-xs text-subtle-foreground">
+                    <span className="font-medium">{finding.criterion}:</span> {finding.note}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {round.repairs.length > 0 && (
+              <p className="mt-1 text-xs text-positive">
+                Changed: {round.repairs.join("; ")}
+              </p>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+
 function ValidationPanel({
   message,
   render,

@@ -1,0 +1,81 @@
+# The worker that looks at the emails.
+#
+# Identical to the API image in every way that matters — same source, same
+# dependencies, same Python — plus a browser, because the visual QA loop
+# photographs a rendered email at 600px and 375px and judges what it sees.
+#
+# **Its own image, not the shared one.** Chromium and its system libraries are
+# a few hundred megabytes. The API serves requests, Beat enqueues, and the
+# general worker sends mail and syncs catalogues: none of them will ever open
+# a browser, and three copies of one would be paid for in build minutes and
+# storage every deploy for nothing. The one service that needs it gets it.
+#
+# Kept beside the API's Dockerfile rather than in its own directory because
+# the build context is `apps/api` either way: both images copy `src`, the
+# Alembic tree and the lockfile, and a second context would mean a second
+# copy of all of it.
+FROM python:3.13-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    PATH="/app/.venv/bin:$PATH" \
+    # Where `playwright install` puts the browser. Set explicitly so the
+    # root-installed browser is found by the same path at runtime, whatever
+    # user the platform runs the process as.
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+# curl for the healthcheck; postgresql-client is deliberately absent — the
+# nightly dump runs on the general worker, not here.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Node, for the screenshot script. The browser is driven from JavaScript
+# because Playwright's own API is JavaScript and the mobile check that has
+# guarded the block library since it was written is already written against
+# it — one browser harness, used by the test suite and by production.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nodejs npm \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir uv
+
+WORKDIR /app
+
+COPY pyproject.toml uv.lock* README.md ./
+RUN uv sync --extra ai --no-install-project
+
+COPY src ./src
+COPY alembic.ini ./
+COPY alembic ./alembic
+RUN uv sync --extra ai
+
+RUN uv run python -c "\
+from chromadb.api.types import DefaultEmbeddingFunction; \
+DefaultEmbeddingFunction()(['warmup']); \
+print('embedding model cached')"
+
+# The browser, and the system libraries Chromium needs on Debian slim.
+# `--with-deps` installs both and is the only supported way to get the second
+# list right: it changes with every Chromium release, and a hand-written apt
+# line goes stale silently — the browser launches, then fails on the first
+# page with a missing shared object.
+#
+# Chromium alone, not the three engines Playwright can install. An email is
+# not tested cross-browser here; it is photographed, and one renderer that
+# matches what the mobile check already uses is the honest choice.
+COPY scripts/package.json ./scripts/package.json
+RUN cd scripts \
+    && npm install --omit=dev --no-audit --no-fund \
+    && npx playwright install --with-deps chromium \
+    && npm cache clean --force
+
+# The screenshot script itself, beside its manifest. `apps/api/scripts` in a
+# checkout and `/app/scripts` in the image are the same path relative to the
+# package, so the one code path that finds it works in both.
+COPY scripts/email-shots.mjs ./scripts/email-shots.mjs
+
+CMD ["celery", "-A", "sendox_api.worker.celery_app", "worker", \
+     "--loglevel=INFO", "--pool=threads", "--concurrency=1", "-Q", "qa"]

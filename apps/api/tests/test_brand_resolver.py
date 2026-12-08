@@ -622,3 +622,97 @@ def test_a_colour_nobody_is_sure_of_is_not_drawn(client: TestClient, settings: S
 
     assert dots == []
     assert len(names) == 8, "the colours are still named"
+
+
+# ------------------------------------- what the brand calls itself in an email
+
+
+def test_an_email_signs_itself_with_the_shops_name_not_the_workspaces(
+    client: TestClient, settings: Settings
+) -> None:
+    """A workspace name is an internal label. "Bosant (real)" is what the
+    operator called their sandbox, and every email it built signed itself
+    "BOSANT (REAL)" — which the design critic flagged twice as an unfinished
+    placeholder before anyone noticed it was the workspace name."""
+    from sendox_api.design import derive
+    from sendox_api.services import brand_profile, locale
+
+    tenant, _ = _workspace(client)
+    _shop(settings, tenant)
+
+    with tenant_session(settings, tenant) as session:
+        before = derive.derive(session, tenant)
+        assert before.name == "Nordlys", "the workspace name, for want of anything better"
+
+        brand_profile.record_locale(
+            session, tenant, locale.Locale(display_name="Bosant", language="nb")
+        )
+        session.commit()
+
+    with tenant_session(settings, tenant) as session:
+        after = derive.derive(session, tenant)
+
+    assert after.name == "Bosant"
+    assert "Bosant" in after.footer_note
+    assert after.legal == "Bosant"
+
+
+def test_the_merchants_own_name_wins_over_the_shops(client: TestClient, settings: Settings) -> None:
+    from sendox_api.design import derive
+    from sendox_api.services import brand_profile, locale
+
+    tenant, _ = _workspace(client)
+    _shop(settings, tenant)
+
+    with tenant_session(settings, tenant) as session:
+        brand_profile.record_locale(session, tenant, locale.Locale(display_name="Bosant AS"))
+        brand_profile.update_profile(session, tenant, display_name="Bosant")
+        session.commit()
+
+    with tenant_session(settings, tenant) as session:
+        assert derive.derive(session, tenant).name == "Bosant"
+
+
+def test_a_workspace_crawled_before_this_gets_its_name_from_what_was_read(
+    client: TestClient, settings: Settings
+) -> None:
+    """No network: the shop's own name has been in `site_facts` since the
+    guided crawl shipped and was simply never read into the locale."""
+    from sendox_api.services import brand_profile
+
+    tenant, _ = _workspace(client)
+    _shop(settings, tenant)
+
+    with tenant_session(settings, tenant) as session:
+        profile = brand_profile.ensure_profile(session, tenant)
+        profile.site_facts = {"name": "Bosant", "announcements": []}
+        session.commit()
+
+    with tenant_session(settings, tenant) as session:
+        assert brand_profile.backfill_display_name(session, tenant) == "Bosant"
+        session.commit()
+
+    with tenant_session(settings, tenant) as session:
+        assert brand_profile.resolve_locale(session, tenant).display_name == "Bosant"
+        # Running it again changes nothing, so it is safe to run over every
+        # workspace repeatedly.
+        assert brand_profile.backfill_display_name(session, tenant) is None
+
+
+def test_the_backfill_never_overwrites_what_the_merchant_set(
+    client: TestClient, settings: Settings
+) -> None:
+    from sendox_api.services import brand_profile
+
+    tenant, _ = _workspace(client)
+    _shop(settings, tenant)
+
+    with tenant_session(settings, tenant) as session:
+        profile = brand_profile.ensure_profile(session, tenant)
+        profile.site_facts = {"name": "Bosant AS"}
+        brand_profile.update_profile(session, tenant, display_name="Bosant")
+        session.commit()
+
+    with tenant_session(settings, tenant) as session:
+        assert brand_profile.backfill_display_name(session, tenant) is None
+        assert brand_profile.resolve_locale(session, tenant).display_name == "Bosant"

@@ -6,18 +6,17 @@ and the width of a phone. A browser rather than anything cheaper because the
 measurements that matter — what overflows, what wraps, where the gaps are —
 are the result of layout, and layout is what a browser does.
 
-**It may not be there.** Chromium lives in the web workspace's dependencies,
-installed for the mobile check that has guarded the block library since it was
-written, and is not in the API's container image. So this reports whether it
-can run, and the caller records "not looked at, because there was no browser"
-rather than treating an unphotographed email as one that passed. Adding
-Chromium to the worker image is a deployment decision with a few hundred
-megabytes attached to it, and it belongs to whoever pays for the image.
+**It may not be there.** The browser ships in one image — the QA worker's —
+because the API, Beat and the general worker will never open one and three
+idle copies of Chromium are paid for on every deploy. So this reports whether
+it can run, and the caller records "not looked at, because there was no
+browser" rather than treating an unphotographed email as one that passed.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -46,33 +45,48 @@ SHARP_ENOUGH = 0.8
 TALL_BAND = 1.25
 
 
-def web_root(settings: Settings) -> Path:
-    """Where the browser script lives.
+def harness() -> Path:
+    """The directory holding the screenshot script and its browser.
 
-    The repository root is found the same way the config finds it — by
-    looking upward for a committed marker — because the layout differs
-    between a checkout and the container image, where it is not there at all.
+    `apps/api` in a checkout and `/app` in the image are the same path
+    relative to this module — `parents[3]` either way — which is why the
+    script lives in the API workspace rather than the web one. It used to
+    live beside the web test suite, where the worker image cannot reach it:
+    Docker cannot copy across build contexts, so the service that needed it
+    in production could not have it.
     """
-    from sendox_api.config import _REPO_ROOT
-
-    return Path(_REPO_ROOT) / "apps" / "web"
+    return Path(__file__).resolve().parents[3]
 
 
 def available(settings: Settings) -> str:
     """Why photography cannot run, or an empty string if it can.
 
-    Returned as a reason rather than a boolean because the reason is what gets
-    recorded on the review, and "no browser in this image" and "no web
-    workspace checked out" want different answers from whoever reads it.
+    A reason rather than a boolean because the reason is what gets recorded
+    on the review, and "no browser in this image" and "node is not
+    installed" want different answers from whoever reads it.
     """
-    root = web_root(settings)
+    root = harness()
     if not (root / SCRIPT).is_file():
         return f"the screenshot script is not in this image ({root / SCRIPT})"
-    if not (root / "node_modules" / "playwright").is_dir():
-        return "playwright is not installed in this image"
     if shutil.which("node") is None:
         return "node is not on the path in this image"
+    if not _playwright_in(root):
+        return "playwright is not installed in this image"
     return ""
+
+
+def _playwright_in(root: Path) -> Path | None:
+    """Where `node` will find playwright from, if anywhere.
+
+    Two layouts, deliberately: the worker image installs it beside the script
+    in `scripts/node_modules`, and a developer's checkout already has it in
+    the web workspace for the mobile check. Looking in both means neither has
+    to install it twice.
+    """
+    for candidate in (root / "scripts", root.parent / "web"):
+        if (candidate / "node_modules" / "playwright").is_dir():
+            return candidate
+    return None
 
 
 def _stretched(images: list[dict[str, object]]) -> list[str]:
@@ -133,18 +147,23 @@ def take(settings: Settings, html: str, into: Path) -> list[Shot]:
     if reason:
         raise RuntimeError(reason)
 
+    root = harness()
     into.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         page = Path(work) / "email.html"
         page.write_text(html, encoding="utf-8")
         try:
             done = subprocess.run(
-                ["node", SCRIPT, str(page), str(into)],
-                cwd=web_root(settings),
+                ["node", str(root / SCRIPT), str(page), str(into)],
+                cwd=root,
                 capture_output=True,
                 text=True,
                 timeout=TIMEOUT_SECONDS,
                 check=False,
+                # Where playwright is, because node resolves a bare import
+                # from the script's own tree and the two layouts put it in
+                # different places.
+                env={**os.environ, "SENDOX_PLAYWRIGHT_DIR": str(_playwright_in(root) or root)},
             )
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError(f"the browser did not answer in {TIMEOUT_SECONDS}s") from exc

@@ -527,7 +527,33 @@ export type BrandProfile = {
   /** The merchant's own version of a list Sendox observed. A key that is
    *  absent means Sendox's reading is in use. Optional: an older API omits it. */
   corrections?: Partial<Record<BrandCorrectable, string[]>>;
+  /** How the brand addresses its customers: what an email signs itself with,
+   *  what language it writes in, what currency it prices in. Read off the
+   *  shop and correctable. Optional: an older API omits it. */
+  addressing?: Addressing;
   completed_at: string | null;
+};
+
+export type Addressing = {
+  display_name: string | null;
+  sender_name: string | null;
+  sender_email: string | null;
+  footer_text: string | null;
+  language: string | null;
+  currency: string | null;
+  /** Where each value came from: "merchant", "platform", "structured",
+   *  "document", "catalogue". */
+  sources: Record<string, string>;
+  /** What the merchant set themselves, so the screen can tell their answer
+   *  from ours. */
+  yours: {
+    display_name: string | null;
+    sender_name: string | null;
+    sender_email: string | null;
+    footer_text: string | null;
+    language: string | null;
+    currency: string | null;
+  };
 };
 
 export type BrandCorrectable = "usps" | "voice_markers" | "vocabulary";
@@ -575,7 +601,17 @@ export type BrandProfilePatch = Partial<
     | "voice_notes"
     | "logo_url"
   >
-> & { brand_colors?: string[] };
+> & {
+  brand_colors?: string[];
+  /** How the brand addresses its customers. An empty string clears the
+   *  correction and puts what was read off the shop back. */
+  display_name?: string;
+  sender_name?: string;
+  sender_email?: string;
+  footer_text?: string;
+  language?: string;
+  currency?: string;
+};
 
 /** A list replaces Sendox's reading; null puts the reading back. */
 export type BrandCorrections = Partial<Record<BrandCorrectable, string[] | null>>;
@@ -1307,6 +1343,44 @@ export type ValidationDetail = {
   decision_note: string;
   model: string;
 };
+
+/* ----------------------------------------------- what the design critic saw
+ *
+ *  Rounds, oldest first. Looking happens on its own queue a minute or two
+ *  behind the build, so an empty list is the normal state of a fresh render
+ *  rather than an error.
+ */
+
+export type ReviewRound = {
+  round: number;
+  total: number;
+  passed: boolean;
+  scores: Record<string, number>;
+  findings: { criterion: string; score: number; note: string; repair: string }[];
+  /** What was actually changed before the next round, in words. */
+  repairs: string[];
+  /** Why there is no score, when there is none. */
+  note: string;
+  shots: {
+    width: number;
+    height: number;
+    overflow: number;
+    gaps: { after: number; pixels: number }[];
+    stretched: string[];
+    wrapped_buttons: string[];
+  }[];
+  looked_at: string;
+};
+
+export type DesignReview = {
+  render_id: string | null;
+  rounds: ReviewRound[];
+  best: number;
+  criteria: string[];
+};
+
+export const getReview = (workspaceId: string, messageId: string) =>
+  request<DesignReview>(`/workspaces/${workspaceId}/messages/${messageId}/review`);
 
 export const getValidation = (workspaceId: string, messageId: string) =>
   request<{ validation: ValidationDetail | null }>(
