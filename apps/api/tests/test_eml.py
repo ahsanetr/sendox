@@ -69,7 +69,9 @@ def test_every_shape_of_pixel_is_removed(tag: str) -> None:
 
 def test_a_real_photograph_is_not_mistaken_for_a_pixel() -> None:
     cleaned = eml.clean(
-        an_email('<body><img src="https://cdn.brand.example/bed.jpg" width="600" height="400"></body>')
+        an_email(
+            '<body><img src="https://cdn.brand.example/bed.jpg" width="600" height="400"></body>'
+        )
     )
 
     assert cleaned.pixels_removed == 0
@@ -95,7 +97,7 @@ def test_links_are_defused_and_their_targets_kept_as_inert_text() -> None:
 def test_the_recipient_address_is_gone_from_the_body_and_from_the_urls() -> None:
     cleaned = eml.clean(
         an_email(
-            '<body><p>Sent to operator@personal.example.</p>'
+            "<body><p>Sent to operator@personal.example.</p>"
             '<a href="https://brand.example/unsub?email=operator@personal.example">'
             "Unsubscribe</a>"
             "<p>Questions? support@brand.example</p></body>",
@@ -144,9 +146,7 @@ def test_an_image_the_file_carried_needs_no_request_at_all() -> None:
 
 
 def test_a_data_uri_image_is_dropped_rather_than_rendered() -> None:
-    cleaned = eml.clean(
-        an_email('<body><img src="data:image/png;base64,AAAA" width="600"></body>')
-    )
+    cleaned = eml.clean(an_email('<body><img src="data:image/png;base64,AAAA" width="600"></body>'))
 
     assert cleaned.remote_images == ()
     assert "data:image" not in cleaned.html

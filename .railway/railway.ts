@@ -292,8 +292,14 @@ export default defineRailway((ctx) => {
   const worker = service("worker", {
     source: github(REPO, { branch: BRANCH, rootDirectory: PYTHON_ROOT, checkSuites: true }),
     // `-Q celery` is explicit: without it this worker would also drain the
-    // QA queue, four browsers at a time, which is the thing the separate
-    // service exists to prevent.
+    // QA and library queues, four browsers at a time, which is the thing the
+    // separate service exists to prevent.
+    //
+    // The other half of that bargain is that every queue named in
+    // `worker.task_routes` must appear in some service's `-Q` here, or tasks
+    // routed to it sit in Redis for ever with nothing reporting it. That is
+    // pinned by a test rather than by remembering — see
+    // `tests/test_queues.py`.
     start:
       "celery -A sendox_api.worker.celery_app worker --loglevel=INFO " +
       "--pool=threads --concurrency=4 -Q celery",
@@ -313,13 +319,20 @@ export default defineRailway((ctx) => {
     },
   });
 
-  /** The worker that looks at the emails.
+  /** The worker that looks at the emails, and imports references.
    *
    *  Its own service for two reasons, and both are about not starving
-   *  anything. It drains only the `qa` queue at concurrency one, so a review
-   *  holding a browser open for two minutes cannot sit in front of a send;
-   *  and it is the only service built from `Dockerfile.qa`, so Chromium and
-   *  its system libraries are paid for once rather than on every image.
+   *  anything. It drains the `qa` and `library` queues at concurrency one, so
+   *  a review holding a browser open for two minutes cannot sit in front of a
+   *  send; and it is the only service built from `Dockerfile.qa`, so Chromium,
+   *  its system libraries and poppler are paid for once rather than on every
+   *  image.
+   *
+   *  `library` is here rather than in a service of its own because the work is
+   *  the same shape — open a browser, photograph an email, ask a model — and
+   *  one worker at concurrency one is what both want. A batch of thirty-three
+   *  imports will queue behind each other and behind any review, which is
+   *  correct: neither is urgent and both are expensive.
    *
    *  It needs the model key — a review is a vision call, and a round that
    *  cannot reach a model is a round that records why — and the asset
@@ -329,7 +342,7 @@ export default defineRailway((ctx) => {
     build: { builder: "DOCKERFILE", dockerfilePath: "Dockerfile.qa" },
     start:
       "celery -A sendox_api.worker.celery_app worker --loglevel=INFO " +
-      "--pool=threads --concurrency=1 -Q qa",
+      "--pool=threads --concurrency=1 -Q qa,library",
     deploy: RESTART,
     replicas: 1,
     env: {

@@ -316,9 +316,7 @@ def test_a_qa_screenshot_is_served_to_its_own_workspace_and_to_nobody_else(
     asset_store.put(settings, key, b"\x89PNG a photograph", content_type="image/png")
 
     try:
-        served = client.get(
-            f"/workspaces/{my_workspace}/review-shots/{name}", headers=mine.auth
-        )
+        served = client.get(f"/workspaces/{my_workspace}/review-shots/{name}", headers=mine.auth)
         assert served.status_code == 200
         assert served.headers["content-type"] == "image/png"
         # Private: one workspace's draft must not sit in a shared cache.
@@ -334,9 +332,7 @@ def test_a_qa_screenshot_is_served_to_its_own_workspace_and_to_nobody_else(
         assert theirs_asked.status_code == 404
 
         # And a member of one workspace cannot read another's by path.
-        crossed = client.get(
-            f"/workspaces/{my_workspace}/review-shots/{name}", headers=theirs.auth
-        )
+        crossed = client.get(f"/workspaces/{my_workspace}/review-shots/{name}", headers=theirs.auth)
         assert crossed.status_code in (403, 404)
     finally:
         asset_store.delete(settings, key)
@@ -358,9 +354,7 @@ def test_a_name_that_is_not_a_review_shot_is_not_served(client: Any, settings: S
         # A well-formed name belonging to somebody else.
         "review-000000000000-abcdef123456-r1-600.png",
     ):
-        answer = client.get(
-            f"/workspaces/{workspace}/review-shots/{name}", headers=owner.auth
-        )
+        answer = client.get(f"/workspaces/{workspace}/review-shots/{name}", headers=owner.auth)
         assert answer.status_code == 404, name
 
 

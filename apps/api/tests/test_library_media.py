@@ -24,9 +24,7 @@ def a_gif(frames: int, size: tuple[int, int] = (40, 30)) -> bytes:
     # Distinct colours, and RGB rather than palette mode: four identical
     # palette frames are collapsed into one by the encoder, which made this
     # helper build a still image and the test assert against its own fixture.
-    images = [
-        Pillow.new("RGB", size, (40 + index * 50, 30, 20)) for index in range(frames)
-    ]
+    images = [Pillow.new("RGB", size, (40 + index * 50, 30, 20)) for index in range(frames)]
     out = io.BytesIO()
     images[0].save(
         out, format="GIF", save_all=frames > 1, append_images=images[1:], duration=100, loop=0

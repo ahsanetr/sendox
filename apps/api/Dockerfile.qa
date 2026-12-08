@@ -28,8 +28,13 @@ ENV PYTHONUNBUFFERED=1 \
 
 # curl for the healthcheck; postgresql-client is deliberately absent — the
 # nightly dump runs on the general worker, not here.
+#
+# poppler-utils for `pdftoppm`: a reference can be uploaded as a PDF, and the
+# first page is rasterised before anything looks at it. Nothing in this
+# project rasterises PDFs in Python, and adding a renderer to the dependency
+# tree for one import path is a worse trade than six megabytes of apt.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && apt-get install -y --no-install-recommends curl ca-certificates poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # Node, for the screenshot script. The browser is driven from JavaScript
@@ -72,5 +77,9 @@ RUN cd scripts \
     && npx playwright install --with-deps chromium \
     && npm cache clean --force
 
+# Both side queues, at one at a time. Each task in either holds a browser
+# open — a review photographs an email, an import photographs two — so the
+# concurrency is the point and sharing one worker between them is cheaper than
+# a second Chromium image for the sake of parallelism nobody needs yet.
 CMD ["celery", "-A", "sendox_api.worker.celery_app", "worker", \
-     "--loglevel=INFO", "--pool=threads", "--concurrency=1", "-Q", "qa"]
+     "--loglevel=INFO", "--pool=threads", "--concurrency=1", "-Q", "qa,library"]

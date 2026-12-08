@@ -56,7 +56,7 @@ dev-api: ## Run the API on the host (needs backing services up)
 .PHONY: dev-worker
 dev-worker: ## Run a Celery worker on the host (threads pool — see DEV-ENVIRONMENT.md)
 	cd $(API) && $(UV) run celery -A sendox_api.worker.celery_app worker \
-		--loglevel=INFO --pool=threads --concurrency=4
+		--loglevel=INFO --pool=threads --concurrency=4 -Q celery
 
 # The side queues need their own workers, and the lack of these is why the
 # December evaluation found no reviews: `dev-worker` passes no `-Q`, so it

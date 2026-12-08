@@ -24,6 +24,7 @@ from sendox_api.models import ImportKind, ImportStatus, LibraryImport
 
 from .helpers import register_and_verify
 
+
 def app_for(*admins: str) -> TestClient:
     settings = Settings(env="test", log_level="WARNING", platform_admins=",".join(admins))
     return TestClient(create_app(settings), base_url="http://localhost")
@@ -138,9 +139,7 @@ def test_nobody_is_an_operator_when_the_list_is_empty() -> None:
 
 def test_the_router_is_not_in_the_schema() -> None:
     """A merchant reading the docs must not find it."""
-    app = create_app(
-        Settings(env="test", log_level="WARNING", platform_admins="op@example.com")
-    )
+    app = create_app(Settings(env="test", log_level="WARNING", platform_admins="op@example.com"))
     paths = app.openapi().get("paths", {})
 
     assert not [path for path in paths if path.startswith("/admin/library")]
@@ -173,9 +172,7 @@ def test_approving_refuses_a_specification_that_would_not_build() -> None:
         with owner_session(settings) as session:
             session.get(LibraryImport, import_id).spec = {"not": "a spec"}
 
-        answer = client.post(
-            f"/admin/library/imports/{import_id}/approve", headers=operator.auth
-        )
+        answer = client.post(f"/admin/library/imports/{import_id}/approve", headers=operator.auth)
 
         assert answer.status_code == 422
         assert "never build" in answer.json()["detail"]
@@ -191,9 +188,7 @@ def test_approving_refuses_an_untagged_reference() -> None:
         with owner_session(settings) as session:
             session.get(LibraryImport, import_id).email_type = ""
 
-        answer = client.post(
-            f"/admin/library/imports/{import_id}/approve", headers=operator.auth
-        )
+        answer = client.post(f"/admin/library/imports/{import_id}/approve", headers=operator.auth)
 
         assert answer.status_code == 422
     finally:
@@ -231,9 +226,7 @@ def test_approving_a_ready_import_puts_it_in_the_library() -> None:
     client, operator = an_operator("op5")
     import_id = an_import()
     try:
-        answer = client.post(
-            f"/admin/library/imports/{import_id}/approve", headers=operator.auth
-        )
+        answer = client.post(f"/admin/library/imports/{import_id}/approve", headers=operator.auth)
 
         assert answer.status_code == 200, answer.text
         body = answer.json()
@@ -259,9 +252,7 @@ def test_an_import_that_is_not_ready_cannot_be_approved() -> None:
     client, operator = an_operator("op6")
     import_id = an_import(status=ImportStatus.FAILED)
     try:
-        answer = client.post(
-            f"/admin/library/imports/{import_id}/approve", headers=operator.auth
-        )
+        answer = client.post(f"/admin/library/imports/{import_id}/approve", headers=operator.auth)
 
         assert answer.status_code == 409
     finally:
