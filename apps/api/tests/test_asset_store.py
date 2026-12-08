@@ -66,6 +66,16 @@ class StubS3:
         if kwargs["Key"] not in self._contents:
             raise RuntimeError("404")
 
+    def get_object(self, **kwargs: Any) -> Any:
+        if kwargs["Key"] not in self._contents:
+            raise RuntimeError("NoSuchKey")
+
+        class Body:
+            def read(self) -> bytes:
+                return b"the bytes behind the key"
+
+        return {"Body": Body()}
+
     def get_paginator(self, _name: str) -> Any:
         contents = self._contents
 
@@ -247,3 +257,116 @@ def test_exists_reports_what_is_there(tmp_path: Path, monkeypatch: pytest.Monkey
     settings = s3_settings(tmp_path)
     assert asset_store.exists(settings, "assets/t/a.jpg") is True
     assert asset_store.exists(settings, "assets/t/missing.jpg") is False
+
+
+def test_a_stored_image_can_be_read_back_on_a_laptop(tmp_path: Path) -> None:
+    """The QA screenshots are served by the API, which means reading them back.
+
+    Everything stored before them was fetched by a recipient's mail client
+    from a public URL, so nothing needed this direction.
+    """
+    settings = local_settings(tmp_path)
+    key = asset_store.asset_key(TENANT, "review-abc123abc123-r1-600.png")
+    asset_store.put(settings, key, b"a photograph", content_type="image/png")
+
+    assert asset_store.fetch(settings, key) == b"a photograph"
+
+
+def test_fetching_something_that_was_never_stored_is_none_not_an_error(tmp_path: Path) -> None:
+    settings = local_settings(tmp_path)
+
+    assert asset_store.fetch(settings, asset_store.asset_key(TENANT, "nothing.png")) is None
+
+
+def test_fetching_from_the_bucket_asks_for_the_key_it_was_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = s3_settings(tmp_path)
+    key = asset_store.asset_key(TENANT, "review-abc123abc123-r1-600.png")
+    stub = StubS3(contents=[key])
+    monkeypatch.setattr(asset_store, "_client", lambda _settings: stub)
+
+    assert asset_store.fetch(settings, key) == b"the bytes behind the key"
+    assert asset_store.fetch(settings, asset_store.asset_key(OTHER, "x.png")) is None
+
+
+# ------------------------------------------- serving one workspace's QA shots
+
+
+def test_a_qa_screenshot_is_served_to_its_own_workspace_and_to_nobody_else(
+    client: Any, settings: Settings
+) -> None:
+    """The route rebuilds the key from the workspace in the path.
+
+    These are photographs of drafts — unapproved copy, prices, an offer that
+    has not run — so the question is not only "can the owner see it" but
+    "does the same filename reach another workspace". It must not: the key is
+    rebuilt from the authenticated workspace rather than taken from the
+    caller, so an identical filename is a different object per tenant.
+    """
+    from tests.helpers import first_workspace, register_and_verify
+
+    mine = register_and_verify(client, prefix="shots-mine", workspace_name="Mine")
+    theirs = register_and_verify(client, prefix="shots-theirs", workspace_name="Theirs")
+    my_workspace = first_workspace(client, mine)["id"]
+    their_workspace = first_workspace(client, theirs)["id"]
+
+    name = f"review-{uuid.UUID(my_workspace).hex[:12]}-abcdef123456-r1-600.png"
+    key = asset_store.asset_key(uuid.UUID(my_workspace), name)
+    asset_store.put(settings, key, b"\x89PNG a photograph", content_type="image/png")
+
+    try:
+        served = client.get(
+            f"/workspaces/{my_workspace}/review-shots/{name}", headers=mine.auth
+        )
+        assert served.status_code == 200
+        assert served.headers["content-type"] == "image/png"
+        # Private: one workspace's draft must not sit in a shared cache.
+        assert "private" in served.headers["cache-control"]
+
+        # The same name asked for under another workspace. With no bucket the
+        # file is one flat basename on disk, so this is the request that used
+        # to return 200 — the route rebuilds the name from the session and
+        # refuses it.
+        theirs_asked = client.get(
+            f"/workspaces/{their_workspace}/review-shots/{name}", headers=theirs.auth
+        )
+        assert theirs_asked.status_code == 404
+
+        # And a member of one workspace cannot read another's by path.
+        crossed = client.get(
+            f"/workspaces/{my_workspace}/review-shots/{name}", headers=theirs.auth
+        )
+        assert crossed.status_code in (403, 404)
+    finally:
+        asset_store.delete(settings, key)
+
+
+def test_a_name_that_is_not_a_review_shot_is_not_served(client: Any, settings: Settings) -> None:
+    """A filename is matched, never trusted: `..` in a segment is how a file
+    server becomes a filesystem browser."""
+    from tests.helpers import first_workspace, register_and_verify
+
+    owner = register_and_verify(client, prefix="shots-bad", workspace_name="Bad names")
+    workspace = first_workspace(client, owner)["id"]
+
+    prefix = uuid.UUID(workspace).hex[:12]
+    for name in (
+        "passwd",
+        "review-zzz-r1-600.png",
+        f"review-{prefix}-abcdef123456-r1-900.png",
+        # A well-formed name belonging to somebody else.
+        "review-000000000000-abcdef123456-r1-600.png",
+    ):
+        answer = client.get(
+            f"/workspaces/{workspace}/review-shots/{name}", headers=owner.auth
+        )
+        assert answer.status_code == 404, name
+
+
+def test_a_qa_screenshot_needs_a_session(client: Any) -> None:
+    answer = client.get(
+        "/workspaces/00000000-0000-0000-0000-000000000000/review-shots/"
+        "review-abcdef123456-r1-600.png"
+    )
+    assert answer.status_code in (401, 403)

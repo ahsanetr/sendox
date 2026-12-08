@@ -87,6 +87,17 @@ class TemplateIn(BaseModel):
     subject_examples: list[str] = Field(default_factory=list)
     structure: list[str] = Field(default_factory=list)
     position: int = 100
+    # What this reference is. Empty means untagged, which is honest; the
+    # import flow fills these and an operator corrects them.
+    industry: str = Field(default="", max_length=60)
+    email_type: str = Field(default="", max_length=40)
+    layout_pattern: str = Field(default="", max_length=40)
+    why_it_works: str = ""
+    provenance: str = Field(default="curated", max_length=20)
+    source_brand: str = Field(default="", max_length=120)
+    # Whether this may be shown to workspaces other than the source brand's.
+    # False unless somebody says otherwise, including for what we curate.
+    consent: bool = False
 
 
 def _as_dict(row: Any) -> dict[str, Any]:

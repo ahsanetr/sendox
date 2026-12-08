@@ -26,7 +26,7 @@ idea to the layout that would suit it, so a merchant who likes an archetype
 can see it built rather than only described.
 """
 
-from sqlalchemy import Integer, String, Text
+from sqlalchemy import Boolean, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -76,6 +76,45 @@ class EmailTemplate(UUIDPrimaryKey, Timestamps, Base):
 
     # What a designer would point at: the patterns in it worth reusing.
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    # What this email is, in four words a selection query can use. None of
+    # this was a column until December 2026, and the cost of that was not
+    # abstract: the library could not be counted by industry or by type, so
+    # "26 references covering common e-commerce email types" stood in the SRS
+    # for weeks when the truth was 14 references, one industry, and eight of
+    # them sale emails.
+    #
+    # Empty means "not tagged yet", which for a library entry is the same
+    # thing as deliberately blank, so these are empty strings rather than
+    # nulls and no reader has to handle both.
+    industry: Mapped[str] = mapped_column(String(60), nullable=False, default="")
+    email_type: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    # Coarser than `layout_id` and about shape rather than implementation:
+    # hero-led, grid-led, letter, single-product, editorial, code-box.
+    layout_pattern: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    # The sentence the agent is actually shown. The difference between "here
+    # is a picture" and "here is what to take from it".
+    why_it_works: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    # "curated" — we chose it. "merchant" — somebody approved one we made.
+    # "imported" — uploaded through the import flow.
+    #
+    # Kept apart so our own output can be capped as a fraction of any
+    # moodboard. Without this the learning loop feeds on itself and the
+    # agent converges on its own habits with nothing to show it happening.
+    provenance: Mapped[str] = mapped_column(String(20), nullable=False, default="curated")
+
+    # Whose email it is. This is what keeps a brand's own emails out of its
+    # own moodboard: six of the fourteen references are Louvera's, so an
+    # email designed for Louvera is otherwise inspired by Louvera, and the
+    # anti-copy check is the only thing between that and repetition.
+    source_brand: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+
+    # Whether this may be shown to other workspaces. False by default,
+    # including for everything we curated: a merchant's email is their design
+    # and their offer, and showing it to someone else is a licence question
+    # rather than a feature flag.
+    consent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     def __repr__(self) -> str:
         return f"<EmailTemplate {self.slug}>"

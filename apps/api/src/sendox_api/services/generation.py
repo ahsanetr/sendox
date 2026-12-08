@@ -82,6 +82,34 @@ def open_log(
     return row
 
 
+# Who gets the best model configured (`anthropic_model`), and who gets the
+# cheaper one (`anthropic_check_model`).
+#
+# `design`, `copywriter` and `designer` are here because their output *is* the
+# product — the design and the words are the thing being sold.
+#
+# `design-critic` is here for a measured reason, not a sentimental one. The
+# calibration was run on both: on the expensive model it separates emails
+# these brands sent from an early broken render of our own by 6/6 against
+# 4–5/6 on the measured criteria, reproducibly. On Sonnet the same five
+# emails came back 5–6/6 and 13–14/14 across the board — the broken render
+# scored 13/14 and a full 8/8 on taste, identically to a sent email. A critic
+# that cannot tell those apart is not a cheaper critic, it is a rubber stamp,
+# and its scores are the evidence for every claim the pipeline makes.
+#
+# A tuple in the code rather than a setting, because which agent needs which
+# model is a product decision backed by a measurement, and an environment
+# file is the wrong place to overturn it by accident.
+BEST_MODEL_AGENTS = ("design", "copywriter", "designer", "design-critic")
+
+
+def model_for(settings: Settings, agent: str) -> str:
+    """Which model this agent's work needs."""
+    if agent in BEST_MODEL_AGENTS:
+        return settings.anthropic_model
+    return settings.anthropic_check_model
+
+
 async def run(
     settings: Settings,
     session: Session,
@@ -118,6 +146,7 @@ async def run(
             prompt=assembled.body,
             system=assembled.system,
             images=images,
+            model=model_for(settings, agent),
         )
     except claude.ClaudeNotConfigured as exc:
         _fail(settings, session, row, started, str(exc), retryable=False)

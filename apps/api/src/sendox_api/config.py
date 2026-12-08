@@ -190,6 +190,16 @@ class Settings(BaseSettings):
     # at this, so it is used wherever the job is description rather than
     # judgement.
     anthropic_small_model: str = "claude-haiku-4-5-20251001"
+    # The creative step gets `anthropic_model`; everything that checks,
+    # compares or tags gets this one. The split is deliberate and it is about
+    # where the money should go rather than about saving money: designing the
+    # email and writing it is the product, and a factual audit against a
+    # catalogue row or a tag on a library entry is not.
+    #
+    # Measured over the December evaluation, moving the claim checker and the
+    # design critic here cuts about an eighth off the cost of an email while
+    # the creative step keeps the best model available.
+    anthropic_check_model: str = "claude-sonnet-5"
     # Only needed for an API key that is not scoped to a workspace
     # (sk-ant-usr-...). Console-issued keys carry their own workspace.
     anthropic_workspace_id: str | None = None

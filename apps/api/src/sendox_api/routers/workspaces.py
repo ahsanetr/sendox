@@ -1,10 +1,11 @@
 """Workspace, member and invitation endpoints (scope M1 FE-4/5/7)."""
 
+import re
 import uuid
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 
@@ -13,7 +14,7 @@ from sendox_api import tasks
 from sendox_api.db import global_session, tenant_session
 from sendox_api.dependencies import CurrentUser, SettingsDep, Workspace
 from sendox_api.models import AuditLog, MemberRole, Tenant, User
-from sendox_api.services import workspaces
+from sendox_api.services import asset_store, workspaces
 from sendox_api.services.errors import (
     AlreadyAMember,
     AlreadyInvited,
@@ -305,6 +306,55 @@ async def list_invitations(workspace: Workspace, settings: SettingsDep) -> list[
             )
             for invitation in workspaces.pending_invitations(session, workspace.tenant_id)
         ]
+
+
+@router.get(
+    "/{workspace_id}/review-shots/{filename}",
+    summary="A photograph the design critic looked at",
+    include_in_schema=False,
+)
+async def review_shot(filename: str, workspace: Workspace, settings: SettingsDep) -> Response:
+    """Serve one QA screenshot, to this workspace only.
+
+    These are photographs of drafts — unapproved copy, prices, an offer that
+    has not run yet — so they are stored under the workspace's own prefix and
+    read back through here, where membership is already proven by the
+    dependency. The alternative, a public bucket URL, is a link that keeps
+    working for anyone who ever sees it.
+
+    The filename is matched rather than trusted, and the key is rebuilt from
+    the workspace in the path instead of taken from the caller: otherwise
+    `../` in a segment, or another tenant's prefix, is one request away.
+    """
+    match = re.fullmatch(
+        r"review-(?P<tenant>[a-f0-9]{12})-(?P<render>[a-f0-9]{12})"
+        r"-r(?P<round>[1-9])-(?P<width>600|375)\.png",
+        filename,
+    )
+    if match is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+    # Rebuilt from the authenticated workspace rather than trusted from the
+    # path. Without this the workspace segment is decoration: on a laptop
+    # `asset_store` stores the basename in one flat directory, so a name
+    # carrying another workspace's prefix would be served from this one's URL.
+    expected = (
+        f"review-{workspace.tenant_id.hex[:12]}-{match['render']}"
+        f"-r{match['round']}-{match['width']}.png"
+    )
+    if filename != expected:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+    data = asset_store.fetch(settings, asset_store.asset_key(workspace.tenant_id, filename))
+    if data is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
+    # Private: it is one workspace's draft, so a shared cache must not keep
+    # it for anybody else.
+    return Response(
+        content=data,
+        media_type="image/png",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
 
 
 @router.get("/{workspace_id}/audit", summary="Workspace activity log")

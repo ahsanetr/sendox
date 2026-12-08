@@ -42,40 +42,103 @@ log = structlog.get_logger(__name__)
 
 AGENT = "design-critic"
 
-# One rubric. Each criterion is scored 0, 1 or 2, and what each score means is
-# stated so that two runs of the same email land in the same place.
+# A band that reads as a mistake, in pixels of measured gap. The browser
+# reports every gap, so spacing is read off the measurements rather than
+# guessed at from the picture: 448px under a logo is a hole, 66px is rhythm.
+GAP_BROKEN = 250
+GAP_ODD = 120
+
+# What the hero's contrast has to clear. It is computed before anyone is asked
+# for an opinion (`design/legibility.py`, MIN_CONTRAST = 4.5) and handed to the
+# critic, because "hero" is where a pale wall under white type scored a 1.
+HERO_FAIL = 3.0
+HERO_PASS = 4.5
+
+# One rubric. Each criterion is scored 0, 1 or 2.
+#
+# **Every band is defined, including 1.** The first version of this defined 0
+# and 2 and left the middle to the model, and the consequence was measurable:
+# scored three times, one golden email came back 12, 10 and 11 of 14 while the
+# known-bad render came back 6, 8 and 9 — a spread the size of the gap the
+# calibration exists to detect. An undefined middle is not a scale, it is a
+# coin weighted by whatever the sampler does that second. Where a thing is
+# measured — gaps, overflow, stretch, hero contrast — the band is written in
+# terms of the measurement, so the same email scores the same twice.
 RUBRIC: dict[str, str] = {
     "hierarchy": (
         "Does the eye land in the right order — one clear first thing, then the offer, "
-        "then the products? 0: nothing leads, or three things compete. 2: unmistakable."
+        "then the products? "
+        "0: a reader skimming it cannot tell what the email is about, or three things "
+        "compete to be first. "
+        "1: the subject is clear, but the offer or the single most important fact has to "
+        "be hunted for. "
+        "2: the first thing is unmistakable and the order after it holds. "
+        "An offer set in a smaller band under the headline is a convention, not a fault: "
+        "mark this down only where a reader would actually miss it."
     ),
     "spacing": (
-        "Is the vertical rhythm even, with no band that reads as a mistake? 0: a gap that "
-        "looks like something failed to load, or sections jammed together. 2: even."
+        "Is the vertical rhythm even, with no band that reads as a mistake? Read this off "
+        "the measured gaps, which you are given; do not estimate them. "
+        f"0: a measured gap of {GAP_BROKEN}px or more, which reads as something that "
+        "failed to load, or bands with no separation at all. "
+        f"1: a measured gap between {GAP_ODD}px and {GAP_BROKEN}px, or one band whose "
+        "rhythm plainly differs from the rest. "
+        f"2: no measured gap over {GAP_ODD}px and an even rhythm."
     ),
     "hero": (
-        "If type is set over a photograph, is it readable, and is the photograph the right "
-        "shape for a hero? 0: unreadable, or a portrait shot stretched into a band. 2: clean."
+        "If type is set over a photograph, can it be read, and is the photograph the right "
+        "shape for a hero? The contrast ratio is computed and given to you where a hero "
+        "carries type — use that number, do not judge brightness by eye. "
+        f"0: a contrast below {HERO_FAIL}:1, or a portrait shot stretched into a band. "
+        f"1: a contrast between {HERO_FAIL}:1 and {HERO_PASS}:1, or a crop that cuts the "
+        "subject awkwardly. "
+        f"2: {HERO_PASS}:1 or better — or no type over a photograph — and a shape that "
+        "suits a hero."
     ),
     "images": (
         "Are the photographs sharp, sensibly cropped, and of what the email is about? "
-        "0: stretched, pixelated, or a picture of something else. 2: right."
+        "0: measured as stretched, or pixelated, or a picture of something else. "
+        "1: sharp and relevant, but one photograph repeats another or a crop loses its "
+        "subject. "
+        "2: sharp, distinct from each other, sensibly cropped."
     ),
     "price": (
         "Where a price appears, is it legible and unambiguous — and where something is "
-        "reduced, is the old price shown as such? 0: confusing or missing. 2: clear."
+        "reduced, is the old price shown as such? "
+        "0: a price that misleads, or a reduction with no former price shown. "
+        "1: prices legible, but a reduction is carried by wording rather than by a former "
+        "price beside it. "
+        "2: every price legible and every reduction shows what it was. "
+        "An email with no prices in it is a 2 here, not a 1."
     ),
     "brand": (
         "Does it look like this brand: its colours, its typeface, its register? "
-        "0: generic, or colours that are not theirs. 2: theirs."
+        "0: generic — it could be any shop — or colours that are not theirs. "
+        "1: recognisably theirs, but one element (a typeface, a button shape, the register "
+        "of the writing) belongs to somebody else's email. "
+        "2: theirs."
     ),
     "cta": (
-        "Is it obvious what to do and where it goes? 0: no clear action, or several "
-        "competing. 2: one obvious action."
+        "Is it obvious what to do and where it goes? "
+        "0: no clear action at all, or two actions of equal weight pulling at the same "
+        "decision so a reader cannot tell which one is the point. "
+        "1: the action is clear but its wording or destination is vague, or the same "
+        "destination is offered twice in one band. "
+        "2: a reader always knows what the next click is. "
+        "One button per product section, each going to its own product, is the normal "
+        "shape of a shop's email and is a 2: repetition is only a fault when the buttons "
+        "compete for one decision. Two buttons styled differently are not a fault if what "
+        "each does is clear."
     ),
     "mobile": (
-        "At 375px, does it still work — nothing cut off, nothing shrunk to unreadable, "
-        "the order still sensible? 0: broken. 2: as good as the wide one."
+        "At 375px, does it still work — nothing cut off, nothing shrunk to unreadable, the "
+        "order still sensible? Read this off the measurements at 375px. "
+        "0: measured horizontal overflow, or type that has shrunk below legibility. "
+        "1: no overflow, but a button wraps to two lines or a grid stacks into an awkward "
+        "order. "
+        "2: no overflow, no wrapped button, the order holds. "
+        "If no 375px photograph was supplied, score 1 and say so: an unseen phone is not a "
+        "working one, and it is not a broken one either."
     ),
 }
 
@@ -195,6 +258,28 @@ def bands_block(spec: Any) -> str:
     return "\n".join(lines)
 
 
+def hero_block(readings: list[tuple[str, float]]) -> str:
+    """The contrast behind each hero's type, as a number.
+
+    The critic used to be asked whether type on a photograph could be read,
+    which is arithmetic dressed up as taste — and it was lenient about it: a
+    white headline on a pale cream wall cost one mark out of sixteen. The
+    ratio is computed before the email is rendered (`design/legibility.py`),
+    so the critic is told it rather than asked for it, and the rubric's hero
+    bands are written in terms of this number.
+    """
+    lines = ["# The contrast behind the type, computed", ""]
+    for block, ratio in readings:
+        lines.append(f"- {block}: {ratio:.1f}:1 where the words sit")
+    lines += [
+        "",
+        f"{HERO_PASS}:1 is the WCAG bar for ordinary type. These are measured from the "
+        "photograph that was rendered, after any move or darkening. Score `hero` against "
+        "these numbers, not against how bright the picture looks to you.",
+    ]
+    return "\n".join(lines)
+
+
 def measured_block(shots: list[Shot]) -> str:
     """What the browser found, for the critic to judge rather than guess at."""
     lines = ["# What the browser measured", ""]
@@ -216,7 +301,21 @@ def rubric_block() -> str:
     lines = [
         "# The rubric",
         "",
-        "Score each criterion 0, 1 or 2. Be hard: 2 means a designer would ship it.",
+        "Score each criterion 0, 1 or 2 against the bands below.",
+        "",
+        "A score under 2 has to name the band of the email it is about, the defect in "
+        "it, and what the defect costs the reader — a misread, a missed offer, a click "
+        "they cannot find, something they cannot see. If you cannot say what it costs, "
+        "it is not a defect and the score is 2.",
+        "",
+        "You are judging emails against emails that real brands send, which are full of "
+        "conventions a critic could argue with: repeated section buttons, offers in a "
+        "strip under the headline, a second typeface for display. None of those are "
+        "faults. Marking them down is how a scale stops telling a sent email from a "
+        "broken one.",
+        "",
+        "1 is one defect a reader would notice and act anyway. 0 is a defect that stops "
+        "the email working — it misleads, cannot be read, or looks broken.",
         "",
     ]
     for name, meaning in RUBRIC.items():
@@ -341,6 +440,7 @@ async def critique(
     spec: Any = None,
     brand: str = "",
     brief: str = "",
+    hero: list[tuple[str, float]] | None = None,
     requested_by: uuid.UUID | None = None,
 ) -> tuple[dict[str, int], list[Finding], Any]:
     """Score one email against the rubric. Raises if no model is available.
@@ -359,10 +459,14 @@ async def critique(
         brand_context=brand,
         retrieved=retrieval.RetrievalResult(query=""),
         brief=(f"# What the email is for\n\n{brief}" if brief else ""),
-        measured=(
-            bands_block(spec) + "\n\n" + measured_block(shots)
-            if spec is not None
-            else measured_block(shots)
+        measured="\n\n".join(
+            part
+            for part in (
+                bands_block(spec) if spec is not None else "",
+                measured_block(shots),
+                hero_block(hero) if hero else "",
+            )
+            if part
         ),
         schema=rubric_block(),
     )
@@ -378,6 +482,97 @@ async def critique(
     )
     scores, findings = parse(text)
     return scores, findings, row
+
+
+VERDICTS = ("better", "equal", "worse")
+
+COMPARE_AGENT = "design-comparer"
+
+
+async def compare(
+    settings: Settings,
+    session: Any,
+    tenant_id: uuid.UUID,
+    *,
+    ours: bytes,
+    golden: claude.Image,
+    golden_name: str,
+    brand: str = "",
+    requested_by: uuid.UUID | None = None,
+) -> tuple[str, str, Any]:
+    """Better, equal or worse than the brand email it most resembles — and why.
+
+    The rubric scores an email against a description of what good is. This
+    asks a different question, and a harder one to flatter: put it beside an
+    email a real brand paid someone to design and say which one you would
+    rather have sent.
+
+    It exists because calibration showed the rubric's total cannot tell a
+    sent email from a broken render — the measured criteria can, but four of
+    the eight are taste, and on taste a professionally designed email loses
+    marks for conventions a critic can argue with. A comparison has no
+    absolute scale to drift on: the reference is in the picture.
+
+    The reference is chosen by structure, not by brand or by theme, because
+    the claim being tested is about design rather than about subject matter —
+    and the prompt is explicit that a different brand, language or product is
+    not a mark against us.
+    """
+    from sendox_api.services import generation, prompt_assembly, prompts, retrieval
+
+    if not claude.is_configured(settings):
+        raise ValueError("no model is configured, so the two cannot be compared")
+
+    assembled = prompt_assembly.assemble(
+        prompts.get("email.compare"),
+        brand_context=brand,
+        retrieved=retrieval.RetrievalResult(query=""),
+        # No brief: the question is which of two emails is the better piece of
+        # design, and handing over the brief would invite marking ours down
+        # for not matching a brief the reference was never written against.
+        brief="",
+        against=(
+            f"# The second photograph\n\n`{golden_name}`, from the reference "
+            "library: an email this brand designed and sent."
+        ),
+    )
+    row, text = await generation.run(
+        settings,
+        session,
+        tenant_id,
+        agent=COMPARE_AGENT,
+        assembled=assembled,
+        requested_by=requested_by,
+        images=[claude.Image(data=ours, media_type=media_type(ours)), golden],
+    )
+
+    verdict, why = "", ""
+    match = re.search(r"\{.*\}", text, re.DOTALL)
+    if match:
+        try:
+            answer = json.loads(match.group(0))
+            verdict = str(answer.get("verdict", "")).strip().lower()
+            why = str(answer.get("why", "")).strip()
+        except (json.JSONDecodeError, AttributeError, TypeError):
+            pass
+
+    if verdict not in VERDICTS:
+        # The answer was there and the JSON was not quite: a literal newline
+        # inside the `why` string is enough for `json.loads` to refuse an
+        # otherwise perfect reply, and two of eleven comparisons were thrown
+        # away for it. The verdict is still only accepted as one of the three
+        # words — an unreadable comparison must not become "equal" — but it is
+        # read out of the text rather than out of a parsed object.
+        spotted = re.search(r'"verdict"\s*:\s*"(better|equal|worse)"', text, re.IGNORECASE)
+        if spotted:
+            verdict = spotted.group(1).lower()
+            reason = re.search(r'"why"\s*:\s*"(.+?)"\s*[,}]', text, re.DOTALL)
+            why = (reason.group(1).replace("\n", " ").strip() if reason else "")
+    if verdict not in VERDICTS:
+        # Unreadable is not "equal". A comparison that could not be read must
+        # not average into the result as a tie.
+        raise ValueError(f"the comparison could not be read: {text[:160]}")
+    return verdict, why, row
 
 
 # ------------------------------------------------------------- the repairs

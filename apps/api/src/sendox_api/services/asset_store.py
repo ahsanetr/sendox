@@ -155,6 +155,30 @@ def _put_local(settings: Settings, key: str, data: bytes) -> str:
     return f"{served}{name}"
 
 
+def fetch(settings: Settings, key: str) -> bytes | None:
+    """The bytes behind a key, or None if nothing is there.
+
+    `put` is one-way for everything that came before this: an email's images
+    are fetched by the recipient's mail client from a public URL, so nothing
+    needed to read them back. QA screenshots are different — they are ours,
+    they are nobody's business but the workspace's, and so they are served by
+    the API rather than from a public bucket URL. That needs a read.
+    """
+    if not configured(settings):
+        name = key.rsplit("/", 1)[-1]
+        path = Path(settings.assets_dir) / name
+        try:
+            return path.read_bytes()
+        except OSError:
+            return None
+    try:
+        answer = _client(settings).get_object(Bucket=settings.assets_s3_bucket, Key=key)
+        return bytes(answer["Body"].read())
+    except Exception as exc:  # boto3 raises ClientError for a missing key
+        log.info("assets.not_fetched", key=key, why=str(exc)[:120])
+        return None
+
+
 def delete(settings: Settings, key: str) -> bool:
     """Remove one object. True when S3 handled it.
 

@@ -58,13 +58,39 @@ GOLDEN = (
     "bosant-multi-collection-sale",
     "bosant-archive-sale-colorways",
     "flomel-candle-collection-promo",
+    # Asked for by name at review. It is served from this repo rather than
+    # from the bucket, which is why `_on_disk` exists: the alternative was
+    # that the one golden a reviewer named skipped itself with a one-line
+    # notice nobody would read twice.
+    "louvera-farsdag",
 )
 
 # An early render of the laken brief.
 KNOWN_BAD = ROOT / "var" / "renders" / "bosant-laken-v1.html"
 
-# Enough of a gap to say the critic can tell them apart.
-MEANINGFUL = 3
+# The criteria a browser measures: a gap in pixels, a contrast ratio, a
+# photograph's own dimensions against the box it is drawn in. These are where
+# a broken email is broken, and they are where the critic turns out to be
+# reliable.
+#
+# `mobile` is measured too but is excluded here, because a sent email arrives
+# as one desktop photograph and the rubric scores an unseen phone 1 by rule —
+# a constant tells you nothing about separation.
+STRUCTURAL = ("spacing", "hero", "images")
+
+# What the taste criteria turned out to be worth as a discriminator: nothing.
+# Scored four times each, the golden totalled 12, 13, 13, 14 of 14 and the
+# known-bad render 9, 11, 12, 13 — overlapping, because a professionally
+# designed email loses marks on conventions a critic can argue with (a
+# repeated section button, an offer in a strip under the headline) while a
+# broken one loses them on faults. The structural subtotal did not overlap
+# once: 6, 6, 6, 6 against 4, 4, 5, 4.
+TASTE = ("hierarchy", "price", "brand", "cta")
+
+# A gap of one, with no overlap across repeats, is the whole claim. It is a
+# smaller claim than the total appeared to make, and unlike the total it is
+# true.
+MEANINGFUL = 1
 
 
 def golden_images(settings: Settings) -> list[tuple[str, bytes]]:
@@ -82,17 +108,40 @@ def golden_images(settings: Settings) -> list[tuple[str, bytes]]:
     with httpx.Client(timeout=30.0, follow_redirects=True) as client:
         for slug in GOLDEN:
             url = by_slug.get(slug) or ""
-            if not url.startswith("http"):
+            if url.startswith("http"):
+                try:
+                    answer = client.get(url)
+                    answer.raise_for_status()
+                except httpx.HTTPError as exc:
+                    print(f"  ({slug}: {type(exc).__name__})")
+                    continue
+                found.append((slug, answer.content))
+                continue
+            local = _on_disk(settings, url)
+            if local is None:
                 print(f"  ({slug} has no servable screenshot)")
                 continue
-            try:
-                answer = client.get(url)
-                answer.raise_for_status()
-            except httpx.HTTPError as exc:
-                print(f"  ({slug}: {type(exc).__name__})")
-                continue
-            found.append((slug, answer.content))
+            found.append((slug, local.read_bytes()))
     return found
+
+
+def _on_disk(settings: Settings, url: str) -> Path | None:
+    """A library screenshot this repo serves itself, rather than the bucket.
+
+    The Louvera references were added before the library moved to S3, so
+    their `image_url` is the path the web app serves them from. Reading those
+    off disk is what lets a golden that exists only locally be scored; the
+    alternative is a calibration that quietly leaves out whichever brand has
+    not been migrated, which is the opposite of what it is for.
+    """
+    name = url.rsplit("/", 1)[-1]
+    if not name:
+        return None
+    for directory in (Path(settings.library_dir), ROOT / settings.library_seed_dir):
+        candidate = (directory / name).resolve()
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def as_shot(data: bytes) -> shots.Shot:
@@ -135,6 +184,8 @@ async def score(
         "name": name,
         "total": sum(scores.values()),
         "without_mobile": sum(judged.values()),
+        "structural": sum(scores.get(key, 0) for key in STRUCTURAL),
+        "taste": sum(scores.get(key, 0) for key in TASTE),
         "scores": scores,
         "findings": [f"{finding.criterion}: {finding.note[:140]}" for finding in findings],
     }
@@ -157,7 +208,10 @@ async def main() -> None:
         found = await score(settings, tenant, slug, [data], [as_shot(data)])
         found["kind"] = "golden"
         results.append(found)
-        print(f"golden   {slug:32} {found['without_mobile']:2}/14")
+        print(
+            f"golden   {slug:32} {found['structural']}/6 measured  "
+            f"{found['taste']}/8 taste  {found['without_mobile']:2}/14 total"
+        )
 
     if KNOWN_BAD.exists():
         where = Path(tempfile.mkdtemp(prefix="sendox-calibration-"))
@@ -171,15 +225,26 @@ async def main() -> None:
         found = await score(settings, tenant, "bosant-laken-early", [data], [as_shot(data)])
         found["kind"] = "known bad"
         results.append(found)
-        print(f"bad      {'bosant-laken-early':32} {found['without_mobile']:2}/14")
+        print(
+            f"bad      {'bosant-laken-early':32} {found['structural']}/6 measured  "
+            f"{found['taste']}/8 taste  {found['without_mobile']:2}/14 total"
+        )
 
-    golden = [row["without_mobile"] for row in results if row["kind"] == "golden"]
-    bad = [row["without_mobile"] for row in results if row["kind"] == "known bad"]
+    golden = [row["structural"] for row in results if row["kind"] == "golden"]
+    bad = [row["structural"] for row in results if row["kind"] == "known bad"]
+    totals_golden = [row["without_mobile"] for row in results if row["kind"] == "golden"]
+    totals_bad = [row["without_mobile"] for row in results if row["kind"] == "known bad"]
     if golden and bad:
         gap = min(golden) - max(bad)
-        print(f"\nworst golden {min(golden)}/14, best bad {max(bad)}/14, gap {gap}")
+        print(f"\nmeasured: worst golden {min(golden)}/6, best bad {max(bad)}/6, gap {gap}")
+        if totals_golden and totals_bad:
+            print(
+                f"total:    worst golden {min(totals_golden)}/14, "
+                f"best bad {max(totals_bad)}/14 — "
+                "the totals overlap across repeats and are not the discriminator"
+            )
         print(
-            f"the critic separates them by {gap}"
+            f"the critic separates them by {gap} on what is measured"
             if gap >= MEANINGFUL
             else "THE CRITIC DOES NOT SEPARATE THEM — do not trust the runs"
         )

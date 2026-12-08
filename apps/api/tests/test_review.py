@@ -386,3 +386,34 @@ def test_an_unrecognised_picture_fails_at_the_api_rather_than_here() -> None:
     this pipeline produces is PNG, so that is the guess, and the API is the
     one that gets to reject it."""
     assert review.media_type(b"not a picture at all") == "image/png"
+
+
+# --------------------------------------------------- the rubric's middle band
+
+
+def test_every_criterion_says_what_a_one_is() -> None:
+    """The first rubric defined 0 and 2 and left 1 to the model.
+
+    Scored three times, one golden email came back 12, 10 and 11 of 14 while
+    a known-bad render came back 6, 8 and 9 — a spread the size of the gap
+    the calibration exists to detect. An undefined middle is not a scale.
+    """
+    for name, meaning in review.RUBRIC.items():
+        assert "1:" in meaning, f"{name} does not say what a 1 is"
+        assert "0:" in meaning and "2:" in meaning, f"{name} is missing a band"
+
+
+def test_the_measured_criteria_are_written_in_terms_of_their_measurements() -> None:
+    """Spacing and the hero are arithmetic, and the rubric has to say so."""
+    assert str(review.GAP_BROKEN) in review.RUBRIC["spacing"]
+    assert str(review.GAP_ODD) in review.RUBRIC["spacing"]
+    assert f"{review.HERO_PASS}:1" in review.RUBRIC["hero"]
+    assert f"{review.HERO_FAIL}:1" in review.RUBRIC["hero"]
+
+
+def test_the_hero_block_hands_over_the_ratio_rather_than_asking_for_a_judgement() -> None:
+    block = review.hero_block([("hero_overlay", 3.52), ("photo_hero", 10.1)])
+
+    assert "3.5:1" in block and "10.1:1" in block
+    assert f"{review.HERO_PASS}:1" in block
+    assert "hero_overlay" in block

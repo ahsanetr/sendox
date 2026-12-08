@@ -59,6 +59,7 @@ from sendox_api.models import (
     ShopifyStore,
 )
 from sendox_api.services import (
+    asset_store,
     assets,
     brand_context,
     brand_profile,
@@ -832,6 +833,29 @@ async def make_heroes_readable(
     return notes
 
 
+def hero_contrast(spec: Any, pool: list[Any], kit: Any = None) -> list[tuple[str, float]]:
+    """The computed contrast behind each hero's type, for the critic to read.
+
+    `make_heroes_readable` has already moved or darkened whatever failed, so
+    these are the numbers of the email as rendered. A hero whose photograph we
+    never measured is left out rather than reported as zero: the rubric needs
+    a number it can trust, and "unmeasured" is not a low score.
+    """
+    from sendox_api.design import legibility
+
+    colour = getattr(getattr(kit, "colors", None), "on_primary", "#ffffff") or "#ffffff"
+    found: list[tuple[str, float]] = []
+    for section in getattr(spec, "sections", None) or []:
+        if section.block not in OVERLAY_BLOCKS:
+            continue
+        asset = _pool_asset(pool, getattr(section, "image_url", ""))
+        if asset is None:
+            continue
+        area = str(getattr(section, "align", "bottom") or "bottom")
+        found.append((section.block, legibility.read(asset, area, colour).contrast))
+    return found
+
+
 async def _measure_now(settings: Settings, url: str) -> Any:
     """Measure one image we just made, so the re-check is a measurement.
 
@@ -885,6 +909,7 @@ async def look_once(
     spec: Any = None,
     brand: str = "",
     brief: str = "",
+    hero: list[tuple[str, float]] | None = None,
     requested_by: uuid.UUID | None = None,
 ) -> Any:
     """Photograph this email once and score it. Never raises.
@@ -913,6 +938,7 @@ async def look_once(
             spec=spec,
             brand=brand,
             brief=brief,
+            hero=hero,
             requested_by=requested_by,
         )
         this_round.scores = scores
@@ -980,15 +1006,40 @@ def _keep_shots(
         stored = shot.as_dict()
         try:
             data = Path(shot.path).read_bytes()
-            name = f"reviews/{row.id}/round-{one.number}-{shot.width}.png"
-            stored["url"] = assets.store_derived(
-                settings,
-                tenant_id,
-                name,
-                data,
-                settings.tracking_origin.rstrip("/"),
-                content_type="image/png",
+            # The name has to survive two things the first version did not.
+            # Locally only the basename is kept — the serving route matches a
+            # filename and a key with slashes in it is a traversal away from
+            # being a file server — so `reviews/<render>/round-1-600.png`
+            # became `round-1-600.png`, and every render's first desktop shot
+            # overwrote the one before it. And the route's pattern did not
+            # match that name at all, so what survived was not served either.
+            # The workspace is in the *name*, not only in the key. With a
+            # bucket the key is tenant-prefixed and that is enough; with no
+            # bucket `asset_store` writes the basename into one flat
+            # directory, so the prefix disappears and two workspaces' keys
+            # resolve to one file. A test asking for another workspace's
+            # screenshot got a 200.
+            name = (
+                f"review-{tenant_id.hex[:12]}-{row.id.hex[:12]}"
+                f"-r{one.number}-{shot.width}.png"
             )
+            key = asset_store.asset_key(tenant_id, name)
+            asset_store.put(settings, key, data, content_type="image/png")
+            # The key is the truth; the URL is a route on this API, which is
+            # what serves these. Not a bucket URL: a photograph of an
+            # unapproved email, with its prices and an offer that has not run
+            # yet, is the workspace's business and nobody else's, and a public
+            # object URL is a credential anybody can forward. Not a URL built
+            # from `tracking_origin` either — that names whichever host this
+            # process calls itself, which on a laptop pointed at the deployed
+            # API is a file that host has never seen.
+            stored["key"] = key
+            stored["url"] = f"/workspaces/{tenant_id}/review-shots/{name}"
+            if not asset_store.configured(settings):
+                # No bucket here, so `put` wrote it to this machine. Say
+                # where: the route reads it back the same way either way, and
+                # a tool running outside the API can use the path directly.
+                stored["file"] = str(Path(settings.assets_dir) / name)
         except (OSError, ValueError) as exc:
             stored["url"] = ""
             stored["not_stored"] = str(exc)[:120]
@@ -1088,6 +1139,7 @@ async def review_render(
             spec=spec,
             brand=brand_context.as_prompt_block(context.brand)[:2000],
             brief=message.goal or "",
+            hero=hero_contrast(spec, pool, kit),
             requested_by=requested_by,
         )
         rounds.append(this_round)

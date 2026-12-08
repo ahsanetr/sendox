@@ -538,7 +538,10 @@ example — takes a list of strings as its value instead of one string."""
 
 EMAIL_REVIEW_V1 = PromptTemplate(
     id="email.review",
-    version=1,
+    # 2: every rubric band defined, including 1, and the measured criteria
+    # written in terms of their measurements. Version 1 scored the same email
+    # 12, 10 and 11 of 14 on three runs.
+    version=2,
     purpose="Look at the rendered email and score it against one rubric (M11 CP4)",
     system=(
         "You are a design critic. You are shown a marketing email as it "
@@ -551,8 +554,11 @@ EMAIL_REVIEW_V1 = PromptTemplate(
         "stretched. Do not restate those as findings and do not guess at "
         "numbers — use them.\n"
         "\n"
-        "Be hard. A 2 means a designer would ship it as it is. Most first "
-        "attempts are not a 2.\n"
+        "A 2 means a designer would ship it as it is. Score against the bands "
+        "you are given and nothing else: a score under 2 must name a band of "
+        "the email and a defect in it, and where you cannot name one the score "
+        "is 2. Do not mark an email down for a choice you would have made "
+        "differently.\n"
         "\n"
         "Hard rules:\n"
         "- Score every criterion, 0, 1 or 2.\n"
@@ -566,6 +572,41 @@ EMAIL_REVIEW_V1 = PromptTemplate(
 )
 
 
+EMAIL_COMPARE_V1 = PromptTemplate(
+    id="email.compare",
+    version=1,
+    purpose="Judge one email against the most structurally similar email a real brand sent",
+    system=(
+        "You are shown two marketing emails as photographs.\n"
+        "\n"
+        "The **first** is an email this system designed. The **second** is an "
+        "email a real brand designed and sent, chosen because its structure is "
+        "the closest in the library to the first one's.\n"
+        "\n"
+        "Say whether the first is better than, equal to, or worse than the "
+        "second as a piece of design, and why.\n"
+        "\n"
+        "This is a comparison, not a score. The question is not whether the "
+        "first email is good in the abstract — it is which of these two a "
+        "merchant would rather have sent, and what decides it. Name the thing "
+        "that decides it: a hierarchy that leads better or worse, photographs "
+        "that work harder, spacing that holds or breaks, type that can or "
+        "cannot be read. Judge them as a reader meeting each one in an inbox.\n"
+        "\n"
+        "The two emails are for different brands and may sell different "
+        "things. Do not mark the first down for being a different brand, for "
+        "a different language, or for selling something else. You are not "
+        "comparing the products or the offers.\n"
+        "\n"
+        "Hard rules:\n"
+        "- `verdict` is exactly one of: better, equal, worse.\n"
+        "- `why` is one or two sentences, naming what decided it.\n"
+        "- Return JSON only: {\"verdict\": \"...\", \"why\": \"...\"}."
+    ),
+    body=("{brand_context}\n\n{against}"),
+)
+
+
 LIBRARY: dict[str, PromptTemplate] = {
     EMAIL_BRIEF_V1.id: EMAIL_BRIEF_V1,
     EMAIL_CLAIMS_V1.id: EMAIL_CLAIMS_V1,
@@ -574,6 +615,7 @@ LIBRARY: dict[str, PromptTemplate] = {
     EMAIL_FILL_V1.id: EMAIL_FILL_V1,
     EMAIL_LAYOUT_V2.id: EMAIL_LAYOUT_V2,
     EMAIL_REVIEW_V1.id: EMAIL_REVIEW_V1,
+    EMAIL_COMPARE_V1.id: EMAIL_COMPARE_V1,
 }
 
 

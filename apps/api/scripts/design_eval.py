@@ -36,7 +36,7 @@ from typing import Any
 from sqlalchemy import func, select, text
 
 from sendox_api.config import Settings
-from sendox_api.db import get_sessionmaker, tenant_session
+from sendox_api.db import get_sessionmaker, global_session, tenant_session
 from sendox_api.models import (
     Collection,
     EmailRender,
@@ -45,7 +45,7 @@ from sendox_api.models import (
     Product,
     Validation,
 )
-from sendox_api.services import brand_profile, copywriter, designer, validation
+from sendox_api.services import brand_profile, copywriter, designer, templates, validation
 
 # The same limit the build task gives its checks.
 from sendox_api.tasks import VALIDATION_SECONDS
@@ -53,6 +53,18 @@ from sendox_api.tasks import VALIDATION_SECONDS
 ROOT = Path(__file__).resolve().parent.parent
 SET = Path(__file__).resolve().parent / "design_eval.json"
 OUT = ROOT / "var" / "design-eval"
+
+# The criteria a browser measures, and the only ones calibration showed the
+# critic to be reliable on: shown emails these brands sent against a broken
+# render of our own, it scored the sent ones 6/6 here every time and the
+# broken one 4 or 5, while the totals out of 14 overlapped. So the totals are
+# reported because the pass bar is written in them, and this is reported
+# beside them because it is the number that means something.
+STRUCTURAL = ("spacing", "hero", "images")
+
+
+def structural(run: "Run") -> int:
+    return sum(run.scores.get(name, 0) for name in STRUCTURAL)
 
 
 def spec() -> dict[str, Any]:
@@ -80,6 +92,11 @@ class Run:
     verdict: str = ""
     references: int = 0
     shots: list[str] = field(default_factory=list)
+    # Filled by `pairwise`: better, equal or worse than the library email this
+    # one most resembles, and what decided it.
+    pairwise: str = ""
+    pairwise_against: str = ""
+    pairwise_why: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -99,6 +116,13 @@ class Run:
             "verdict": self.verdict,
             "references": self.references,
             "shots": self.shots,
+            # Written out explicitly like everything else here, and this is
+            # the cost of that: these three were added to the dataclass and
+            # not to this method, so eleven comparisons were made, printed,
+            # and dropped by the next `save`.
+            "pairwise": self.pairwise,
+            "pairwise_against": self.pairwise_against,
+            "pairwise_why": self.pairwise_why,
         }
 
 
@@ -318,6 +342,139 @@ async def run_all(settings: Settings, limit: int | None = None) -> None:
     print(f"\nwritten to {save(runs)}")
 
 
+def _blocks_of(render: Any) -> list[str]:
+    """The block sequence of what was actually rendered."""
+    spec = render.spec or {}
+    return [str(section.get("block")) for section in spec.get("sections") or []]
+
+
+async def pairwise(settings: Settings) -> None:
+    """Put every run beside the library email it most resembles.
+
+    The rubric scores against a description of good. This scores against an
+    email somebody shipped, which is the comparison the project's claim is
+    actually about — and the one the rubric's total was shown not to make.
+
+    The reference is chosen by structural similarity over the specs in
+    `design/references.py`, the same measure the anti-copy check uses, and
+    only references whose screenshot this machine can find are eligible: a
+    comparison needs both pictures.
+    """
+    from sendox_api.clients import claude
+    from sendox_api.design import inspiration, references
+    from sendox_api.design import plan as plan_rules
+    from sendox_api.design import review, shots
+
+    runs = load()
+    if not runs:
+        print("nothing to compare; run it first")
+        return
+
+    reason = shots.available(settings)
+    if reason:
+        print(f"cannot photograph our own emails: {reason}")
+        return
+
+    library_dirs = [Path(settings.library_dir), ROOT / settings.library_seed_dir]
+    with global_session(settings) as session:
+        rows = {row.slug: row.image_url for row in templates.catalogue(session)}
+
+    goldens: list[tuple[str, list[str], Any]] = []
+    for slug, spec in references.REFERENCES.items():
+        picture = inspiration._thumbnail(rows.get(slug), library_dirs)
+        if picture is None:
+            print(f"  ({slug}: no screenshot on this machine, so it cannot be compared against)")
+            continue
+        goldens.append((slug, [section.block for section in spec.sections], picture))
+    if not goldens:
+        print("no reference has a screenshot here")
+        return
+
+    for run in runs:
+        if not run.render_id or run.pairwise:
+            continue
+        with tenant_session(settings, uuid.UUID(run.tenant)) as session:
+            render = session.get(EmailRender, uuid.UUID(run.render_id))
+            html, mine = (render.html, _blocks_of(render)) if render else ("", [])
+        if not html or not mine:
+            continue
+
+        slug, _, picture = max(
+            goldens, key=lambda item: plan_rules.similarity(mine, item[1])
+        )
+        taken = await asyncio.to_thread(shots.take, settings, html, OUT / f"pairwise-{run.render_id[:8]}")
+        desktop = next((shot for shot in taken if shot.width >= 600), None)
+        if desktop is None:
+            continue
+        ours = Path(desktop.path).read_bytes()
+
+        try:
+            with tenant_session(settings, uuid.UUID(run.tenant)) as session:
+                verdict, why, _ = await review.compare(
+                    settings,
+                    session,
+                    uuid.UUID(run.tenant),
+                    ours=ours,
+                    golden=picture,
+                    golden_name=slug,
+                    brand=run.brand,
+                )
+                session.commit()
+        except (ValueError, RuntimeError) as exc:
+            print(f"  {run.brand} · {run.brief_type}: not compared — {str(exc)[:90]}")
+            continue
+
+        run.pairwise, run.pairwise_against, run.pairwise_why = verdict, slug, why
+        print(f"  {run.brand[:18]:18} {run.brief_type:11} {verdict:6} than {slug}")
+        print(f"      {why[:140]}")
+        save(runs)
+    print(f"\nwritten to {save(runs)}")
+
+
+def pictures_of(settings: Settings, run: "Run") -> list[str]:
+    """Where this run's photographs actually are.
+
+    A review stores a URL built from `tracking_origin`, which on a laptop with
+    no asset bucket names a host that has never had the file. So the on-disk
+    location is preferred where the review recorded one, and the URL is only
+    quoted when something else is serving it.
+    """
+    found: list[str] = []
+    if not run.render_id:
+        return found
+    with tenant_session(settings, uuid.UUID(run.tenant)) as session:
+        rounds = list(
+            session.scalars(
+                select(EmailReview).where(EmailReview.render_id == uuid.UUID(run.render_id))
+            )
+        )
+    best = max(rounds, key=lambda row: row.total, default=None)
+    for shot in (best.shots if best else None) or []:
+        where = shot.get("file") or ""
+        if where and Path(where).is_file():
+            found.append(f"{shot.get('width')}px  {where}")
+    if found:
+        return found
+
+    # Nothing readable here. Rather than print a URL that may or may not
+    # resolve on this machine, photograph the render again: it is the HTML the
+    # best round scored, the browser is already a dependency, and it costs
+    # nothing. Runs reviewed before the shots were stored by key land here.
+    from sendox_api.design import shots
+
+    if shots.available(settings):
+        return [f"not on this machine: {shot.get('url')}" for shot in (best.shots if best else [])]
+    with tenant_session(settings, uuid.UUID(run.tenant)) as session:
+        render = session.get(EmailRender, uuid.UUID(run.render_id))
+        html = render.html if render else ""
+    if not html:
+        return found
+    where = OUT / "worst" / f"{run.brand.split()[0].lower()}-{run.brief_type}"
+    for shot in shots.take(settings, html, where):
+        found.append(f"{shot.width}px  {shot.path}")
+    return found
+
+
 def report(settings: Settings) -> None:
     runs = load()
     if not runs:
@@ -328,11 +485,15 @@ def report(settings: Settings) -> None:
     save(runs)
 
     bar = spec()["pass_bar"]
-    print(f"\n{'brand':22} {'brief':11} {'design':>7} {'rounds':>6} {'refs':>5}  verdict")
+    print(
+        f"\n{'brand':22} {'brief':11} {'design':>7} {'measured':>9} "
+        f"{'rounds':>6} {'refs':>5}  verdict"
+    )
     for run in runs:
         print(
             f"{run.brand[:22]:22} {run.brief_type:11} "
             f"{(str(run.total) + '/16') if run.total else '—':>7} "
+            f"{(str(structural(run)) + '/6') if run.total else '—':>9} "
             f"{run.rounds:>6} {run.references:>5}  {run.verdict or '—'}"
             + ("  BLOCKED" if run.blockers else "")
             + (f"  [{run.error[:40]}]" if run.error else "")
@@ -355,6 +516,7 @@ def report(settings: Settings) -> None:
             mine = [run for run in scored if run.brand == brand]
             print(
                 f"  {brand[:22]:22} mean {sum(r.total for r in mine) / len(mine):4.1f}/16 "
+                f"· measured {sum(structural(r) for r in mine) / len(mine):4.1f}/6 "
                 f"over {len(mine)}"
             )
         print("\nby brief type")
@@ -362,6 +524,7 @@ def report(settings: Settings) -> None:
             mine = [run for run in scored if run.brief_type == kind]
             print(
                 f"  {kind:12} mean {sum(r.total for r in mine) / len(mine):4.1f}/16 "
+                f"· measured {sum(structural(r) for r in mine) / len(mine):4.1f}/6 "
                 f"over {len(mine)}"
             )
 
@@ -374,16 +537,46 @@ def report(settings: Settings) -> None:
         for name, count in sorted(tally.items(), key=lambda item: -item[1]):
             print(f"  {name:12} below 2 in {count} of {len(scored)}")
 
-        print("\nworst three")
-        for run in sorted(scored, key=lambda r: r.total)[:3]:
-            print(f"  {run.brand} · {run.brief_type}: {run.total}/16")
-            for url in run.shots:
-                print(f"      {url}")
+        compared = [run for run in scored if run.pairwise]
+        if compared:
+            print("\nbeside the library email each one most resembles")
+            tally: dict[str, int] = {}
+            for run in compared:
+                tally[run.pairwise] = tally.get(run.pairwise, 0) + 1
+            for verdict in ("better", "equal", "worse"):
+                if verdict in tally:
+                    print(f"  {verdict:7} {tally[verdict]} of {len(compared)}")
+            for run in compared:
+                print(
+                    f"  {run.brand[:18]:18} {run.brief_type:11} {run.pairwise:6} "
+                    f"than {run.pairwise_against}"
+                )
+
+        print("\nwhat the checks blocked")
+        reasons: dict[str, int] = {}
+        for run in scored:
+            for blocker in run.blockers:
+                key = blocker.split(":")[0][:60]
+                reasons[key] = reasons.get(key, 0) + 1
+        if reasons:
+            for reason, count in sorted(reasons.items(), key=lambda item: -item[1]):
+                print(f"  {count}×  {reason}")
+        else:
+            print("  nothing")
+
+        print("\nworst three, by what is measured")
+        for run in sorted(scored, key=lambda r: (structural(r), r.total))[:3]:
+            print(
+                f"  {run.brand} · {run.brief_type}: measured {structural(run)}/6, "
+                f"total {run.total}/16"
+            )
+            for name in pictures_of(settings, run):
+                print(f"      {name}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["plan", "run", "report"])
+    parser.add_argument("action", choices=["plan", "run", "report", "pairwise"])
     parser.add_argument("--limit", type=int, default=None)
     args = parser.parse_args()
 
@@ -393,6 +586,8 @@ def main() -> None:
             print(f"{run.brand[:22]:22} {run.brief_type:11} {run.brief}")
     elif args.action == "run":
         asyncio.run(run_all(settings, args.limit))
+    elif args.action == "pairwise":
+        asyncio.run(pairwise(settings))
     else:
         report(settings)
 

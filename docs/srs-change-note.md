@@ -42,13 +42,34 @@ Concretely:
 
 - The library is `design/references.py` (reference `EmailSpec`s with their own
   brand kits in `design/reference_kits.py`) plus the operator-managed entries
-  in the `email_templates` table — **26 rows today**, so the 12–15 count is
-  met and exceeded.
+  in the `email_templates` table — **14 real references today.**
+
+  An earlier version of this note said 26, which was the row count of
+  `email_templates` and counted the 12 **archetypes** as references. They are
+  not references: an archetype is a description of a campaign type, a
+  reference is an email a brand actually sent. Against FE-1 the number is 14,
+  which meets 12–15 by count and no more than meets it.
+
+  A second number matters more than the first: **6 of the 14 have an
+  `EmailSpec`.** The other 8 are a screenshot and a prose description of
+  their structure, so they can be looked at but not borrowed from
+  structurally — a moodboard of six references in the December runs carried
+  six pictures and three specs. The blending mechanism this section defends
+  is therefore drawing on 6 candidates, not 14.
+
+  The 14 are also **one industry** (13 home textiles, 1 home fragrance; three
+  Nordic brands) and **eight of them are sale emails**, with no launch and no
+  newsletter in the library at all. FE-1 asked for "common e-commerce email
+  types"; by type the library covers six of them and misses launch,
+  newsletter, welcome, post-purchase, back-in-stock and cart abandonment.
+  `docs/reference-library-plan.md` is the plan to close that, and the
+  evaluation reports per brief type so the cost of the gap is visible rather
+  than argued about.
 - Selection happens in `design/inspiration.py`: the brief retrieves
   candidates, which are then re-ranked for **diversity** by Maximal Marginal
   Relevance (λ = 0.6, k = 6) with a near-duplicate guard. Each selected
-  reference reaches the model as its spec, its description *and* a thumbnail
-  image.
+  reference reaches the model as its description and a thumbnail image, and
+  its spec where it has one.
 - Blending happens in `design/composer.py`: the model writes a design plan
   naming, per section, which reference each idea was borrowed from and why.
   `design/plan.py` enforces `MIN_REFERENCES = 2` and rejects a plan whose

@@ -24,10 +24,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import uuid
 from pathlib import Path
 from typing import Any
 
-import httpx
 from sqlalchemy import select, text
 
 from sendox_api.config import Settings
@@ -59,8 +59,7 @@ def chosen(settings: Settings) -> list[dict[str, Any]]:
             ):
                 render = session.get(EmailRender, best.render_id)
                 message = session.get(Message, best.message_id) if render else None
-                urls = [str(shot.get("url")) for shot in best.shots or [] if shot.get("url")]
-                if not urls or message is None:
+                if render is None or not render.html or message is None:
                     continue
                 scored.append(
                     {
@@ -71,7 +70,6 @@ def chosen(settings: Settings) -> list[dict[str, Any]]:
                         "brief": (message.goal or "")[:90],
                         "critic_total": best.total,
                         "critic_scores": dict(best.scores or {}),
-                        "shots": urls,
                     }
                 )
 
@@ -102,7 +100,63 @@ def chosen(settings: Settings) -> list[dict[str, Any]]:
             picked.append(item)
             if len([p for p in picked if p in band]) >= 3:
                 break
+
+    # Top up. The brand rule above can starve a band — with seven of fifteen
+    # reviewed renders belonging to one brand, the first pass returned seven
+    # emails rather than nine — and a short sheet measures agreement over
+    # less. Filling from the rest keeps the three bands' shape and takes the
+    # least-represented brand first, so the top-up widens the sheet instead
+    # of handing the remaining places to whoever has the most.
+    if len(picked) < HOW_MANY:
+        chosen_ids = {item["render_id"] for item in picked}
+        rest = [item for item in ranked if item["render_id"] not in chosen_ids]
+        while rest and len(picked) < HOW_MANY:
+            counts: dict[str, int] = {}
+            for item in picked:
+                counts[item["brand"]] = counts.get(item["brand"], 0) + 1
+            rest.sort(key=lambda item: (counts.get(item["brand"], 0), -item["critic_total"]))
+            picked.append(rest.pop(0))
+
     return picked[:HOW_MANY]
+
+
+def photograph(settings: Settings, item: dict[str, Any], index: int) -> list[str]:
+    """Photograph the email this review scored, at both widths.
+
+    Taken here rather than downloaded from the review's stored shots, and the
+    reason is worth writing down: a shot is stored through the asset store,
+    which falls back to this machine's disk when no bucket is configured, and
+    the URL it returns is built from `tracking_origin` — the host this process
+    calls itself. On a laptop configured against the deployed API that URL
+    names a file the deployed host has never had. A sheet of nine emails with
+    no pictures in it is not a sheet.
+
+    The render's own HTML is the one the best round scored (`review_render`
+    keeps the best round's HTML on the row), so this reproduces what the
+    critic saw rather than something near it, and it costs nothing.
+    """
+    from sendox_api.design import shots
+
+    reason = shots.available(settings)
+    if reason:
+        print(f"  (email {index}: cannot photograph — {reason})")
+        return []
+
+    with tenant_session(settings, uuid.UUID(item["tenant"])) as session:
+        render = session.get(EmailRender, uuid.UUID(item["render_id"]))
+        html = render.html if render else ""
+    if not html:
+        print(f"  (email {index}: the render has no HTML)")
+        return []
+
+    taken = shots.take(settings, html, OUT / f"raw-{index}")
+    files: list[str] = []
+    for shot in taken:
+        wide = "desktop" if shot.width >= 600 else "mobile"
+        name = f"email-{index}-{wide}.png"
+        (OUT / name).write_bytes(Path(shot.path).read_bytes())
+        files.append(name)
+    return files
 
 
 def sheet(settings: Settings) -> None:
@@ -113,21 +167,9 @@ def sheet(settings: Settings) -> None:
         return
 
     saved: list[dict[str, Any]] = []
-    with httpx.Client(timeout=60.0, follow_redirects=True) as client:
-        for index, item in enumerate(picked, start=1):
-            files: list[str] = []
-            for url in item["shots"]:
-                wide = "desktop" if "-600." in url else "mobile"
-                name = f"email-{index}-{wide}.png"
-                try:
-                    answer = client.get(url)
-                    answer.raise_for_status()
-                except httpx.HTTPError as exc:
-                    print(f"  (email {index} {wide}: {type(exc).__name__})")
-                    continue
-                (OUT / name).write_bytes(answer.content)
-                files.append(name)
-            saved.append({**item, "files": files, "label": f"email-{index}"})
+    for index, item in enumerate(picked, start=1):
+        files = photograph(settings, item, index)
+        saved.append({**item, "files": files, "label": f"email-{index}"})
 
     # The answer key, kept apart from the sheet so that opening one does not
     # show the other.

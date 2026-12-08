@@ -148,6 +148,9 @@ async def serve_asset(filename: str, settings: SettingsDep) -> FileResponse:
     Same pattern match as the library route, for the same reason: `..` in a
     path segment is how a file server becomes a filesystem browser.
     """
+    # Derived images only. QA screenshots are *not* served from here: they are
+    # photographs of unapproved drafts and this route is public. They go
+    # through `/workspaces/{id}/review-shots/{name}`, behind membership.
     if not re.fullmatch(r"(logo-)?[a-f0-9]{8,32}-(top|bottom|dark|light)\.(jpg|png)", filename):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
 

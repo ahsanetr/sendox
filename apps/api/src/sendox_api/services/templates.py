@@ -700,6 +700,16 @@ EDITABLE = (
     "subject_examples",
     "structure",
     "position",
+    # What a reference is, added with a1c4e7b90d31. Writable through the
+    # operator path because the import flow writes them and a person corrects
+    # them — a tag nobody can fix is a tag nobody should trust.
+    "industry",
+    "email_type",
+    "layout_pattern",
+    "why_it_works",
+    "provenance",
+    "source_brand",
+    "consent",
 )
 
 
