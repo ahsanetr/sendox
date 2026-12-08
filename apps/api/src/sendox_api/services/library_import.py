@@ -29,6 +29,7 @@ import tempfile
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import structlog
 from sqlalchemy import func, select
@@ -248,6 +249,47 @@ def _photograph(settings: Settings, html: str, where: Path) -> Shots:
     )
 
 
+@dataclass(frozen=True)
+class StandIn:
+    """A product that exists only so a reference can be drawn.
+
+    The renderer resolves products from the synced catalogue, by id, because a
+    price the model retyped is a price nobody checked. That is right for an
+    email being sent and impossible for a reference: it describes somebody
+    else's shop, whose products are in no catalogue here.
+
+    Without these, every product block renders as nothing — a six-band email
+    comes back as two bands and the comparison reports, correctly, that the
+    description lost the design. So the id carries the product's visible name
+    and this stands in for it, with no price at all rather than an invented
+    one.
+    """
+
+    title: str
+    url: str = ""
+    image_url: str | None = None
+    price: str = ""
+    compare_at: str = ""
+    swatches: tuple[tuple[str, str], ...] = ()
+    colour_names: tuple[str, ...] = ()
+
+
+def stand_ins(spec: Any) -> dict[str, Any]:
+    """One stand-in per product the derived spec refers to."""
+    from sendox_api.design.renderer import _refs
+
+    out: dict[str, Any] = {}
+    for section in getattr(spec, "sections", None) or []:
+        for ref in _refs(section):
+            if ref.product_id in out:
+                continue
+            # `meta` is where the importer is told to put the visible name;
+            # the id is a slug of it, so it reads tolerably either way.
+            name = (getattr(ref, "meta", "") or ref.product_id.replace("-", " ")).strip()
+            out[ref.product_id] = StandIn(title=name[:120])
+    return out
+
+
 def library_shapes(session: Session) -> dict[str, list[str]]:
     """Slug to block sequence, for the duplicate check.
 
@@ -384,6 +426,7 @@ async def _run(settings: Settings, session: Session, row: LibraryImport) -> None
         raise CannotProcess("the uploaded file is no longer in the inbox")
 
     image_urls: tuple[str, ...] = ()
+    image_sizes: dict[str, tuple[int, int]] = {}
     missing_images = 0
     picture_only = row.kind is not ImportKind.EML
 
@@ -416,6 +459,7 @@ async def _run(settings: Settings, session: Session, row: LibraryImport) -> None
             row.subject = cleaned.subject
             row.animated = rehosted.animated
             image_urls = tuple(rehosted.by_source.values())
+            image_sizes = dict(rehosted.sizes)
             missing_images = len(rehosted.failures)
             shots = _photograph(settings, html, Path(work) / "original")
             original = shots.wide
@@ -430,6 +474,7 @@ async def _run(settings: Settings, session: Session, row: LibraryImport) -> None
             row.id,
             shot=original,
             image_urls=image_urls,
+            image_sizes=image_sizes,
             note=row.source_note,
             picture_only=picture_only,
         )
@@ -455,7 +500,9 @@ async def _run(settings: Settings, session: Session, row: LibraryImport) -> None
         if spec is not None:
             from sendox_api.design import renderer as block_renderer
 
-            built = await block_renderer.render(settings, spec, library_derive.neutral_kit())
+            built = await block_renderer.render(
+                settings, spec, library_derive.neutral_kit(), stand_ins(spec)
+            )
             rendered_html = built.html or ""
 
         if rendered_html:

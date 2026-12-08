@@ -58,6 +58,11 @@ class Rehosted:
     by_source: dict[str, str] = field(default_factory=dict)
     animated: bool = False
     failures: list[str] = field(default_factory=list)
+    # Our URL to (width, height). A design cannot be described without them:
+    # the first image in almost every email is the logo, and a model told only
+    # "here are the images in order" will put it in the hero. Beechtree's
+    # render came back as a single letter blown up to 600px.
+    sizes: dict[str, tuple[int, int]] = field(default_factory=dict)
 
     @property
     def summary(self) -> str:
@@ -146,6 +151,7 @@ async def rehost(settings: Settings, sources: tuple[str, ...]) -> Rehosted:
                 media_type, "png"
             )
             key = f"{PREFIX}/{uuid.uuid4().hex[:20]}.{suffix}"
+            measured = _measure(stored)
             out.by_source[source] = asset_store.put(
                 settings,
                 key,
@@ -153,8 +159,19 @@ async def rehost(settings: Settings, sources: tuple[str, ...]) -> Rehosted:
                 content_type=media_type,
                 cache_control=asset_store.LIBRARY_CACHE,
             )
+            if measured:
+                out.sizes[out.by_source[source]] = measured
     log.info("library_media.rehosted", stored=len(out.by_source), failed=len(out.failures))
     return out
+
+
+def _measure(data: bytes) -> tuple[int, int] | None:
+    try:
+        from PIL import Image as Pillow
+
+        return Pillow.open(io.BytesIO(data)).size
+    except Exception:  # noqa: BLE001 — a size we cannot read is one we omit
+        return None
 
 
 def rewrite(html: str, rehosted: Rehosted) -> str:

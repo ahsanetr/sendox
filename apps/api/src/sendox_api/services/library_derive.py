@@ -38,7 +38,6 @@ from sqlalchemy.orm import Session
 
 from sendox_api.clients import claude
 from sendox_api.config import Settings
-from sendox_api.design import composer
 from sendox_api.design import plan as plan_rules
 from sendox_api.design.kit import BrandKit
 from sendox_api.design.spec import EmailSpec
@@ -108,6 +107,86 @@ def _json_object(text: str) -> dict[str, Any]:
     if not isinstance(parsed, dict):
         raise ValueError("the reply was not an object")
     return parsed
+
+
+def blocks_for_import() -> str:
+    """The blocks, described as the flat object an `EmailSpec` section is.
+
+    Not `composer.blocks_block()`, which was the first version of this and the
+    reason every import came back invalid. That description is written for the
+    *design plan*: its opening line says text fields are filled by copy slots
+    and everything else goes in `props`, because the composer has an assembly
+    step that flattens the two into a section afterwards. The importer has no
+    such step — it asks for an `EmailSpec` directly — so the model dutifully
+    produced `{"block": "hero_overlay", "props": {...}}` for twenty-three of
+    twenty-eight files and every one of them failed validation with the fields
+    "missing".
+
+    Generated from the models, like the composer's, so a block added to the
+    union reaches this the same day.
+    """
+    from sendox_api.design import spec as spec_module
+
+    lines = [
+        "# The blocks you may use",
+        "",
+        "A section is a **flat object**: `block` plus that block's own fields,",
+        "at the top level. There is no `props`, no `copy`, no nesting.",
+        "",
+        '    {"block": "hero_overlay", "image_url": "", "headline": "Winter sale",',
+        '     "body": "Up to 40% off", "align": "bottom"}',
+        "",
+    ]
+    for name, model in sorted(spec_module.BY_BLOCK.items()):
+        fields = []
+        # `named`, not `field`: `dataclasses.field` is imported at the top of
+        # this module and a loop variable of the same name shadows it.
+        for named, info in model.model_fields.items():
+            if named == "block":
+                continue
+            mark = "required" if info.is_required() else "optional"
+            fields.append(f"{named} ({mark})")
+        doc = (model.__doc__ or "").strip().split("\n")[0]
+        lines.append(f"- `{name}` — {doc}")
+        lines.append(f"    {', '.join(fields) if fields else 'no fields'}")
+    lines += [
+        "",
+        "**Every required field must be present**, even when you have nothing to",
+        "put in it: use an empty string rather than leaving the key out.",
+        "",
+        "**Products.** A product block refers to products by id. You are describing",
+        "somebody else's email and have no ids, so make one from the product's",
+        "visible name — lower case, hyphens, no spaces — and put the name itself in",
+        "`meta`:",
+        "",
+        '    {"block": "product_grid_2", "products": ['
+        '{"product_id": "relaxed-fit-zip-hoodie", "meta": "Relaxed Fit Zip Hoodie"},',
+        '     {"product_id": "wide-leg-trouser", "meta": "Wide Leg Trouser"}]}',
+        "",
+        "Never invent a price. The renderer shows what the id resolves to, and for",
+        "a reference that is the name you gave it and nothing else.",
+    ]
+    return "\n".join(lines)
+
+
+def flatten_sections(spec: dict[str, Any]) -> dict[str, Any]:
+    """Lift a section's `props` up into the section.
+
+    Belt and braces beside the prompt. A model shown a flat example will still
+    nest sometimes, and the cost of accepting both shapes is four lines, while
+    the cost of refusing one is a file that has to be read again at the price
+    of another vision call.
+    """
+    sections = spec.get("sections")
+    if not isinstance(sections, list):
+        return spec
+    lifted: list[Any] = []
+    for section in sections:
+        if isinstance(section, dict) and isinstance(section.get("props"), dict):
+            inner = section.pop("props")
+            section = {**inner, **section}
+        lifted.append(section)
+    return {**spec, "sections": lifted}
 
 
 def neutral_kit() -> BrandKit:
@@ -181,6 +260,11 @@ def _unreadable(session: Session, import_id: uuid.UUID, stage: str, why: str) ->
         session.flush()
 
 
+# Narrower than this and it is a logo, an icon, a payment badge or a social
+# glyph — never a photograph to build a band around.
+SMALL_IMAGE = 300
+
+
 async def derive(
     settings: Settings,
     session: Session,
@@ -188,6 +272,7 @@ async def derive(
     *,
     shot: bytes,
     image_urls: tuple[str, ...] = (),
+    image_sizes: dict[str, tuple[int, int]] | None = None,
     note: str = "",
     picture_only: bool = False,
 ) -> Derived:
@@ -196,13 +281,32 @@ async def derive(
         raise ValueError("no model is configured, so nothing can be derived")
 
     if image_urls:
+        sizes = image_sizes or {}
+        listed = []
+        for index, url in enumerate(image_urls, start=1):
+            size = sizes.get(url)
+            if size is None:
+                listed.append(f"{index}. {url}")
+                continue
+            width, height = size
+            note_for = (
+                " — small: a logo, icon or badge, never a hero" if width < SMALL_IMAGE else ""
+            )
+            listed.append(f"{index}. {url} ({width}x{height}){note_for}")
         images_block = "\n".join(
-            ["# The images, in the order they appear", ""]
-            + [f"{index}. {url}" for index, url in enumerate(image_urls, start=1)]
-            + [
+            [
+                "# The images, in the order they appear",
+                "",
+                *listed,
                 "",
                 "Use these in `image_url` fields, exactly as written. Do not invent "
                 "a URL and do not point at the brand's own CDN.",
+                "",
+                "**The first image in an email is almost always the logo.** Put it in "
+                f"`logo_header` and nowhere else. Anything under {SMALL_IMAGE}px wide "
+                "is a mark or a badge: a hero or a lifestyle band built around one "
+                "renders as a single letter blown up to full width, which is what "
+                "happened before this paragraph existed.",
             ]
         )
     else:
@@ -218,7 +322,7 @@ async def derive(
         brand_context="",
         retrieved=retrieval.RetrievalResult(query=""),
         brief="",
-        blocks=composer.blocks_block(),
+        blocks=blocks_for_import(),
         tags=library_tags.describe(),
         images=images_block,
         note=(f"# What the operator said about it\n\n{note}" if note else ""),
@@ -241,7 +345,7 @@ async def derive(
         _unreadable(session, import_id, "derive", str(exc))
         raise
     raw_spec = answer.get("spec")
-    spec: dict[str, Any] = raw_spec if isinstance(raw_spec, dict) else {}
+    spec: dict[str, Any] = flatten_sections(raw_spec) if isinstance(raw_spec, dict) else {}
     return Derived(
         spec=spec,
         structure=[str(line) for line in (answer.get("structure") or [])][:20],
