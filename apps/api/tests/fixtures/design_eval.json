@@ -13,6 +13,38 @@
     "neither and is where a layout built around products falls apart; a collection",
     "brief is the one that needs a group CTA rather than a product link."
   ],
+  "brands": {
+    "_about": [
+      "Which workspaces are evaluated, and why these.",
+      "",
+      "`shops` are matched against a workspace's source URL, and they are the same",
+      "seven the brand-detection evaluation checks: a pipeline evaluated on a",
+      "different set of brands from the one its reader is evaluated on cannot tell",
+      "you which half a failure came from.",
+      "",
+      "gymshark.com is in that set and not here: it answers our crawler with a gate",
+      "page rather than its shop, so there is no catalogue to write about. It stays",
+      "listed, with the reason, rather than disappearing.",
+      "",
+      "`also` names workspaces that are not built from a public shop. Northpeak is",
+      "the fixture brand the test suite uses — a small British catalogue in GBP,",
+      "which is the only non-Nordic money in the set."
+    ],
+    "shops": [
+      "bosant.no",
+      "hears.com",
+      "magicspoon.com",
+      "colourpop.com",
+      "louvera.no",
+      "brooklinen.com"
+    ],
+    "also": [
+      "Northpeak Outdoor"
+    ],
+    "excluded": {
+      "gymshark.com": "answers the crawler with a gate page, so it has no catalogue here"
+    }
+  },
   "brief_types": [
     {
       "id": "sale",

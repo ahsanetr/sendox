@@ -1,0 +1,388 @@
+"""Run the design pipeline across every evaluation brand and brief type.
+
+    uv run python scripts/design_eval.py plan      # what it would run, free
+    uv run python scripts/design_eval.py run       # generate, validate, review
+    uv run python scripts/design_eval.py report    # read what the runs produced
+
+Why this exists: every claim the project makes about the design agent — that
+it composes rather than fills a template, that it is right about money, that
+looking at its own work makes it better — is a claim about *brands*, plural.
+One brand's email proves the pipeline runs. Seven brands across four brief
+types is the smallest set where "it works" and "it works for Bosant" come
+apart.
+
+**The briefs are not written per brand.** Each type is an intent with a slot
+filled from that brand's own catalogue at run time: its reduced products, its
+newest, its busiest collection, what it says it sells. A brief written out per
+shop would be the evaluation quietly telling each agent what to say.
+
+**Nothing here scores anything.** The rubric lives in `design/review.py` and
+runs in production on every build; this only asks for the emails and reads
+back what production recorded. An evaluation with its own private scoring
+would be measuring a system nobody uses.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import func, select, text
+
+from sendox_api.config import Settings
+from sendox_api.db import get_sessionmaker, tenant_session
+from sendox_api.models import (
+    Collection,
+    EmailRender,
+    EmailReview,
+    Message,
+    Product,
+    Validation,
+)
+from sendox_api.services import brand_profile, copywriter, designer
+
+ROOT = Path(__file__).resolve().parent.parent
+SET = ROOT / "tests" / "fixtures" / "design_eval.json"
+OUT = ROOT / "var" / "design-eval"
+
+
+def spec() -> dict[str, Any]:
+    return json.loads(SET.read_text(encoding="utf-8"))
+
+
+@dataclass
+class Run:
+    """One brand, one brief type, and what came of it."""
+
+    brand: str
+    tenant: str
+    brief_type: str
+    brief: str
+    message_id: str = ""
+    render_id: str = ""
+    seconds: float = 0.0
+    error: str = ""
+    # Filled by `report`, from what production recorded.
+    scores: dict[str, int] = field(default_factory=dict)
+    total: int = 0
+    rounds: int = 0
+    passed: bool = False
+    blockers: list[str] = field(default_factory=list)
+    verdict: str = ""
+    references: int = 0
+    shots: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "brand": self.brand,
+            "tenant": self.tenant,
+            "brief_type": self.brief_type,
+            "brief": self.brief,
+            "message_id": self.message_id,
+            "render_id": self.render_id,
+            "seconds": round(self.seconds, 1),
+            "error": self.error,
+            "scores": self.scores,
+            "total": self.total,
+            "rounds": self.rounds,
+            "passed": self.passed,
+            "blockers": self.blockers,
+            "verdict": self.verdict,
+            "references": self.references,
+            "shots": self.shots,
+        }
+
+
+def brands(settings: Settings) -> list[tuple[str, uuid.UUID]]:
+    """The workspaces the evaluation set names, in the order it names them.
+
+    Chosen by the shop they were built from, not by "every workspace with
+    products": a database holds duplicates, half-built attempts and whatever
+    the test suite left behind, and an evaluation that sweeps all of them is
+    measuring the database rather than the pipeline.
+
+    A named shop with no workspace, or a workspace with no catalogue, is
+    reported and skipped — "seven brands" has to mean seven.
+    """
+    wanted = spec()["brands"]
+    with get_sessionmaker(settings)() as session:
+        rows = session.execute(text("select id, name, source_url from tenants")).all()
+
+    def host_of(url: str | None) -> str:
+        from urllib.parse import urlparse
+
+        return (urlparse(url or "").netloc or "").lower().removeprefix("www.")
+
+    found: list[tuple[str, uuid.UUID]] = []
+    for shop in wanted["shops"]:
+        matches = [row for row in rows if host_of(row.source_url) == shop]
+        if not matches:
+            print(f"  (no workspace built from {shop})")
+            continue
+        # The best-stocked, where a shop was tried more than once.
+        best, size = None, -1
+        for row in matches:
+            with tenant_session(settings, row.id) as session:
+                count = int(session.scalar(select(func.count()).select_from(Product)) or 0)
+            if count > size:
+                best, size = row, count
+        if best is None or size == 0:
+            print(f"  ({shop} has no catalogue yet)")
+            continue
+        found.append((best.name, best.id))
+
+    for name in wanted.get("also", []):
+        for row in rows:
+            if row.name == name:
+                found.append((row.name, row.id))
+                break
+
+    return found
+
+
+def fill(settings: Settings, tenant: uuid.UUID, needs: str) -> str:
+    """The slot a brief type asks for, from this brand's own data."""
+    with tenant_session(settings, tenant) as session:
+        if needs == "reduced_or_popular":
+            # The *family* before the row: "the sale on Cure bambus sovemaske"
+            # is a brief a merchant would write, and "the sale on Cure bambus
+            # sovemaske - isblå" is a brief about one colourway of it.
+            reduced = session.scalars(
+                select(Product).where(Product.on_sale.is_(True)).order_by(Product.title)
+            ).first()
+            chosen = reduced or session.scalars(select(Product).order_by(Product.title)).first()
+            if chosen is None:
+                return ""
+            return str(chosen.family_key or chosen.product_type or chosen.title)
+
+        if needs == "newest":
+            newest = session.scalars(select(Product).order_by(Product.created_at.desc())).first()
+            return str(newest.title) if newest else ""
+
+        if needs == "what_you_sell":
+            profile = brand_profile.get_profile(session, tenant)
+            said = (profile.what_you_sell if profile else "") or ""
+            if said.strip():
+                return said.strip()[:120]
+            kinds = [
+                row
+                for (row,) in session.execute(
+                    select(Product.product_type).where(Product.product_type.is_not(None))
+                )
+                if row
+            ]
+            return kinds[0] if kinds else "what we make"
+
+        if needs == "collection":
+            # Not the catch-all. Every Shopify shop has an "all products"
+            # collection, and "an email for all our Alle produkter" is a brief
+            # about nothing — it names the whole shop, so the call to action
+            # it tests is the same as the home page.
+            size = int(session.scalar(select(func.count()).select_from(Product)) or 0)
+            groups = list(
+                session.scalars(select(Collection).order_by(Collection.product_count.desc()))
+            )
+            for group in groups:
+                holds = int(group.product_count or 0)
+                if holds >= 2 and (not size or holds < size * 2):
+                    return str(group.title)
+            return str(groups[0].title) if groups else ""
+
+    return ""
+
+
+def briefs(settings: Settings, tenant: uuid.UUID) -> list[tuple[str, str]]:
+    """This brand's four briefs, in its own words where it has any."""
+    out: list[tuple[str, str]] = []
+    for kind in spec()["brief_types"]:
+        slot = fill(settings, tenant, kind["needs"])
+        if not slot:
+            continue
+        out.append((kind["id"], kind["intent"].format(**{kind["needs"]: slot})))
+    return out
+
+
+async def generate(settings: Settings, brand: str, tenant: uuid.UUID, run: Run) -> None:
+    """Write it, build it, and let production review it on its own queue."""
+    started = time.monotonic()
+    try:
+        with tenant_session(settings, tenant) as session:
+            message = await copywriter.write(
+                settings, session, tenant, copywriter.Brief(goal=run.brief)
+            )
+            run.message_id = str(message.id)
+            session.commit()
+
+        with tenant_session(settings, tenant) as session:
+            row = session.get(Message, uuid.UUID(run.message_id))
+            render = await designer.render(settings, session, tenant, row)
+            run.render_id = str(render.id)
+            session.commit()
+    except Exception as exc:  # noqa: BLE001 — one brand failing is a result
+        run.error = f"{type(exc).__name__}: {exc}"[:300]
+    run.seconds = time.monotonic() - started
+
+
+def collect(settings: Settings, run: Run) -> None:
+    """Read back what production recorded for this run."""
+    if not run.render_id:
+        return
+    with tenant_session(settings, uuid.UUID(run.tenant)) as session:
+        render = session.get(EmailRender, uuid.UUID(run.render_id))
+        if render is None:
+            return
+        run.references = len(render.inspirations or [])
+
+        rounds = list(
+            session.scalars(
+                select(EmailReview)
+                .where(EmailReview.render_id == render.id)
+                .order_by(EmailReview.round)
+            )
+        )
+        run.rounds = len(rounds)
+        best = max(rounds, key=lambda row: row.total, default=None)
+        if best is not None:
+            run.scores = dict(best.scores or {})
+            run.total = best.total
+            run.passed = best.passed
+            run.shots = [str(shot.get("url")) for shot in best.shots or [] if shot.get("url")]
+
+        checked = session.get(Validation, render.validation_id) if render.validation_id else None
+        if checked is not None:
+            run.verdict = checked.verdict.value
+            run.blockers = [
+                str(finding.get("summary"))
+                for finding in checked.findings
+                if finding.get("severity") == "blocker"
+            ]
+
+
+def plan(settings: Settings) -> list[Run]:
+    runs: list[Run] = []
+    for brand, tenant in brands(settings):
+        for kind, brief in briefs(settings, tenant):
+            runs.append(Run(brand=brand, tenant=str(tenant), brief_type=kind, brief=brief))
+    return runs
+
+
+def save(runs: list[Run], name: str = "runs.json") -> Path:
+    OUT.mkdir(parents=True, exist_ok=True)
+    path = OUT / name
+    path.write_text(
+        json.dumps([run.as_dict() for run in runs], indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return path
+
+
+def load(name: str = "runs.json") -> list[Run]:
+    path = OUT / name
+    if not path.exists():
+        return []
+    return [Run(**item) for item in json.loads(path.read_text(encoding="utf-8"))]
+
+
+async def run_all(settings: Settings, limit: int | None = None) -> None:
+    runs = plan(settings)
+    if limit:
+        runs = runs[:limit]
+    print(f"{len(runs)} runs across {len({run.brand for run in runs})} brands")
+    for index, run in enumerate(runs, start=1):
+        print(f"[{index}/{len(runs)}] {run.brand} · {run.brief_type}: {run.brief[:60]}")
+        await generate(settings, run.brand, uuid.UUID(run.tenant), run)
+        print(
+            f"      {'failed: ' + run.error if run.error else 'built ' + run.render_id[:8]} "
+            f"in {run.seconds:.0f}s"
+        )
+        save(runs)
+    print(f"\nwritten to {save(runs)}")
+
+
+def report(settings: Settings) -> None:
+    runs = load()
+    if not runs:
+        print("nothing to report; run it first")
+        return
+    for run in runs:
+        collect(settings, run)
+    save(runs)
+
+    bar = spec()["pass_bar"]
+    print(f"\n{'brand':22} {'brief':11} {'design':>7} {'rounds':>6} {'refs':>5}  verdict")
+    for run in runs:
+        print(
+            f"{run.brand[:22]:22} {run.brief_type:11} "
+            f"{(str(run.total) + '/16') if run.total else '—':>7} "
+            f"{run.rounds:>6} {run.references:>5}  {run.verdict or '—'}"
+            + ("  BLOCKED" if run.blockers else "")
+            + (f"  [{run.error[:40]}]" if run.error else "")
+        )
+
+    scored = [run for run in runs if run.total]
+    if scored:
+        print(f"\npass bar: design ≥ {bar['design_total']}/16, no zeros, no blockers")
+        passing = [
+            run
+            for run in scored
+            if run.total >= bar["design_total"]
+            and not any(score == 0 for score in run.scores.values())
+            and not run.blockers
+        ]
+        print(f"met by {len(passing)} of {len(scored)} scored runs")
+
+        print("\nby brand")
+        for brand in sorted({run.brand for run in scored}):
+            mine = [run for run in scored if run.brand == brand]
+            print(
+                f"  {brand[:22]:22} mean {sum(r.total for r in mine) / len(mine):4.1f}/16 "
+                f"over {len(mine)}"
+            )
+        print("\nby brief type")
+        for kind in sorted({run.brief_type for run in scored}):
+            mine = [run for run in scored if run.brief_type == kind]
+            print(
+                f"  {kind:12} mean {sum(r.total for r in mine) / len(mine):4.1f}/16 "
+                f"over {len(mine)}"
+            )
+
+        print("\nwhere the rubric says no")
+        tally: dict[str, int] = {}
+        for run in scored:
+            for name, score in run.scores.items():
+                if score < 2:
+                    tally[name] = tally.get(name, 0) + 1
+        for name, count in sorted(tally.items(), key=lambda item: -item[1]):
+            print(f"  {name:12} below 2 in {count} of {len(scored)}")
+
+        print("\nworst three")
+        for run in sorted(scored, key=lambda r: r.total)[:3]:
+            print(f"  {run.brand} · {run.brief_type}: {run.total}/16")
+            for url in run.shots:
+                print(f"      {url}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["plan", "run", "report"])
+    parser.add_argument("--limit", type=int, default=None)
+    args = parser.parse_args()
+
+    settings = Settings()
+    if args.action == "plan":
+        for run in plan(settings):
+            print(f"{run.brand[:22]:22} {run.brief_type:11} {run.brief}")
+    elif args.action == "run":
+        asyncio.run(run_all(settings, args.limit))
+    else:
+        report(settings)
+
+
+if __name__ == "__main__":
+    main()
