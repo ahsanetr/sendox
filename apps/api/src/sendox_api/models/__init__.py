@@ -21,9 +21,10 @@ from sendox_api.models.contact import (
 )
 from sendox_api.models.email_render import EmailRender, EmailReview, LayoutChoiceSource
 from sendox_api.models.email_template import EmailTemplate
-from sendox_api.models.library_import import ImportKind, ImportStatus, LibraryImport
 from sendox_api.models.invitation import Invitation
 from sendox_api.models.job import Job, JobState
+from sendox_api.models.library_import import ImportKind, ImportStatus, LibraryImport
+from sendox_api.models.library_import_log import LibraryImportLog
 from sendox_api.models.membership import MemberRole, Membership
 from sendox_api.models.message import Message, MessageChannel, MessageStatus
 from sendox_api.models.prompt_log import PromptLog, PromptStatus
@@ -52,17 +53,18 @@ __all__ = [
     "EmailRender",
     "EmailReview",
     "EmailTemplate",
-    "ImportKind",
-    "ImportStatus",
-    "LibraryImport",
     "EmailToken",
     "Event",
     "EventKind",
     "EventType",
+    "ImportKind",
+    "ImportStatus",
     "Invitation",
     "Job",
     "JobState",
     "LayoutChoiceSource",
+    "LibraryImport",
+    "LibraryImportLog",
     "MemberRole",
     "Membership",
     "Message",

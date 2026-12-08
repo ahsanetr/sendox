@@ -710,6 +710,7 @@ EDITABLE = (
     "provenance",
     "source_brand",
     "consent",
+    "spec",
 )
 
 

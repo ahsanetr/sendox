@@ -174,7 +174,9 @@ def fetch(settings: Settings, key: str) -> bytes | None:
     try:
         answer = _client(settings).get_object(Bucket=settings.assets_s3_bucket, Key=key)
         return bytes(answer["Body"].read())
-    except Exception as exc:  # boto3 raises ClientError for a missing key
+    except Exception as exc:  # noqa: BLE001 — boto3's ClientError covers a missing
+        # key, a denied bucket and a broken credential, and none of them should
+        # stop a review card from loading.
         log.info("assets.not_fetched", key=key, why=str(exc)[:120])
         return None
 

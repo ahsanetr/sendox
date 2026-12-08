@@ -25,6 +25,7 @@ from sendox_api.routers import (
     health,
     invitations,
     jobs,
+    library,
     messages,
     sandbox,
     sending,
@@ -123,6 +124,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(jobs.router)
     app.include_router(sandbox.router)
     app.include_router(admin.router)
+    app.include_router(library.router)
     # Hit by mail clients, not by the web app. Root-level and unversioned:
     # these URLs live inside emails for years.
     app.include_router(tracking.router)

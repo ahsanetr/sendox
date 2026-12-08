@@ -26,6 +26,8 @@ idea to the layout that would suit it, so a merchant who likes an archetype
 can see it built rather than only described.
 """
 
+from typing import Any
+
 from sqlalchemy import Boolean, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -109,6 +111,16 @@ class EmailTemplate(UUIDPrimaryKey, Timestamps, Base):
     # email designed for Louvera is otherwise inspired by Louvera, and the
     # anti-copy check is the only thing between that and repetition.
     source_brand: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+
+    # The design as a buildable `EmailSpec`, for a reference that has one.
+    #
+    # Six of the first fourteen references had specs and they lived in
+    # `design/references.py` — in code, which meant a reference could only
+    # gain one by somebody writing Python. The other eight reached moodboards
+    # as a picture and a paragraph, so the blending mechanism drew on six
+    # candidates rather than fourteen. An imported reference arrives with a
+    # spec or does not arrive, and this is where it goes.
+    spec: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
 
     # Whether this may be shown to other workspaces. False by default,
     # including for everything we curated: a merchant's email is their design

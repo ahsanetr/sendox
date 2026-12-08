@@ -567,7 +567,7 @@ async def compare(
         if spotted:
             verdict = spotted.group(1).lower()
             reason = re.search(r'"why"\s*:\s*"(.+?)"\s*[,}]', text, re.DOTALL)
-            why = (reason.group(1).replace("\n", " ").strip() if reason else "")
+            why = reason.group(1).replace("\n", " ").strip() if reason else ""
     if verdict not in VERDICTS:
         # Unreadable is not "equal". A comparison that could not be read must
         # not average into the result as a tie.

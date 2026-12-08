@@ -410,6 +410,35 @@ def review_render(
     return asyncio.run(run())
 
 
+@celery_app.task(name="sendox.import_library_file", bind=True, max_retries=0)
+def import_library_file(self: Any, import_id: str) -> dict[str, Any]:
+    """Clean, derive, render, compare and flag one uploaded file.
+
+    `max_retries=0` for the same reason the sandbox pipeline has none: each
+    run costs two vision calls, and a retry would repeat the expensive half to
+    fix whatever the cheap half got wrong. A failure lands on the row with a
+    reason and the operator can ask again from the review page.
+
+    An owner session, not an application one: `library_imports` is
+    operator-only and revoked from the application role.
+    """
+    import asyncio
+    import uuid as _uuid
+
+    from sendox_api.db import owner_session
+    from sendox_api.services import library_import
+
+    settings = get_settings()
+    with owner_session(settings) as session:
+        row = asyncio.run(library_import.process(settings, session, _uuid.UUID(import_id)))
+        return {
+            "import": import_id,
+            "status": row.status.value,
+            "flags": [flag.get("code") for flag in row.flags or []],
+            "failure": row.failure,
+        }
+
+
 @celery_app.task(name="sendox.read_swatch_colours", bind=True, max_retries=1)
 def read_swatch_colours(self: Any, tenant_id: str) -> dict[str, Any]:
     """Read each colourway's colour off its own photograph.

@@ -31,7 +31,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sendox_api.models.base import Base, Timestamps, UUIDPrimaryKey
 
 
-class ImportKind(str, enum.Enum):
+class ImportKind(enum.StrEnum):
     """What was uploaded. The processing path differs by kind."""
 
     EML = "eml"
@@ -39,7 +39,7 @@ class ImportKind(str, enum.Enum):
     PDF = "pdf"
 
 
-class ImportStatus(str, enum.Enum):
+class ImportStatus(enum.StrEnum):
     UPLOADED = "uploaded"
     PROCESSING = "processing"
     # Derived, rendered and compared: waiting for a person.

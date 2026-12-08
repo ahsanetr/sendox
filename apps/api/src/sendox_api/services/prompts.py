@@ -601,7 +601,7 @@ EMAIL_COMPARE_V1 = PromptTemplate(
         "Hard rules:\n"
         "- `verdict` is exactly one of: better, equal, worse.\n"
         "- `why` is one or two sentences, naming what decided it.\n"
-        "- Return JSON only: {\"verdict\": \"...\", \"why\": \"...\"}."
+        '- Return JSON only: {"verdict": "...", "why": "..."}.'
     ),
     body=("{brand_context}\n\n{against}"),
 )
@@ -629,10 +629,10 @@ LIBRARY_DERIVE_V1 = PromptTemplate(
         "`why_it_works` is the most important field here and the easiest to "
         "get wrong. Write a **principle**, not a recipe:\n"
         "\n"
-        "- A principle: \"A long sale email stays readable when each product "
+        '- A principle: "A long sale email stays readable when each product '
         "gets its own full-width row, because the reader learns where to look "
-        "once and then repeats it.\"\n"
-        "- A recipe, which is wrong: \"Use stacked cards for sale emails.\"\n"
+        'once and then repeats it."\n'
+        '- A recipe, which is wrong: "Use stacked cards for sale emails."\n'
         "\n"
         "The difference is that a principle says what the design *does* for a "
         "reader and under what condition, so another email in another "
@@ -642,10 +642,21 @@ LIBRARY_DERIVE_V1 = PromptTemplate(
         "`source_brand` is the brand that sent it, read off the logo or the "
         "copy. If you cannot tell, leave it empty.\n"
         "\n"
+        "If the picture shows the email inside something else — a mail "
+        "client, a browser, a phone — two more keys:\n"
+        "\n"
+        "- `crop`: where the email itself is, as fractions of the whole "
+        'picture: `{"top": 0.08, "left": 0.2, "right": 0.8, '
+        '"bottom": 1.0}`. Describe the email, not the furniture around it, '
+        "and leave this out if the picture is already only the email.\n"
+        "- `address_visible`: true if a personal email address is visible "
+        "anywhere in the picture, including in a sidebar or an account menu.\n"
+        "\n"
         "Return JSON only, with exactly these keys: `spec` (an object with "
         "`title`, `preview` and `sections`), `structure` (a list of one-line "
         "descriptions, band by band), `email_type`, `industry`, "
-        "`layout_pattern`, `why_it_works`, `source_brand`, `tag_note`."
+        "`layout_pattern`, `why_it_works`, `source_brand`, `tag_note`, and "
+        "`crop` and `address_visible` where they apply."
     ),
     body=("{brand_context}\n\n{blocks}\n\n{tags}\n\n{images}\n\n{note}"),
 )
@@ -677,8 +688,8 @@ LIBRARY_COMPARE_V1 = PromptTemplate(
         "\n"
         "`verdict` is one of: same, close, different.\n"
         "\n"
-        "Return JSON only: {\"verdict\": \"...\", \"why\": \"one or two "
-        "sentences naming what differs\"}."
+        'Return JSON only: {"verdict": "...", "why": "one or two '
+        'sentences naming what differs"}.'
     ),
     body=("{brand_context}\n\n{note}"),
 )

@@ -27,6 +27,11 @@ freshness.warn_if_stale()
 # task that enqueues onto it.
 QA_QUEUE = "qa"
 
+# Importing a library reference holds a browser open twice and makes two vision
+# calls, so it gets its own queue for the same reason QA does: a batch of
+# thirty-three files must not sit in front of every merchant's send and sync.
+LIBRARY_QUEUE = "library"
+
 celery_app = Celery(
     "sendox",
     broker=settings.redis_url,
@@ -49,7 +54,10 @@ celery_app.conf.update(
     # would starve every send, sync and crawl behind them — so the QA work
     # goes to its own queue, drained by its own worker at concurrency one.
     # Everything else keeps the default queue and its four threads.
-    task_routes={"sendox.review_render": {"queue": QA_QUEUE}},
+    task_routes={
+        "sendox.review_render": {"queue": QA_QUEUE},
+        "sendox.import_library_file": {"queue": LIBRARY_QUEUE},
+    },
     # Periodic jobs land here as phases need them (e.g. the 15-minute Shopify
     # incremental sync in phase 2.1).
     beat_schedule={

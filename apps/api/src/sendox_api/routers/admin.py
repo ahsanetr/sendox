@@ -19,7 +19,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 
-from sendox_api.db import get_sessionmaker, global_session, owner_session
+from sendox_api.db import global_session, owner_session
 from sendox_api.dependencies import PlatformAdmin, SettingsDep
 from sendox_api.services import admin, asset_store, templates
 

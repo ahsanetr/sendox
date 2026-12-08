@@ -18,20 +18,23 @@ The flags at the end are reasons for a person to look harder, never reasons to
 refuse. An email that is one big picture is still worth keeping and is worth
 knowing about, because there is almost nothing in it for the agent to learn.
 
-**No prompt log row.** `prompt_logs` is tenant-scoped and an operator import
-belongs to no workspace; writing it under some arbitrary merchant's tenant
-would put our library work in their audit trail. The calls are logged here
-with their token counts instead.
+Both calls are written to `library_import_logs` — prompt, system, reply, model
+and tokens, per import — so a bad derivation can be read rather than guessed
+at from its result. Not `prompt_logs`: that is tenant-scoped, and an operator
+importing a reference acts for no workspace.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
 import structlog
+from sqlalchemy.orm import Session
 
 from sendox_api.clients import claude
 from sendox_api.config import Settings
@@ -39,6 +42,7 @@ from sendox_api.design import composer
 from sendox_api.design import plan as plan_rules
 from sendox_api.design.kit import BrandKit
 from sendox_api.design.spec import EmailSpec
+from sendox_api.models import LibraryImportLog
 from sendox_api.services import library_tags, prompt_assembly, prompts, retrieval
 
 log = structlog.get_logger(__name__)
@@ -78,6 +82,15 @@ class Derived:
     why_it_works: str = ""
     source_brand: str = ""
     tag_note: str = ""
+    # Only for a picture import: where the email is inside the screenshot, as
+    # fractions, so the mail client's own furniture can be trimmed off. Asked
+    # for in the same call because the model is already looking at the image
+    # and a second call per file is thirty-three calls per batch.
+    crop: dict[str, float] | None = None
+    # Whether any personal address is visible anywhere in the upload. A flag
+    # rather than a refusal: the crop usually removes it, and a person should
+    # be told to check rather than have the file silently discarded.
+    address_visible: bool = False
 
     def as_email_spec(self) -> EmailSpec | None:
         """The spec if it is one, or None. A reference needs a valid one."""
@@ -108,8 +121,70 @@ def neutral_kit() -> BrandKit:
     return BrandKit(name="Reference")
 
 
+async def _ask(
+    settings: Settings,
+    session: Session,
+    import_id: uuid.UUID,
+    *,
+    stage: str,
+    system: str,
+    prompt: str,
+    images: list[claude.Image],
+) -> str:
+    """One call, logged either way.
+
+    A row is written when the call fails as well as when it succeeds: "the
+    model was never asked" and "the model answered nonsense" are different
+    problems and look identical if only successes are kept.
+    """
+    model = settings.anthropic_model
+    row = LibraryImportLog(
+        import_id=import_id, stage=stage, model=model, system=system, prompt=prompt
+    )
+    session.add(row)
+    started = time.perf_counter()
+    try:
+        completion = await claude.complete(
+            settings, prompt=prompt, system=system, images=images, model=model
+        )
+    except Exception as exc:
+        row.error = f"{type(exc).__name__}: {exc}"[:4000]
+        row.latency_ms = int((time.perf_counter() - started) * 1000)
+        session.flush()
+        raise
+
+    row.response = completion.text
+    row.input_tokens = completion.input_tokens
+    row.output_tokens = completion.output_tokens
+    row.latency_ms = int((time.perf_counter() - started) * 1000)
+    session.flush()
+    log.info(
+        "library_derive.asked",
+        stage=stage,
+        input_tokens=completion.input_tokens,
+        output_tokens=completion.output_tokens,
+        latency_ms=row.latency_ms,
+    )
+    return completion.text
+
+
+def _unreadable(session: Session, import_id: uuid.UUID, stage: str, why: str) -> None:
+    """Mark the most recent log row for this stage as unreadable."""
+    row = (
+        session.query(LibraryImportLog)
+        .filter(LibraryImportLog.import_id == import_id, LibraryImportLog.stage == stage)
+        .order_by(LibraryImportLog.created_at.desc())
+        .first()
+    )
+    if row is not None:
+        row.error = f"the reply could not be read: {why}"[:4000]
+        session.flush()
+
+
 async def derive(
     settings: Settings,
+    session: Session,
+    import_id: uuid.UUID,
     *,
     shot: bytes,
     image_urls: tuple[str, ...] = (),
@@ -149,27 +224,28 @@ async def derive(
         note=(f"# What the operator said about it\n\n{note}" if note else ""),
     )
 
-    completion = await claude.complete(
+    # Opus 5.5: this is the creative read of somebody's design, and every tag
+    # and principle downstream rests on it.
+    text = await _ask(
         settings,
-        prompt=assembled.body,
+        session,
+        import_id,
+        stage="derive",
         system=assembled.system,
+        prompt=assembled.body,
         images=[claude.Image(data=shot, media_type=_media_type(shot))],
-        # Opus 5.5: this is the creative read of somebody's design, and every
-        # tag and principle downstream rests on it.
-        model=settings.anthropic_model,
     )
-    log.info(
-        "library_derive.derived",
-        input_tokens=completion.input_tokens,
-        output_tokens=completion.output_tokens,
-        picture_only=picture_only,
-    )
-
-    answer = _json_object(completion.text)
+    try:
+        answer = _json_object(text)
+    except (ValueError, json.JSONDecodeError) as exc:
+        _unreadable(session, import_id, "derive", str(exc))
+        raise
     return Derived(
         spec=answer.get("spec") if isinstance(answer.get("spec"), dict) else {},
         structure=[str(line) for line in (answer.get("structure") or [])][:20],
-        email_type=library_tags.nearest(str(answer.get("email_type", "")), library_tags.EMAIL_TYPES),
+        email_type=library_tags.nearest(
+            str(answer.get("email_type", "")), library_tags.EMAIL_TYPES
+        ),
         industry=library_tags.nearest(str(answer.get("industry", "")), library_tags.INDUSTRIES),
         layout_pattern=library_tags.nearest(
             str(answer.get("layout_pattern", "")), library_tags.LAYOUT_PATTERNS
@@ -177,10 +253,19 @@ async def derive(
         why_it_works=str(answer.get("why_it_works", "")).strip(),
         source_brand=str(answer.get("source_brand", "")).strip()[:120],
         tag_note=str(answer.get("tag_note", "")).strip()[:300],
+        crop=answer.get("crop") if isinstance(answer.get("crop"), dict) else None,
+        address_visible=bool(answer.get("address_visible")),
     )
 
 
-async def compare(settings: Settings, *, original: bytes, ours: bytes) -> tuple[str, str]:
+async def compare(
+    settings: Settings,
+    session: Session,
+    import_id: uuid.UUID,
+    *,
+    original: bytes,
+    ours: bytes,
+) -> tuple[str, str]:
     """Did the description keep the structure? `(verdict, why)`."""
     assembled = prompt_assembly.assemble(
         prompts.get("library.compare"),
@@ -193,17 +278,23 @@ async def compare(settings: Settings, *, original: bytes, ours: bytes) -> tuple[
             "render of the specification derived from it, in a stand-in brand kit."
         ),
     )
-    completion = await claude.complete(
+    text = await _ask(
         settings,
-        prompt=assembled.body,
+        session,
+        import_id,
+        stage="compare",
         system=assembled.system,
+        prompt=assembled.body,
         images=[
             claude.Image(data=original, media_type=_media_type(original)),
             claude.Image(data=ours, media_type=_media_type(ours)),
         ],
-        model=settings.anthropic_model,
     )
-    answer = _json_object(completion.text)
+    try:
+        answer = _json_object(text)
+    except (ValueError, json.JSONDecodeError) as exc:
+        _unreadable(session, import_id, "compare", str(exc))
+        raise
     verdict = str(answer.get("verdict", "")).strip().lower()
     if verdict not in ("same", "close", "different"):
         verdict = ""

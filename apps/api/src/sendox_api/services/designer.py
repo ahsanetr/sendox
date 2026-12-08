@@ -1019,10 +1019,7 @@ def _keep_shots(
             # directory, so the prefix disappears and two workspaces' keys
             # resolve to one file. A test asking for another workspace's
             # screenshot got a 200.
-            name = (
-                f"review-{tenant_id.hex[:12]}-{row.id.hex[:12]}"
-                f"-r{one.number}-{shot.width}.png"
-            )
+            name = f"review-{tenant_id.hex[:12]}-{row.id.hex[:12]}-r{one.number}-{shot.width}.png"
             key = asset_store.asset_key(tenant_id, name)
             asset_store.put(settings, key, data, content_type="image/png")
             # The key is the truth; the URL is a route on this API, which is

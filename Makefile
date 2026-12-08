@@ -58,6 +58,20 @@ dev-worker: ## Run a Celery worker on the host (threads pool — see DEV-ENVIRON
 	cd $(API) && $(UV) run celery -A sendox_api.worker.celery_app worker \
 		--loglevel=INFO --pool=threads --concurrency=4
 
+# The side queues need their own workers, and the lack of these is why the
+# December evaluation found no reviews: `dev-worker` passes no `-Q`, so it
+# drains the default queue only, and everything routed to `qa` or `library`
+# sat in Redis. Concurrency one apiece — each task holds a browser open.
+.PHONY: dev-worker-qa
+dev-worker-qa: ## Run the visual-QA worker (own queue, one at a time)
+	cd $(API) && $(UV) run celery -A sendox_api.worker.celery_app worker \
+		--loglevel=INFO --pool=threads --concurrency=1 -Q qa
+
+.PHONY: dev-worker-library
+dev-worker-library: ## Run the reference-import worker (own queue, one at a time)
+	cd $(API) && $(UV) run celery -A sendox_api.worker.celery_app worker \
+		--loglevel=INFO --pool=threads --concurrency=1 -Q library
+
 .PHONY: dev-web
 dev-web: ## Run the Next.js dev server on the host
 	pnpm dev:web

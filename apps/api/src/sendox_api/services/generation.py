@@ -91,8 +91,8 @@ def open_log(
 # `design-critic` is here for a measured reason, not a sentimental one. The
 # calibration was run on both: on the expensive model it separates emails
 # these brands sent from an early broken render of our own by 6/6 against
-# 4–5/6 on the measured criteria, reproducibly. On Sonnet the same five
-# emails came back 5–6/6 and 13–14/14 across the board — the broken render
+# 4-5/6 on the measured criteria, reproducibly. On Sonnet the same five
+# emails came back 5-6/6 and 13-14/14 across the board - the broken render
 # scored 13/14 and a full 8/8 on taste, identically to a sent email. A critic
 # that cannot tell those apart is not a cheaper critic, it is a rubber stamp,
 # and its scores are the evidence for every claim the pipeline makes.

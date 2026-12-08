@@ -108,7 +108,8 @@ async def fetch(client: httpx.AsyncClient, url: str) -> bytes | None:
         log.info("library_media.refused", url=url[:120], status=answer.status_code)
         return None
     if not (answer.headers.get("content-type") or "").lower().startswith("image/"):
-        log.info("library_media.not_an_image", url=url[:120], kind=answer.headers.get("content-type"))
+        kind = answer.headers.get("content-type")
+        log.info("library_media.not_an_image", url=url[:120], kind=kind)
         return None
     data = answer.content
     if not data or len(data) > MAX_BYTES:
@@ -146,7 +147,11 @@ async def rehost(settings: Settings, sources: tuple[str, ...]) -> Rehosted:
             )
             key = f"{PREFIX}/{uuid.uuid4().hex[:20]}.{suffix}"
             out.by_source[source] = asset_store.put(
-                settings, key, stored, content_type=media_type, cache_control=asset_store.LIBRARY_CACHE
+                settings,
+                key,
+                stored,
+                content_type=media_type,
+                cache_control=asset_store.LIBRARY_CACHE,
             )
     log.info("library_media.rehosted", stored=len(out.by_source), failed=len(out.failures))
     return out
