@@ -23,6 +23,7 @@ import chromadb
 from chromadb.api import ClientAPI
 from chromadb.api.models.Collection import Collection
 from chromadb.api.types import DefaultEmbeddingFunction
+from chromadb.config import Settings as ChromaSettings
 
 from sendox_api.config import Settings
 
@@ -51,6 +52,17 @@ class Match:
         return max(0.0, 1.0 - self.distance / 2.0)
 
 
+# How long a call to the store may take before it is treated as a store that
+# is not answering. Without one, chromadb's client waits forever: a validation
+# that asked for a brand's nearest sentences while a crawl was indexing
+# hundreds of chunks blocked a build job for five hours, and the job sat in
+# `running` the whole time because nothing was going to interrupt it.
+#
+# Generous rather than tight. An indexing run does make queries slow, and
+# giving up on a slow answer costs the voice check its baseline.
+REQUEST_TIMEOUT_SECONDS = 30.0
+
+
 @lru_cache
 def _client_for(chroma_url: str) -> ClientAPI:
     parsed = urlparse(chroma_url)
@@ -58,6 +70,11 @@ def _client_for(chroma_url: str) -> ClientAPI:
         host=parsed.hostname or "localhost",
         port=parsed.port or (443 if parsed.scheme == "https" else 8000),
         ssl=parsed.scheme == "https",
+        settings=ChromaSettings(
+            chroma_query_request_timeout_seconds=REQUEST_TIMEOUT_SECONDS,
+            chroma_sysdb_request_timeout_seconds=REQUEST_TIMEOUT_SECONDS,
+            chroma_logservice_request_timeout_seconds=REQUEST_TIMEOUT_SECONDS,
+        ),
     )
 
 

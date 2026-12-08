@@ -24,6 +24,12 @@ def ping(payload: str = "pong") -> dict[str, Any]:
     return {"status": "ok", "echo": payload}
 
 
+# How long the checks get inside a build. They take about thirty seconds; the
+# limit is for the case where something they depend on stops answering, which
+# has happened once and cost a job that could never finish.
+VALIDATION_SECONDS = 240.0
+
+
 @celery_app.task(name="sendox.render_message", bind=True, max_retries=2)
 def render_message(
     self: Any,
@@ -78,11 +84,32 @@ def render_message(
             # to press, and nobody did: not one render in the system had a
             # validation beside it, so every email a merchant looked at was
             # unchecked unless they thought to ask.
-            checked = await validation.validate(
-                settings, session, tenant, message, requested_by=asked_by
-            )
-            row.validation_id = checked.id
-            session.flush()
+            #
+            # Bounded, because an unbounded step inside a job is a job that
+            # can never finish: the first production build to run this sat in
+            # `running` for five hours, blocked inside the voice check on a
+            # vector store that had no timeout and was busy indexing another
+            # workspace. A build that finishes unvalidated and says so is
+            # worth more than one that never finishes at all.
+            verdict = "not run"
+            blockers = 0
+            try:
+                checked = await asyncio.wait_for(
+                    validation.validate(settings, session, tenant, message, requested_by=asked_by),
+                    timeout=VALIDATION_SECONDS,
+                )
+                row.validation_id = checked.id
+                session.flush()
+                verdict = checked.verdict.value
+                blockers = sum(1 for f in checked.findings if f.get("severity") == "blocker")
+            except TimeoutError:
+                log.warning(
+                    "render_message.validation_timed_out",
+                    tenant=tenant_id,
+                    message=message_id,
+                    seconds=VALIDATION_SECONDS,
+                )
+                verdict = "timed out"
 
             return {
                 "render_id": str(row.id),
@@ -92,8 +119,8 @@ def render_message(
                 "html_bytes": row.html_bytes,
                 "sections": len((row.design_plan or {}).get("sections", [])),
                 "warnings": len(row.warnings),
-                "verdict": checked.verdict.value,
-                "blockers": sum(1 for f in checked.findings if f.get("severity") == "blocker"),
+                "verdict": verdict,
+                "blockers": blockers,
             }
 
     try:

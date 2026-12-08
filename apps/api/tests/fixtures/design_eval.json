@@ -1,0 +1,57 @@
+{
+  "_about": [
+    "The evaluation set for the design pipeline: which brief types every brand is",
+    "asked for, and what each one is testing. Run by scripts/design_eval.py.",
+    "",
+    "A brief is not written out per brand. Each type is an intent plus a slot filled",
+    "from that brand's own catalogue at run time — its busiest collection, its newest",
+    "product, what it says it sells — so adding a brand adds no text here, and no",
+    "brand is handed a sentence written for a different shop.",
+    "",
+    "Four types, chosen because they fail differently. A sale exercises prices and",
+    "the claim checker; a launch has one product and no offer; a newsletter has",
+    "neither and is where a layout built around products falls apart; a collection",
+    "brief is the one that needs a group CTA rather than a product link."
+  ],
+  "brief_types": [
+    {
+      "id": "sale",
+      "what_it_tests": "prices, the struck-through was-price, and claims about a reduction",
+      "intent": "an email for the sale on {reduced_or_popular}",
+      "needs": "reduced_or_popular"
+    },
+    {
+      "id": "launch",
+      "what_it_tests": "one product carried without an offer to lean on",
+      "intent": "an email introducing {newest}",
+      "needs": "newest"
+    },
+    {
+      "id": "newsletter",
+      "what_it_tests": "no offer and no deadline: the shape a product grid fits worst",
+      "intent": "a newsletter about {what_you_sell}, with no offer and no discount",
+      "needs": "what_you_sell"
+    },
+    {
+      "id": "collection",
+      "what_it_tests": "a call to action for a group, which needs the shop's own page",
+      "intent": "an email for all our {collection}",
+      "needs": "collection"
+    }
+  ],
+  "pass_bar": {
+    "_about": [
+      "What a run has to reach. Taken from the SRS change note, which committed to",
+      "these before any of them had been measured.",
+      "",
+      "`design_total` is the visual rubric out of 16. `no_zeros` means no criterion",
+      "scored 0. `factual` means the validation found no blocker: the change note's",
+      "bar for factual truth is no zeros across all runs, which is stricter than the",
+      "schema it replaced."
+    ],
+    "design_total": 14,
+    "no_zeros": true,
+    "factual_blockers": 0,
+    "reference_diversity": 2
+  }
+}
