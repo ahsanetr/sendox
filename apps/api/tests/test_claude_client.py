@@ -85,3 +85,40 @@ def test_something_that_is_not_an_image_is_passed_through() -> None:
     item = claude.Image(data=b"not a picture", media_type="image/png")
 
     assert claude.fit(item) is item
+
+
+def _heavy(width: int, height: int) -> bytes:
+    """A PNG that cannot be compressed: random pixels, so the bytes are real."""
+    import io
+    import os
+
+    from PIL import Image as Pillow
+
+    out = io.BytesIO()
+    Pillow.frombytes("RGB", (width, height), os.urandom(width * height * 3)).save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_an_image_over_the_weight_limit_is_re_encoded() -> None:
+    """Five megabytes per image, counted after base64 — so the ceiling on the
+    bytes we hold is nearer four. A full-page PNG screenshot passes it easily."""
+    data = _heavy(2200, 2200)
+    assert len(data) > claude.MAX_IMAGE_BYTES
+
+    fitted = claude.fit(claude.Image(data=data, media_type="image/png"))
+
+    assert len(fitted.data) <= claude.MAX_IMAGE_BYTES
+    assert fitted.media_type == "image/jpeg"
+    # Quality first, pixels second: a screenshot survives JPEG at 85 better
+    # than it survives being halved.
+    assert _size_of(fitted.data) == (2200, 2200)
+
+
+def test_an_image_both_too_tall_and_too_heavy_is_fixed_on_both_counts() -> None:
+    data = _heavy(1400, 9000)
+
+    fitted = claude.fit(claude.Image(data=data, media_type="image/png"))
+
+    _, height = _size_of(fitted.data)
+    assert height <= claude.MAX_IMAGE_EDGE
+    assert len(fitted.data) <= claude.MAX_IMAGE_BYTES

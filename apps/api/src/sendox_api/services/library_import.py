@@ -425,6 +425,18 @@ async def _run(settings: Settings, session: Session, row: LibraryImport) -> None
     if raw is None:
         raise CannotProcess("the uploaded file is no longer in the inbox")
 
+    # Everything derived is cleared before deriving it again. Without this a
+    # re-run that fails keeps the previous run's render and verdict, and the
+    # review card — and the report I write from it — says "render: yes,
+    # compare: close" about a run that produced neither. I reported exactly
+    # that about two files before noticing.
+    row.spec = {}
+    row.structure = []
+    row.shot_ours_key = ""
+    row.compare_verdict = ""
+    row.compare_note = ""
+    row.flags = []
+
     image_urls: tuple[str, ...] = ()
     image_sizes: dict[str, tuple[int, int]] = {}
     missing_images = 0

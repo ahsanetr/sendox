@@ -10,6 +10,7 @@ import io
 from base64 import b64encode
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import structlog
 from anthropic import AnthropicError, AsyncAnthropic
@@ -74,6 +75,18 @@ log = structlog.get_logger(__name__)
 # refused outright: `image_dimensions_too_large`, a 400, no partial answer.
 MAX_IMAGE_EDGE = 8000
 
+# And the weight. The limit is five megabytes per image, counted after base64,
+# which inflates by about a third — so the real ceiling on the bytes we hold is
+# nearer four. A full-page screenshot of a long email is a PNG of exactly this
+# size: lossless, mostly flat colour, and several megabytes of it.
+MAX_IMAGE_BYTES = 4 * 1024 * 1024
+
+# What to try, in order, when something is too heavy. JPEG first at a quality
+# nobody would notice on a screenshot, then progressively smaller, because
+# halving the pixels costs more than halving the quality.
+QUALITY_STEPS = (85, 70, 55)
+SCALE_STEPS = (1.0, 0.75, 0.5)
+
 
 @dataclass(frozen=True, slots=True)
 class Image:
@@ -99,23 +112,53 @@ def fit(item: Image) -> Image:
     try:
         from PIL import Image as Pillow
 
-        picture = Pillow.open(io.BytesIO(item.data))
-        longest = max(picture.size)
-        if longest <= MAX_IMAGE_EDGE:
+        opened = Pillow.open(io.BytesIO(item.data))
+        was = opened.size
+        too_wide = max(was) > MAX_IMAGE_EDGE
+        too_heavy = len(item.data) > MAX_IMAGE_BYTES
+        if not too_wide and not too_heavy:
             return item
-        ratio = MAX_IMAGE_EDGE / longest
-        smaller = picture.convert("RGB").resize(
-            (max(1, int(picture.width * ratio)), max(1, int(picture.height * ratio))),
-            # `Image.Resampling.LANCZOS` rather than the deprecated alias on
-            # the module, which mypy does not see and Pillow will remove.
-            Pillow.Resampling.LANCZOS,
-        )
-        out = io.BytesIO()
-        smaller.save(out, format="JPEG", quality=85, optimize=True)
+
+        picture: Any = opened
+        if too_wide:
+            ratio = MAX_IMAGE_EDGE / max(was)
+            picture = picture.resize(
+                (max(1, int(picture.width * ratio)), max(1, int(picture.height * ratio))),
+                # `Image.Resampling.LANCZOS` rather than the deprecated alias
+                # on the module, which mypy does not see and Pillow will
+                # remove.
+                Pillow.Resampling.LANCZOS,
+            )
+
+        flat = picture.convert("RGB")
+        best: bytes | None = None
+        for scale in SCALE_STEPS:
+            candidate = flat
+            if scale < 1.0:
+                candidate = flat.resize(
+                    (max(1, int(flat.width * scale)), max(1, int(flat.height * scale))),
+                    Pillow.Resampling.LANCZOS,
+                )
+            for quality in QUALITY_STEPS:
+                out = io.BytesIO()
+                candidate.save(out, format="JPEG", quality=quality, optimize=True)
+                best = out.getvalue()
+                if len(best) <= MAX_IMAGE_BYTES:
+                    log.info(
+                        "claude.image_fitted",
+                        was=f"{len(item.data)}B {was}",
+                        now=f"{len(best)}B {candidate.size}",
+                        quality=quality,
+                    )
+                    return Image(data=best, media_type="image/jpeg")
     except Exception:  # noqa: BLE001 — an unreadable image is the caller's problem
         return item
-    log.info("claude.image_scaled", was=picture.size, now=smaller.size)
-    return Image(data=out.getvalue(), media_type="image/jpeg")
+    # Everything was tried and it is still heavy. Sending the smallest version
+    # and letting the API judge beats refusing to look at the email at all.
+    if best is not None:
+        log.warning("claude.image_still_heavy", bytes=len(best))
+        return Image(data=best, media_type="image/jpeg")
+    return item
 
 
 async def complete(
