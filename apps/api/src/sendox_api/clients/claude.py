@@ -6,10 +6,12 @@ configured?" question — so a missing API key is a clear message rather than a
 stack trace from inside a request handler.
 """
 
+import io
 from base64 import b64encode
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import structlog
 from anthropic import AnthropicError, AsyncAnthropic
 from anthropic.types import ImageBlockParam, TextBlockParam
 
@@ -66,12 +68,54 @@ def _client(settings: Settings, timeout: float = REQUEST_TIMEOUT_SECONDS) -> Asy
     return AsyncAnthropic(api_key=settings.anthropic_api_key, timeout=timeout)
 
 
+log = structlog.get_logger(__name__)
+
+# The longest edge the API will accept on an image. Anything past it is
+# refused outright: `image_dimensions_too_large`, a 400, no partial answer.
+MAX_IMAGE_EDGE = 8000
+
+
 @dataclass(frozen=True, slots=True)
 class Image:
     """An image to look at, alongside the prompt."""
 
     data: bytes
     media_type: str
+
+
+def fit(item: Image) -> Image:
+    """The same picture, inside the API's dimension limit.
+
+    An email photographed at full length is tall — a long sale email runs past
+    8000px easily, and the first production import batch lost two files to
+    exactly that, with a 400 and nothing to show the operator but a stack
+    trace. The visual QA loop photographs its own renders the same way, so the
+    same wall was waiting there.
+
+    Scaled rather than cropped. A crop would change what the model is being
+    asked about; a scale keeps the whole design and loses only detail that an
+    8000px-tall JPEG of an email never really had.
+    """
+    try:
+        from PIL import Image as Pillow
+
+        picture = Pillow.open(io.BytesIO(item.data))
+        longest = max(picture.size)
+        if longest <= MAX_IMAGE_EDGE:
+            return item
+        ratio = MAX_IMAGE_EDGE / longest
+        smaller = picture.convert("RGB").resize(
+            (max(1, int(picture.width * ratio)), max(1, int(picture.height * ratio))),
+            # `Image.Resampling.LANCZOS` rather than the deprecated alias on
+            # the module, which mypy does not see and Pillow will remove.
+            Pillow.Resampling.LANCZOS,
+        )
+        out = io.BytesIO()
+        smaller.save(out, format="JPEG", quality=85, optimize=True)
+    except Exception:  # noqa: BLE001 — an unreadable image is the caller's problem
+        return item
+    log.info("claude.image_scaled", was=picture.size, now=smaller.size)
+    return Image(data=out.getvalue(), media_type="image/jpeg")
 
 
 async def complete(
@@ -121,7 +165,11 @@ async def complete(
     # more than one, and seeing them side by side is the difference between
     # being inspired and being copied.
     content: list[TextBlockParam | ImageBlockParam] = []
-    for item in looking:
+    for raw in looking:
+        # Every call site, rather than each of them remembering: the composer,
+        # the design critic, the pairwise comparison and the library importer
+        # all hand over photographs of whole emails.
+        item = fit(raw)
         content.append(
             ImageBlockParam(
                 type="image",
