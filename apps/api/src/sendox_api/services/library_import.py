@@ -308,9 +308,7 @@ def settle_brand(session: Session, brand: str) -> str:
         for row in session.scalars(select(LibraryImport))
         if (row.source_brand or "").strip()
     }
-    for row in session.scalars(
-        select(EmailTemplate).where(EmailTemplate.kind == "reference")
-    ):
+    for row in session.scalars(select(EmailTemplate).where(EmailTemplate.kind == "reference")):
         if (row.source_brand or "").strip():
             known.setdefault(row.source_brand.strip().lower(), row.source_brand.strip())
     return known.get(wanted.lower(), wanted)
