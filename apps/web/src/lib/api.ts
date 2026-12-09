@@ -1367,11 +1367,14 @@ export async function waitForJob(
 
 export type ValidationFinding = {
   check: "claim" | "spam" | "compliance" | "voice" | "structure";
-  severity: "blocker" | "warning" | "note";
+  /** `confirm` is "please confirm": a claim nobody gave us, waiting on the
+   *  merchant to say it is true or take it out. */
+  severity: "blocker" | "confirm" | "warning" | "note";
   summary: string;
   detail: string;
   quote: string;
   where: string;
+  kind?: string;
 };
 
 export type ExtractedClaim = {
@@ -1384,7 +1387,7 @@ export type ExtractedClaim = {
 export type ValidationDetail = {
   id: string;
   version: number;
-  verdict: "clean" | "review" | "blocked" | "incomplete";
+  verdict: "clean" | "review" | "confirm" | "blocked" | "incomplete";
   approvable: boolean;
   confidence: number;
   scores: { claims: number; spam: number; voice: number };
@@ -1458,6 +1461,20 @@ export const validateMessage = (workspaceId: string, messageId: string) =>
     {
       method: "POST",
     },
+  );
+
+/** Answer one "please confirm": `confirm` makes the claim the merchant's own
+ *  statement, `remove` takes its sentence out of the draft and the built
+ *  email. Either way the checks run again and their result comes back. */
+export const answerClaim = (
+  workspaceId: string,
+  messageId: string,
+  answer: "confirm" | "remove",
+  quote: string,
+) =>
+  request<ValidationDetail>(
+    `/workspaces/${workspaceId}/messages/${messageId}/claims/${answer}`,
+    { method: "POST", body: JSON.stringify({ quote }) },
   );
 
 export const approveMessage = (

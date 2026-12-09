@@ -109,6 +109,10 @@ class Run:
     # answer — write the sale email, name no figure — and records that it
     # did, because the brief it wrote from is then not the brief here.
     offer_answer: str = ""
+    # Claims the checker put to the merchant as "please confirm": not known
+    # to be wrong, not sourced to anybody. Counted apart from blockers,
+    # because the first is a question and the second is a refusal.
+    confirms: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -136,6 +140,7 @@ class Run:
             "pairwise_against": self.pairwise_against,
             "pairwise_why": self.pairwise_why,
             "offer_answer": self.offer_answer,
+            "confirms": self.confirms,
         }
 
 
@@ -248,7 +253,9 @@ def briefs(settings: Settings, tenant: uuid.UUID) -> list[tuple[str, str]]:
     return out
 
 
-async def generate(settings: Settings, brand: str, tenant: uuid.UUID, run: Run) -> None:
+async def generate(
+    settings: Settings, brand: str, tenant: uuid.UUID, run: Run, *, review_here: bool = False
+) -> None:
     """Write it, build it, and let production review it on its own queue."""
     started = time.monotonic()
     try:
@@ -284,6 +291,15 @@ async def generate(settings: Settings, brand: str, tenant: uuid.UUID, run: Run) 
             )
             render.validation_id = checked.id
             session.commit()
+
+        if review_here:
+            # `designer.render` queues the visual review for a worker, and on
+            # a laptop there is none: the scores every design claim rests on
+            # would sit in Redis. Looked at here instead, by the same
+            # function the worker calls.
+            with tenant_session(settings, tenant) as session:
+                await designer.review_render(settings, session, tenant, uuid.UUID(run.render_id))
+                session.commit()
     except Exception as exc:  # noqa: BLE001 — one brand failing is a result
         run.error = f"{type(exc).__name__}: {exc}"[:300]
     run.seconds = time.monotonic() - started
@@ -321,6 +337,11 @@ def collect(settings: Settings, run: Run) -> None:
                 str(finding.get("summary"))
                 for finding in checked.findings
                 if finding.get("severity") == "blocker"
+            ]
+            run.confirms = [
+                f"{finding.get('kind') or 'claim'}: {finding.get('quote')}"
+                for finding in checked.findings
+                if finding.get("severity") == "confirm"
             ]
 
 
@@ -366,7 +387,14 @@ def not_clean(runs: list[Run]) -> list[Run]:
     ]
 
 
-async def run_all(settings: Settings, limit: int | None = None, again: bool = False) -> None:
+async def run_all(
+    settings: Settings,
+    limit: int | None = None,
+    again: bool = False,
+    *,
+    out: str = "",
+    review_here: bool = False,
+) -> None:
     if again:
         # The same brands and the same briefs with their outcomes cleared:
         # a second measurement of the nine, not a new set.
@@ -382,11 +410,15 @@ async def run_all(settings: Settings, limit: int | None = None, again: bool = Fa
         runs = runs[:limit]
     # Beside the first measurement, never over it: the comparison is the
     # whole point of running them again.
-    name = "runs-offers.json" if again else "runs.json"
+    name = out or ("runs-offers.json" if again else "runs.json")
+    if review_here:
+        # Reviewed in this process below, so not also queued for a worker
+        # that would look at the same email a second time whenever it starts.
+        designer._queue_review = lambda *_, **__: None  # type: ignore[assignment]
     print(f"{len(runs)} runs across {len({run.brand for run in runs})} brands")
     for index, run in enumerate(runs, start=1):
         print(f"[{index}/{len(runs)}] {run.brand} · {run.brief_type}: {run.brief[:60]}")
-        await generate(settings, run.brand, uuid.UUID(run.tenant), run)
+        await generate(settings, run.brand, uuid.UUID(run.tenant), run, review_here=review_here)
         print(
             f"      {'failed: ' + run.error if run.error else 'built ' + run.render_id[:8]} "
             f"in {run.seconds:.0f}s"
@@ -642,6 +674,12 @@ def main() -> None:
         default="runs.json",
         help="which results file to read for report and pairwise",
     )
+    parser.add_argument("--out", default="", help="results file to write for run")
+    parser.add_argument(
+        "--review-here",
+        action="store_true",
+        help="run the visual review in this process instead of queueing it",
+    )
     args = parser.parse_args()
 
     settings = Settings()
@@ -649,7 +687,15 @@ def main() -> None:
         for run in plan(settings):
             print(f"{run.brand[:22]:22} {run.brief_type:11} {run.brief}")
     elif args.action == "run":
-        asyncio.run(run_all(settings, args.limit, again=args.again))
+        asyncio.run(
+            run_all(
+                settings,
+                args.limit,
+                again=args.again,
+                out=args.out,
+                review_here=args.review_here,
+            )
+        )
     elif args.action == "pairwise":
         asyncio.run(pairwise(settings))
     else:

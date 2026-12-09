@@ -41,6 +41,10 @@ class Verdict(enum.StrEnum):
 
     CLEAN = "clean"
     REVIEW = "review"
+    # Nothing is known to be wrong, but the email says things nobody gave us.
+    # Each is waiting on the merchant: confirm it or remove it. Not approvable
+    # until they have, and one click each is all it takes.
+    CONFIRM = "confirm"
     BLOCKED = "blocked"
     # The checks could not all run. Treated as unsendable, because an email
     # that passed half its checks is an email nobody checked.

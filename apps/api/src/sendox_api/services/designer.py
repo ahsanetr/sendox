@@ -1246,6 +1246,33 @@ def _queue_review(
         log.warning("designer.review_not_queued", render=str(render_id), error=str(exc)[:200])
 
 
+async def rebuild(
+    settings: Settings, session: Session, tenant_id: uuid.UUID, row: EmailRender
+) -> bool:
+    """Compile a render again from its own saved design. No model is asked.
+
+    For when the design's words were edited — a claim the merchant removed —
+    or the renderer itself was fixed. The kit and the catalogue are today's,
+    so a price that changed since is the current one. Returns whether it
+    compiled; a design that does not is left exactly as it was.
+    """
+    from sendox_api.design import derive
+    from sendox_api.design import renderer as block_renderer
+    from sendox_api.design.spec import EmailSpec
+
+    spec = EmailSpec.model_validate(row.spec)
+    kit = derive.load(session, tenant_id)
+    _, resolved = _catalogue_for_composer(session, tenant_id)
+    built = await block_renderer.render(settings, spec, kit, resolved)
+    if not built.html:
+        return False
+    row.html, row.mjml = built.html, built.mjml
+    row.text = block_renderer.plain_text(spec, kit)
+    row.html_bytes = built.bytes
+    session.flush()
+    return True
+
+
 def _destinations(context: Any, kit: Any) -> dict[str, str]:
     """The pages this email may send a reader to, by name."""
     return {

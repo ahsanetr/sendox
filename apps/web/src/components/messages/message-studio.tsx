@@ -44,6 +44,7 @@ import {
   renderViewUrl,
   startSendRun,
   validateMessage,
+  answerClaim,
   writeMessage,
   type OfferAnswer,
   type OfferQuestion,
@@ -80,6 +81,10 @@ import { Button, EmptyState, Pill } from "@/components/app/primitives";
  *  (M11 FE-7). Showing one and calling it both is how a line break that only
  *  breaks on a phone reaches an inbox.
  */
+/** What a person can do from the checks panel. `confirm` and `remove` answer
+ *  one "please confirm", and carry the claim in the second argument. */
+type Decision = "check" | "approve" | "reject" | "confirm" | "remove";
+
 export function MessageStudio() {
   const { activeWorkspace } = useSession();
   const workspaceId = activeWorkspace?.id;
@@ -189,18 +194,26 @@ export function MessageStudio() {
   }
 
   /** Run every check, or record a human decision about what they found. */
-  async function decide(action: "check" | "approve" | "reject", note = "") {
+  async function decide(action: Decision, note = "") {
     if (!workspaceId || !selected) return;
     setChecking(true);
     setError(null);
     try {
+      // For `confirm` and `remove`, `note` carries the claim being answered.
       const call =
         action === "check"
           ? validateMessage(workspaceId, selected.id)
           : action === "approve"
             ? approveMessage(workspaceId, selected.id, note)
-            : rejectMessage(workspaceId, selected.id, note);
+            : action === "reject"
+              ? rejectMessage(workspaceId, selected.id, note)
+              : answerClaim(workspaceId, selected.id, action, note);
       setValidation(await call);
+      if (action === "confirm" || action === "remove") {
+        // Removing a sentence rebuilds the email, and either answer moves
+        // the build onto the new result — so the preview is stale too.
+        setRender((await getRender(workspaceId, selected.id)).render);
+      }
       // The status lives on the message and the list shows it, so the list is
       // now stale in a way a person would notice.
       setSelected(await getMessage(workspaceId, selected.id));
@@ -778,7 +791,7 @@ function Rail({
   onBuild: (layout?: string) => void;
   validation: ValidationDetail | null;
   checking: boolean;
-  onDecide: (action: "check" | "approve" | "reject", note?: string) => void;
+  onDecide: (action: Decision, note?: string) => void;
   run: SendRunDetail | null;
   engagement: EngagementDetail | null;
   sending: boolean;
@@ -1270,7 +1283,7 @@ function ValidationPanel({
   render: EmailRenderDetail | null;
   validation: ValidationDetail | null;
   checking: boolean;
-  onDecide: (action: "check" | "approve" | "reject", note?: string) => void;
+  onDecide: (action: Decision, note?: string) => void;
   run: SendRunDetail | null;
   engagement: EngagementDetail | null;
   sending: boolean;
@@ -1282,12 +1295,14 @@ function ValidationPanel({
   const verdictTone = {
     clean: "positive",
     review: "attention",
+    confirm: "attention",
     blocked: "critical",
     incomplete: "attention",
   } as const;
   const verdictLabel = {
     clean: "Nothing found",
     review: "Needs a look",
+    confirm: "Please confirm",
     blocked: "Blocked",
     incomplete: "Not fully checked",
   } as const;
@@ -1345,6 +1360,8 @@ function ValidationPanel({
                 <FindingRow
                   key={`${finding.check}-${index}`}
                   finding={finding}
+                  busy={checking}
+                  onAnswer={(answer) => onDecide(answer, finding.quote)}
                 />
               ))}
             </ul>
@@ -1396,7 +1413,9 @@ function ValidationPanel({
               <p className="mt-2 text-xs text-destructive-soft-foreground">
                 {validation.verdict === "incomplete"
                   ? "Some checks could not run, so this counts as unchecked. Fix that and run them again."
-                  : "Approval is blocked until what is listed above is fixed."}
+                  : validation.verdict === "confirm"
+                    ? "Confirm or remove each claim marked above, then approve."
+                    : "Approval is blocked until what is listed above is fixed."}
               </p>
             )}
             <p className="mt-2 text-xs text-muted-foreground">
@@ -1441,17 +1460,26 @@ function ValidationPanel({
 /** One finding. The quote matters as much as the summary: a reviewer told
  *  "a price could not be verified" without being told which price re-reads
  *  the whole email, and they will not — they will approve it. */
-function FindingRow({ finding }: { finding: ValidationFinding }) {
+function FindingRow({
+  finding,
+  busy,
+  onAnswer,
+}: {
+  finding: ValidationFinding;
+  busy: boolean;
+  onAnswer: (answer: "confirm" | "remove") => void;
+}) {
+  const asking = finding.severity === "confirm";
   const Icon =
     finding.severity === "blocker"
       ? ShieldAlert
-      : finding.severity === "warning"
+      : asking || finding.severity === "warning"
         ? AlertTriangle
         : Info;
   const tone =
     finding.severity === "blocker"
       ? "text-destructive"
-      : finding.severity === "warning"
+      : asking || finding.severity === "warning"
         ? "text-attention"
         : "text-muted-foreground";
 
@@ -1475,6 +1503,28 @@ function FindingRow({ finding }: { finding: ValidationFinding }) {
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
             {finding.detail}
           </p>
+        )}
+        {/* A question with two answers, each one click. Confirming makes it
+            the merchant's own statement; removing takes the sentence out. */}
+        {asking && finding.quote && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onAnswer("confirm")}
+              className="cursor-pointer rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-strong disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Confirm, it is true
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onAnswer("remove")}
+              className="cursor-pointer rounded-md border border-input bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-surface-sunken disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Remove it
+            </button>
+          </div>
         )}
       </div>
     </li>

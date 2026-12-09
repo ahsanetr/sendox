@@ -19,12 +19,23 @@ claims does this text make?" is a reading-comprehension task it is good at, and
 leaves the verdict to a comparison against the Shopify tables, which is the
 only place the truth lives.
 
-**An unverifiable claim is a blocker, not a warning.** There is no data in this
-system about discounts, deadlines, or stock. An email saying "20% off until
-Sunday" is not *probably* wrong — it is unsupported by anything, and the cost
-of being wrong is a merchant honouring a price they never set, or a customer
-told a deadline that was invented. Severity is about consequence (see
-`findings`), and the consequence here is unbounded.
+**The merchant's word wins, a contradiction blocks, and the rest is a question.**
+Three outcomes for a claim, decided by who could have known.
+
+If the merchant said it — in the brief, in an answer, or by confirming it —
+it passes, even where the catalogue does not show it yet: a sale that starts
+on Friday is in nobody's price list on Tuesday. A `compare_at_price` above the
+price is the shop saying the same thing in data, and backs a discount too.
+
+If the data we hold says otherwise — a price that is not a catalogue price, a
+"from" that is not the lowest, a count that does not add up — that is a
+blocker. It is not unverified, it is wrong.
+
+Everything else is a claim nobody gave us: a discount, a deadline, a stock
+level, a promise. It used to be a blocker too, on the reasoning that the cost
+of a wrong one is unbounded. But "we cannot tell" is not "this is false", and
+treating it so stopped nine emails of eleven. It is now put to the one person
+who knows, as `Please confirm`, with two answers: it is true, or take it out.
 
 **Validation that could not run is not validation.** If the extractor cannot
 reach the model, that is a blocker in its own right. FR23.21 says unvalidated
@@ -73,9 +84,17 @@ AGENT = "claim-checker"
 # quoting the merchant and inventing on their behalf.
 UNHOLDABLE = {"discount", "deadline", "stock"}
 
-# The label `gather` files the brief under, and the only label an unholdable
-# claim may be backed by.
+# The label `gather` files the brief under.
 BRIEF = "what you asked for"
+# And the one a claim is filed under once the merchant has pressed Confirm on
+# it. Both are the merchant speaking, and the merchant's word wins over the
+# catalogue: a sale that starts on Friday is in nobody's price list on Tuesday.
+CONFIRMED = "what you confirmed"
+MERCHANT = (BRIEF, CONFIRMED)
+
+# How "up to" is said. A discount claim with one of these in front of it is
+# true when *something* is reduced by at least that much.
+UP_TO = ("up to", "opptil", "inntil", "opp til", "bis zu", "jusqu", "hasta", "tot ")
 
 # Kinds where an unsupported claim is a promise to a customer, so a blocker
 # even though a page we have not crawled might have backed it up.
@@ -493,6 +512,16 @@ class Evidence:
     # *all* of something is on sale is true only when these agree.
     on_sale: int = 0
     stocked: int = 0
+    # What the catalogue itself shows as reduced: each marked-down product's
+    # reduction as a whole percentage, and as an amount. A `compare_at_price`
+    # above the price is the shop saying "this is on sale" in the one place it
+    # cannot be a figure of speech, so a discount claim that matches one is
+    # sourced, not invented.
+    markdown_percents: set[int] = field(default_factory=set)
+    markdown_amounts: set[str] = field(default_factory=set)
+    # Claims the merchant has confirmed, normalised, for the exact match: a
+    # confirmed "40%" has no words in it for `supports` to count.
+    confirmed: set[str] = field(default_factory=set)
     # The brand's own material, one sentence at a time. Sentences rather than
     # pages: a whole page's vocabulary will loosely support almost any claim
     # about the business, which is how a check like this quietly becomes a
@@ -504,7 +533,48 @@ class Evidence:
             if raw.strip():
                 self.sentences.append(Sentence.build(label, raw.strip()))
 
-    def supports(self, needle: str, *, only: str = "") -> str | None:
+    def merchant_says(self, text: str) -> bool:
+        """Did the merchant state this — in the brief, an answer, or by confirming it?
+
+        A figure is theirs if it appears in their words: "40 % rabatt" is
+        backed by a brief that says "40% off", though the two share no word.
+        A claim with no figure — "ends Sunday", "nearly gone" — has to share
+        its words instead.
+        """
+        if not text.strip():
+            return False
+        if normalise(text) in self.confirmed:
+            return True
+        wanted = numbers_in(text)
+        if wanted:
+            said: set[str] = set()
+            for sentence in self.sentences:
+                if sentence.label in MERCHANT:
+                    said |= sentence.numbers
+            return wanted <= said
+        return self.supports(text, only=MERCHANT) is not None
+
+    def marked_down_by(self, text: str) -> bool:
+        """Is this discount one the catalogue's own prices show?"""
+        if not self.markdown_percents and not self.markdown_amounts:
+            return False
+        lowered = text.lower()
+        if "%" in text or "prosent" in lowered or "percent" in lowered:
+            value = _figure(text)
+            if value is None:
+                return False
+            wanted = round(value)
+            # A point either way: 1 199 reduced to 839 is 30.03 % and nobody
+            # is being misled by "30 %".
+            if any(abs(wanted - real) <= 1 for real in self.markdown_percents):
+                return True
+            return any(word in lowered for word in UP_TO) and wanted <= max(
+                self.markdown_percents, default=0
+            )
+        value = _figure(text)
+        return value is not None and f"{value:.2f}" in self.markdown_amounts
+
+    def supports(self, needle: str, *, only: str | tuple[str, ...] = "") -> str | None:
         """The source sentence that backs this claim, or nothing.
 
         Three gates, in increasing order of how often they fire.
@@ -546,7 +616,7 @@ class Evidence:
             # and stock kinds use it to ask a narrower question than "is this
             # anywhere in the brand's material": is it in what the merchant
             # actually asked for.
-            if only and sentence.label != only:
+            if only and sentence.label not in ((only,) if isinstance(only, str) else only):
                 continue
             if numbers and not numbers <= sentence.numbers:
                 continue
@@ -644,7 +714,7 @@ def _recently(read_at: object) -> bool:
     return datetime.now(UTC) - when <= timedelta(days=PROMOTION_FRESH_DAYS)
 
 
-def gather(session: Session, brief: str = "") -> Evidence:
+def gather(session: Session, brief: str = "", confirmed: Iterable[str] = ()) -> Evidence:
     """Everything the workspace holds that a claim could be true against.
 
     `brief` is what the merchant asked for, and it is a source like any other.
@@ -666,7 +736,11 @@ def gather(session: Session, brief: str = "") -> Evidence:
     """
     evidence = Evidence()
     if brief.strip():
-        evidence.add("what you asked for", brief)
+        evidence.add(BRIEF, brief)
+    for claim in confirmed:
+        if claim and claim.strip():
+            evidence.add(CONFIRMED, claim)
+            evidence.confirmed.add(normalise(claim))
 
     families: dict[str, set[str]] = {}
     for product in session.scalars(select(Product)):
@@ -676,6 +750,13 @@ def gather(session: Session, brief: str = "") -> Evidence:
             evidence.on_sale += 1
         if product.family_key and product.family_variant:
             families.setdefault(product.family_key, set()).add(product.family_variant.lower())
+        was = product.compare_at_price
+        if product.price is not None and was and was > product.price:
+            # What it used to cost is a price the email may quote (struck
+            # through), and the gap is a discount the shop itself is showing.
+            evidence.prices.add(f"{was:.2f}")
+            evidence.markdown_percents.add(round((was - product.price) / was * 100))
+            evidence.markdown_amounts.add(f"{was - product.price:.2f}")
         if product.price is not None:
             evidence.prices.add(f"{product.price:.2f}")
             evidence.cheapest = (
@@ -953,18 +1034,24 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
     blocked an email whose only sin was a turn of phrase. Those fall through
     to the ordinary evidence check, where they belong.
     """
+    # The merchant's word comes first, for every kind. If they said it — in
+    # the brief, in an answer, or by confirming it on an earlier pass — it is
+    # theirs to say, even where the catalogue does not show it yet.
+    if evidence.merchant_says(claim.text) or evidence.merchant_says(claim.subject):
+        return None
+
     if claim.kind in UNHOLDABLE:
-        if evidence.supports(claim.text, only=BRIEF):
+        if claim.kind == "discount" and evidence.marked_down_by(claim.text):
             return None
         return Finding(
             check="claim",
-            severity=Severity.BLOCKER,
-            summary=f"The email states a {claim.kind} that nothing here can back up.",
+            severity=Severity.CONFIRM,
+            kind=claim.kind,
+            summary=f"Please confirm: the email states a {claim.kind} you did not give us.",
             detail=(
-                f"This system holds no {claim.kind} data at all — there is no table to "
-                "check it against, and your brief does not state it either. Say it in "
-                "the brief and it will pass; otherwise it is the agent's invention, and "
-                "that is a reason not to send it."
+                f"Nothing here states this {claim.kind} — not your brief, not your "
+                "catalogue's prices. If it is right, confirm it and it becomes your "
+                "statement; if it is not, remove it."
             ),
             quote=claim.text,
             where=claim.where,
@@ -982,6 +1069,7 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
         return Finding(
             check="claim",
             severity=Severity.BLOCKER,
+            kind=claim.kind,
             summary="The email states a number that the catalogue does not add up to.",
             detail=(
                 f"Counted the {kind}s in your catalogue and got "
@@ -999,6 +1087,7 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
         return Finding(
             check="claim",
             severity=Severity.BLOCKER,
+            kind=claim.kind,
             summary='"From" promises the lowest price, and this is not it.',
             detail=(
                 (f"The cheapest product in your catalogue is {cheapest:.2f}. " if cheapest else "")
@@ -1015,6 +1104,7 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
         return Finding(
             check="claim",
             severity=Severity.BLOCKER,
+            kind=claim.kind,
             summary="The email says everything is reduced, and not everything is.",
             detail=(
                 f"{evidence.on_sale} of {evidence.stocked} products in your catalogue are "
@@ -1031,6 +1121,7 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
         return Finding(
             check="claim",
             severity=Severity.BLOCKER,
+            kind=claim.kind,
             summary="A price in the email is not a price in your catalogue.",
             detail=(
                 "Checked against every product price imported from the store. "
@@ -1050,9 +1141,14 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
             return None
         return Finding(
             check="claim",
-            severity=Severity.BLOCKER,
-            summary="The email names a product that is not in your catalogue.",
-            detail="Checked against every product title imported from the store.",
+            severity=Severity.CONFIRM,
+            kind=claim.kind,
+            summary="Please confirm: the email names a product that is not in your catalogue.",
+            detail=(
+                "Checked against every product title imported from the store. If it "
+                "is a product of yours that has not been imported yet, confirm it; "
+                "otherwise remove it."
+            ),
             quote=subject,
             where=claim.where,
         )
@@ -1073,9 +1169,10 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
     )
     return Finding(
         check="claim",
-        severity=Severity.BLOCKER if commercial else Severity.WARNING,
+        severity=Severity.CONFIRM if commercial else Severity.WARNING,
+        kind=claim.kind,
         summary=(
-            f"A {claim.kind} claim could not be found in anything you have given us."
+            f"Please confirm: a {claim.kind} claim is not in anything you have given us."
             if commercial
             else "A statement in the email is not sourced to anything we hold."
         ),
@@ -1084,7 +1181,7 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
             "brand answers. "
             + (
                 "A promise like this reaching a customer is the merchant's to make, not "
-                "the agent's."
+                "the agent's — confirm it or remove it."
                 if commercial
                 else "It may well be true — it is simply not something we can confirm, "
                 "so a person should."
@@ -1098,14 +1195,13 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
 def score(findings: list[Finding]) -> float:
     """0 to 1, how much of what the email asserts can be stood behind.
 
-    A blocker costs half and a warning a tenth, so two unverifiable promises
-    reach zero. The scale is coarse deliberately: a factual score of 0.73 would
+    A blocker costs half, a claim waiting on the merchant a quarter, and a
+    warning a tenth. The scale is coarse deliberately: a factual score of 0.73 would
     imply a precision this cannot have, and the number that matters — can this
     be sent — is carried by the severities, not by this.
     """
+    cost = {Severity.BLOCKER: 0.5, Severity.CONFIRM: 0.25}
     penalty = sum(
-        0.5 if finding.severity is Severity.BLOCKER else 0.1
-        for finding in findings
-        if finding.check == "claim"
+        cost.get(finding.severity, 0.1) for finding in findings if finding.check == "claim"
     )
     return max(0.0, 1.0 - penalty)

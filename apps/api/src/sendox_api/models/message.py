@@ -85,6 +85,13 @@ class Message(UUIDPrimaryKey, TenantScoped, Timestamps, Base):
     tokens_used: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     sources: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
 
+    # Claims the merchant confirmed with one click when the checker asked
+    # "please confirm". Each is their statement from then on, exactly as the
+    # brief is, and the checker reads it as a source on every later pass.
+    confirmed_claims: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+
     # What the agent could not say honestly from the context it was given.
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
 

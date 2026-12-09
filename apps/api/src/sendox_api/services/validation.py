@@ -32,8 +32,9 @@ blocker and the verdict is `INCOMPLETE` until it runs.
 
 from __future__ import annotations
 
+import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 import structlog
@@ -43,6 +44,7 @@ from sqlalchemy.orm import Session
 from sendox_api.config import Settings
 from sendox_api.models import (
     BrandPage,
+    EmailRender,
     Message,
     MessageStatus,
     PromptLog,
@@ -56,7 +58,13 @@ from sendox_api.services import (
     spam_check,
     voice_check,
 )
-from sendox_api.services.findings import Finding, Severity, blocked, sorted_findings
+from sendox_api.services.findings import (
+    Finding,
+    Severity,
+    blocked,
+    sorted_findings,
+    to_confirm,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -81,11 +89,18 @@ class Parts:
     preheader: str
     body: str
     cta: str
+    # The words of the built email, when there is one. The design agent's
+    # copywriter fills the layout with its own sentences, so the draft above
+    # and the email a customer receives are two different texts — and for a
+    # while only the first was checked.
+    design: str = ""
 
     @property
     def everything(self) -> str:
         return "\n\n".join(
-            part for part in (self.subject, self.preheader, self.body, self.cta) if part.strip()
+            part
+            for part in (self.subject, self.preheader, self.body, self.cta, self.design)
+            if part.strip()
         )
 
 
@@ -107,6 +122,19 @@ def parts_of(message: Message) -> Parts:
         ).strip(),
         cta=personalisation.preview(str(cta.get("label") or "")),
     )
+
+
+def built_text(session: Session, message: Message) -> str:
+    """What the latest built email says, as plain text. Empty if none is built."""
+    row = session.scalars(
+        select(EmailRender)
+        .where(EmailRender.message_id == message.id)
+        .order_by(EmailRender.version.desc())
+        .limit(1)
+    ).first()
+    if row is None or not row.spec:
+        return ""
+    return personalisation.preview(row.text or "")
 
 
 def brand_copy(session: Session) -> str:
@@ -134,7 +162,7 @@ async def validate(
     Does not commit and does not send. It flushes a row and sets the message's
     status, and that is the whole of its authority.
     """
-    parts = parts_of(message)
+    parts = replace(parts_of(message), design=built_text(session, message))
     checks_run: list[str] = []
     checks_skipped: list[str] = []
     findings: list[Finding] = []
@@ -143,7 +171,9 @@ async def validate(
     # The brief goes in as evidence: the merchant is the authority on their
     # own offer, and a sale run through a discount code leaves nothing in the
     # catalogue to find.
-    evidence = claim_check.gather(session, brief=message.goal or "")
+    evidence = claim_check.gather(
+        session, brief=message.goal or "", confirmed=message.confirmed_claims or []
+    )
     # The brand's own money and language, so "499 kr" and "40 % rabatt" are
     # claims here and not just prose. Unknown falls back to every currency and
     # every language at once, which over-matches rather than under-matches.
@@ -197,6 +227,9 @@ async def validate(
     confidence = round(sum(scores[key] * weight for key, weight in WEIGHTS.items()), 2)
 
     verdict = _verdict(findings, confidence, incomplete="claims.extracted" in checks_skipped)
+    # A claim waiting on the merchant is not a reason to refuse the email and
+    # not a thing to approve past either: they answer it, and then it is
+    # approvable like any other.
     approvable = verdict in (Verdict.CLEAN, Verdict.REVIEW)
 
     row = Validation(
@@ -240,6 +273,8 @@ def _verdict(findings: list[Finding], confidence: float, *, incomplete: bool) ->
         return Verdict.INCOMPLETE
     if blocked(findings):
         return Verdict.BLOCKED
+    if to_confirm(findings):
+        return Verdict.CONFIRM
     if confidence < LOW_CONFIDENCE or any(
         finding.severity is Severity.WARNING for finding in findings
     ):
@@ -263,6 +298,85 @@ def latest(session: Session, message_id: uuid.UUID) -> Validation | None:
     ).first()
 
 
+# ------------------------------------------------- answering "please confirm"
+
+_SENTENCE_END = re.compile(r"(?<=[.!?…])\s+|\n+")
+
+
+def strike(text: str, quote: str) -> str:
+    """`text` without the sentence that makes this claim.
+
+    The sentence, not the phrase: "Everything is 40% off until Sunday" with
+    the figure cut out is "Everything is off until Sunday", which is worse
+    than saying nothing.
+    """
+    needle = " ".join(quote.split()).lower()
+    if not needle or needle not in " ".join(text.split()).lower():
+        return text
+    kept = [
+        sentence
+        for sentence in _SENTENCE_END.split(text)
+        if needle not in " ".join(sentence.split()).lower()
+    ]
+    return " ".join(part.strip() for part in kept if part.strip())
+
+
+def _strike_within(value: object, quote: str) -> object:
+    if isinstance(value, str):
+        return strike(value, quote)
+    if isinstance(value, list):
+        return [_strike_within(item, quote) for item in value]
+    if isinstance(value, dict):
+        return {
+            # Addresses and ids are not prose, and a URL containing "40" is
+            # not a claim about forty of anything.
+            key: (
+                item
+                if key in ("block", "url", "image_url", "product_id", "variant_id")
+                else _strike_within(item, quote)
+            )
+            for key, item in value.items()
+        }
+    return value
+
+
+def confirm_claim(message: Message, quote: str) -> None:
+    """The merchant says this is true. From here on it is their statement."""
+    said = " ".join(quote.split())
+    if said and said not in (message.confirmed_claims or []):
+        message.confirmed_claims = [*(message.confirmed_claims or []), said]
+
+
+def remove_claim(session: Session, message: Message, quote: str) -> EmailRender | None:
+    """Take the claim out of the draft and out of the built email's design.
+
+    Returns the latest render if its design changed, so the caller can build
+    it again — this edits words and cannot compile an email.
+    """
+    message.subject_variants = [
+        kept for kept in (strike(s, quote) for s in message.subject_variants or []) if kept
+    ] or list(message.subject_variants or [])
+    message.preheader = strike(message.preheader or "", quote)
+    message.body = {
+        key: strike(value, quote) if isinstance(value, str) else value
+        for key, value in (message.body or {}).items()
+    }
+
+    row = session.scalars(
+        select(EmailRender)
+        .where(EmailRender.message_id == message.id)
+        .order_by(EmailRender.version.desc())
+        .limit(1)
+    ).first()
+    if row is None or not row.spec:
+        return None
+    changed = _strike_within(row.spec, quote)
+    if changed == row.spec:
+        return None
+    row.spec = changed  # type: ignore[assignment]
+    return row
+
+
 # ------------------------------------------------------------ human decisions
 
 
@@ -281,6 +395,12 @@ def approve(
     if row is None:
         raise NotApprovable("this message has not been validated yet")
     if not row.approvable:
+        if row.verdict is Verdict.CONFIRM:
+            waiting = sum(1 for f in row.findings if f.get("severity") == "confirm")
+            raise NotApprovable(
+                f"{waiting} claim(s) in this email are waiting on you: "
+                "confirm or remove each one, then approve"
+            )
         raise NotApprovable(
             f"the checks returned {row.verdict.value}; "
             "fix what was found and validate again before approving"

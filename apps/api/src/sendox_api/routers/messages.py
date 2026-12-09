@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 
 from sendox_api.clients import claude
 from sendox_api.clients.mjml import MjmlRenderError
+from sendox_api.config import Settings
 from sendox_api.db import tenant_session
 from sendox_api.dependencies import SettingsDep, Workspace
 from sendox_api.design import review
@@ -630,6 +631,72 @@ async def validate_message(
         )
         prompt_log = session.get(PromptLog, row.prompt_log_id) if row.prompt_log_id else None
         return _validation_detail(row, prompt_log)
+
+
+class ClaimAnswer(BaseModel):
+    """The merchant's answer to one "please confirm"."""
+
+    quote: str = Field(min_length=1, max_length=600, description="The claim, as it was quoted")
+
+
+async def _answer_claim(
+    message_id: uuid.UUID,
+    payload: ClaimAnswer,
+    workspace: Workspace,
+    settings: Settings,
+    *,
+    remove: bool,
+) -> dict[str, Any]:
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        message = session.get(Message, message_id)
+        if message is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such message")
+        if remove:
+            edited = validation.remove_claim(session, message, payload.quote)
+            if edited is not None and not await designer.rebuild(
+                settings, session, workspace.tenant_id, edited
+            ):
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="the email did not build without that sentence — edit it by hand",
+                )
+        else:
+            validation.confirm_claim(message, payload.quote)
+        session.flush()
+        # Checked again at once: the answer is only worth anything if the
+        # next thing the merchant sees is what it did to the verdict.
+        row = await validation.validate(
+            settings, session, workspace.tenant_id, message, requested_by=workspace.user_id
+        )
+        # The built email is what this checked, so it carries the result.
+        built = designer.latest(session, message.id)
+        if built is not None:
+            built.validation_id = row.id
+        prompt_log = session.get(PromptLog, row.prompt_log_id) if row.prompt_log_id else None
+        return _validation_detail(row, prompt_log)
+
+
+@router.post(
+    "/{message_id}/claims/confirm",
+    summary="Say a flagged claim is true: it becomes the merchant's own statement",
+)
+async def confirm_claim(
+    message_id: uuid.UUID, payload: ClaimAnswer, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    """An editor may confirm. It is a statement about the shop's own offer."""
+    _require_editor(workspace, "confirming a claim")
+    return await _answer_claim(message_id, payload, workspace, settings, remove=False)
+
+
+@router.post(
+    "/{message_id}/claims/remove",
+    summary="Take a flagged claim out of the draft and the built email",
+)
+async def remove_claim(
+    message_id: uuid.UUID, payload: ClaimAnswer, workspace: Workspace, settings: SettingsDep
+) -> dict[str, Any]:
+    _require_editor(workspace, "removing a claim")
+    return await _answer_claim(message_id, payload, workspace, settings, remove=True)
 
 
 @router.post("/{message_id}/approve", summary="Record that a person will send this")

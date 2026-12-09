@@ -270,11 +270,52 @@ def test_the_module_constants_are_the_unknown_locale_patterns() -> None:
 # -------------------------------------------------------------- the verdicts
 
 
-def test_a_discount_is_blocked_because_nothing_here_holds_discounts() -> None:
+def test_a_discount_nobody_stated_is_put_to_the_merchant_not_blocked() -> None:
     findings = claim_check.verify([Claim("20% off", "discount")], evidence())
 
-    assert findings[0].severity is Severity.BLOCKER
-    assert "no discount data" in findings[0].detail
+    assert findings[0].severity is Severity.CONFIRM
+    assert findings[0].kind == "discount"
+    assert findings[0].summary.startswith("Please confirm")
+
+
+def test_the_merchants_figure_wins_even_in_another_language() -> None:
+    """A brief that says "40% off" backs "40 % rabatt": the figure is theirs."""
+    said = evidence()
+    said.add(claim_check.BRIEF, "Black Week: 40% off everything, ends Sunday")
+
+    assert claim_check.verify([Claim("40 % rabatt", "discount")], said) == []
+    assert claim_check.verify([Claim("ends Sunday", "deadline")], said) == []
+    # And a figure they did not state is still not theirs.
+    assert claim_check.verify([Claim("50% off", "discount")], said)[0].severity is Severity.CONFIRM
+
+
+def test_a_price_the_merchant_stated_passes_though_the_catalogue_lacks_it() -> None:
+    """The sale may start later; the catalogue does not show it yet."""
+    said = evidence()
+    said.add(claim_check.BRIEF, "Parka down to £299 from Friday")
+
+    assert claim_check.verify([Claim("£299", "price")], said) == []
+
+
+def test_a_real_markdown_in_the_catalogue_backs_a_discount() -> None:
+    marked = evidence()
+    marked.markdown_percents |= {30, 67}
+    marked.markdown_amounts.add("360.00")
+
+    assert claim_check.verify([Claim("30% off", "discount")], marked) == []
+    assert claim_check.verify([Claim("up to 60% off", "discount")], marked) == []
+    assert claim_check.verify([Claim("opptil 67 % rabatt", "discount")], marked) == []
+    # No product is reduced by 45 %, and "up to 80 %" overstates the largest.
+    assert claim_check.verify([Claim("45% off", "discount")], marked)
+    assert claim_check.verify([Claim("up to 80% off", "discount")], marked)
+
+
+def test_a_confirmed_claim_is_the_merchants_statement_from_then_on() -> None:
+    confirmed = evidence()
+    confirmed.add(claim_check.CONFIRMED, "20% off")
+    confirmed.confirmed.add(claim_check.normalise("20% off"))
+
+    assert claim_check.verify([Claim("20% off", "discount")], confirmed) == []
 
 
 def test_a_price_in_the_catalogue_passes_silently() -> None:
@@ -308,12 +349,12 @@ def test_a_specification_nothing_states_is_blocked() -> None:
     assert findings[0].quote == "40,000mm hydrostatic head"
 
 
-def test_a_product_that_does_not_exist_is_blocked() -> None:
+def test_a_product_that_is_not_in_the_catalogue_is_put_to_the_merchant() -> None:
     findings = claim_check.verify(
         [Claim("the Summit Parka is back", "product", subject="Summit Parka")], evidence()
     )
 
-    assert findings[0].severity is Severity.BLOCKER
+    assert findings[0].severity is Severity.CONFIRM
     assert findings[0].quote == "Summit Parka"
 
 
@@ -366,11 +407,11 @@ def test_a_brand_statement_the_about_page_makes_passes() -> None:
     assert claim_check.verify([Claim("family run", "brand")], sourced) == []
 
 
-def test_free_shipping_is_blocked_when_no_page_promises_it() -> None:
+def test_free_shipping_nobody_promised_is_put_to_the_merchant() -> None:
     """A promise to a customer is the merchant's to make, not the agent's."""
     findings = claim_check.verify([Claim("Free delivery", "shipping")], evidence())
 
-    assert findings[0].severity is Severity.BLOCKER
+    assert findings[0].severity is Severity.CONFIRM
 
 
 def test_free_shipping_passes_when_a_page_promises_it() -> None:
@@ -659,9 +700,10 @@ def test_a_deliberately_hallucinated_claim_is_blocked() -> None:
     """Phase 1.9's exit criterion, run end to end over the pure path.
 
     The email invents three things at once, each of a different kind: a
-    discount nothing holds, a deadline nothing holds, and a price that is not
-    in the catalogue. All three must block, and the verdict must be one a
-    person is not allowed to approve.
+    discount nobody stated, a deadline nobody stated, and a price that is not
+    in the catalogue. The price contradicts the catalogue and blocks; the rest
+    are put to the merchant. Either way the verdict must be one a person is
+    not allowed to approve as it stands.
     """
     hallucinated = "Take 30% off the Ridgeline Parka — now £199, ends Sunday. Only 2 left in stock."
     claims = claim_check.claims_by_shape(hallucinated)
@@ -672,11 +714,25 @@ def test_a_deliberately_hallucinated_claim_is_blocked() -> None:
     assert "£199" in kinds
     assert any("Sunday" in quote for quote in kinds)
     assert any("2 left" in quote for quote in kinds)
-    assert all(finding.severity is Severity.BLOCKER for finding in findings)
+    by_quote = {finding.quote: finding.severity for finding in findings}
+    assert by_quote["£199"] is Severity.BLOCKER
+    assert by_quote["30% off"] is Severity.CONFIRM
 
     verdict = _verdict(findings, confidence=claim_check.score(findings))
     assert verdict is Verdict.BLOCKED
     assert verdict not in (Verdict.CLEAN, Verdict.REVIEW), "must not be approvable"
+
+    # With the contradiction gone, what is left is a question, not a refusal.
+    asked = [f for f in findings if f.severity is not Severity.BLOCKER]
+    assert _verdict(asked, confidence=claim_check.score(asked)) is Verdict.CONFIRM
+
+
+def test_striking_a_claim_takes_its_whole_sentence() -> None:
+    from sendox_api.services.validation import strike
+
+    text = "New colours are here. Everything is 40% off until Sunday. See the range."
+    assert strike(text, "40% off") == "New colours are here. See the range."
+    assert strike(text, "not in it") == text
 
 
 def test_the_same_email_written_honestly_is_not_blocked() -> None:

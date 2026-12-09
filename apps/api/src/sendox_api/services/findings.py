@@ -30,12 +30,19 @@ from typing import Any
 
 class Severity(enum.StrEnum):
     BLOCKER = "blocker"
+    # "Please confirm": the email says something nobody gave us — not the
+    # merchant, not the catalogue, not the site. It is not known to be wrong,
+    # and the merchant is the one person who knows, so it is put to them as a
+    # question with two answers: it is true (and becomes their statement), or
+    # take it out. It used to be a blocker, which treated "we cannot tell" as
+    # "this is false" and stopped nine emails of eleven.
+    CONFIRM = "confirm"
     WARNING = "warning"
     NOTE = "note"
 
 
 # For sorting: a person reads the top of a list.
-ORDER = {Severity.BLOCKER: 0, Severity.WARNING: 1, Severity.NOTE: 2}
+ORDER = {Severity.BLOCKER: 0, Severity.CONFIRM: 1, Severity.WARNING: 2, Severity.NOTE: 3}
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +60,8 @@ class Finding:
     quote: str = ""
     # Where in the message: "subject", "body.proof", "cta.label".
     where: str = ""
+    # For a claim: what kind of claim it was — discount, deadline, price.
+    kind: str = ""
 
     def as_log(self) -> dict[str, Any]:
         return {
@@ -62,6 +71,7 @@ class Finding:
             "detail": self.detail,
             "quote": self.quote,
             "where": self.where,
+            "kind": self.kind,
         }
 
 
@@ -78,3 +88,8 @@ def sorted_findings(findings: list[Finding]) -> list[Finding]:
 
 def blocked(findings: list[Finding]) -> bool:
     return any(finding.severity is Severity.BLOCKER for finding in findings)
+
+
+def to_confirm(findings: list[Finding]) -> list[Finding]:
+    """The claims waiting on the merchant's word."""
+    return [finding for finding in findings if finding.severity is Severity.CONFIRM]
