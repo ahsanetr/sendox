@@ -48,6 +48,7 @@ from sendox_api.models import (
 from sendox_api.services import (
     brand_context,
     brand_resolver,
+    figure_guard,
     generation,
     personalisation,
     product_lookup,
@@ -244,11 +245,14 @@ async def write(
     retrieved = await retrieval.retrieve(settings, tenant_id, query)
 
     tenant = session.get(Tenant, tenant_id)
+    # The same evidence the claim checker will read this draft against, so a
+    # figure with no source is refused here rather than questioned there.
+    guard = figure_guard.Guard(session, tenant_id, brief.goal)
     assembled = prompt_assembly.assemble(
         prompts.get("email.copy"),
         brand_context=brand_context.as_prompt_block(context.brand),
         retrieved=retrieved,
-        brief=brief.as_prompt_block(),
+        brief=brief.as_prompt_block() + "\n\n" + guard.rule(),
         product_context=product_block(context),
         audience_context=audience_block(session),
         tokens=personalisation.as_prompt_block(),
@@ -266,7 +270,14 @@ async def write(
     )
 
     parsed = parse_response(text)
+    removed = _without_unsourced_figures(parsed, guard)
     warnings = check(parsed, known=known_sources(session))
+    if removed:
+        warnings.append(
+            f"Left out {len(removed)} figure(s) the draft stated with no source: "
+            + "; ".join(removed[:4])
+        )
+        log.info("copywriter.figures_removed", tenant=str(tenant_id), removed=removed[:8])
 
     message = Message(
         tenant_id=tenant_id,
@@ -299,6 +310,32 @@ async def write(
         warnings=len(warnings),
     )
     return message
+
+
+def _without_unsourced_figures(parsed: dict[str, Any], guard: figure_guard.Guard) -> list[str]:
+    """Take sentences stating an unsourced figure out of a parsed draft.
+
+    A subject line is one sentence, so one with such a figure is dropped —
+    unless every variant has one, in which case they are kept and the checker
+    asks the merchant: an email with no subject is not an improvement.
+    """
+    removed: list[str] = []
+    subjects = [str(s) for s in parsed.get("subject_variants") or []]
+    honest = [s for s in subjects if not guard.unsourced(s)]
+    if honest and len(honest) < len(subjects):
+        removed += [q for s in subjects for q in guard.unsourced(s)]
+        parsed["subject_variants"] = honest
+    cleaned, found = guard.clean(str(parsed.get("preheader") or ""))
+    if found:
+        parsed["preheader"], removed = cleaned, removed + found
+    body = parsed.get("body")
+    if isinstance(body, dict):
+        for part, value in list(body.items()):
+            if isinstance(value, str):
+                cleaned, found = guard.clean(value)
+                if found:
+                    body[part], removed = cleaned, removed + found
+    return list(dict.fromkeys(removed))
 
 
 def parse_response(text: str) -> dict[str, Any]:

@@ -920,3 +920,43 @@ def test_an_empty_catalogue_does_not_support_everything_being_reduced() -> None:
     )
 
     assert [f.severity for f in findings] == [Severity.BLOCKER]
+
+
+# ------------------------------------------- real prices that were blocked
+
+
+def test_a_sentence_carrying_true_prices_is_judged_by_its_figures() -> None:
+    """The model layer hands over sentences; every digit run together is no price."""
+    shop = evidence(prices={"107.40", "259.00"})
+    shop.markdown_percents.add(59)
+    sentence = "Luxe Sateen Duvet Cover - Last Call: 107.40 USD (was 259.00, 59% off)."
+
+    assert claim_check.verify([Claim(sentence, "price")], shop) == []
+    # And a sentence with a price that is not theirs is still blocked for it.
+    wrong = claim_check.verify([Claim("Luxe Sateen: 99.00 USD (59% off).", "price")], shop)
+    assert wrong and wrong[0].severity is Severity.BLOCKER
+
+
+def test_from_is_true_of_the_product_it_is_said_about() -> None:
+    """A gift set that starts at 1 244 does, whatever a towel costs."""
+    shop = evidence(prices={"798.00", "1244.00"})
+    shop.cheapest = 798.0
+    shop.product_lowest |= {"798.00", "1244.00"}
+
+    assert claim_check.verify([Claim("fra 1.244 kr", "from_price")], shop) == []
+    assert claim_check.verify([Claim("fra 798 kr", "from_price")], shop) == []
+    # No product starts at 999.
+    assert claim_check.verify([Claim("fra 999 kr", "from_price")], shop)
+
+
+def test_a_point_that_groups_thousands_is_not_a_decimal_point() -> None:
+    """Norway writes 1.244 kr. Read as 1.244, no catalogue price ever matched."""
+    shop = evidence(prices={"1244.00", "2363.00", "19.90"})
+
+    assert claim_check.verify([Claim("1.244 kr", "price")], shop) == []
+    assert claim_check.verify([Claim("2.363 kr", "price")], shop) == []
+    assert claim_check.verify([Claim("1 244 kr", "price")], shop) == []
+    assert claim_check.verify([Claim("1,244 kr", "price")], shop) == []
+    # A real decimal is still a decimal.
+    assert claim_check.verify([Claim("19.90 kr", "price")], shop) == []
+    assert claim_check.verify([Claim("19,90 kr", "price")], shop) == []

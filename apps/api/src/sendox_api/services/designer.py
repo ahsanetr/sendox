@@ -1123,7 +1123,14 @@ async def review_render(
     pool = context.images.rows
     spec = EmailSpec.model_validate(row.spec) if row.spec else None
     html = row.html
-    best: tuple[int, str, str, str] | None = None
+    built_as = row.html
+    # The design goes with the email it produced. Only the markup was kept
+    # with the best round, so when round one won, the stored design was round
+    # three's: the email on screen and the spec beside it were two emails.
+    best: tuple[int, str, str, str, dict[str, Any] | None] | None = None
+
+    def design_now() -> dict[str, Any] | None:
+        return spec.model_dump(mode="json") if spec is not None else None
 
     for attempt in range(1, review.MAX_ROUNDS + 1):
         this_round = await look_once(
@@ -1141,7 +1148,7 @@ async def review_render(
         )
         rounds.append(this_round)
         if best is None or this_round.total > best[0]:
-            best = (this_round.total, html, row.mjml, row.text)
+            best = (this_round.total, html, row.mjml, row.text, design_now())
 
         if this_round.passed or not this_round.scores or attempt == review.MAX_ROUNDS:
             break
@@ -1158,7 +1165,7 @@ async def review_render(
                         rebuilt.mjml,
                         block_renderer.plain_text(spec, kit),
                     )
-                    best = (this_round.total, html, row.mjml, row.text)
+                    best = (this_round.total, html, row.mjml, row.text, design_now())
 
         notes = review.notes_for_next_round(this_round.findings)
         if not notes:
@@ -1208,11 +1215,26 @@ async def review_render(
         row.reason = composition.plan.idea
 
     if best is not None:
-        _, row.html, row.mjml, row.text = best
+        _, row.html, row.mjml, row.text, kept = best
         row.html_bytes = len(row.html.encode())
-    if spec is not None:
+        if kept is not None:
+            row.spec = kept
+    elif spec is not None:
         row.spec = spec.model_dump(mode="json")
     session.flush()
+
+    # The claim check ran on the email as it was first built. If looking at
+    # it changed it — a redesign, a repair — that check is about an email
+    # nobody will receive, and the one that will be sent has not been read
+    # at all. Checked again, on what was kept.
+    if row.html != built_as:
+        from sendox_api.services import validation
+
+        checked = await validation.validate(
+            settings, session, tenant_id, message, requested_by=requested_by
+        )
+        row.validation_id = checked.id
+        session.flush()
 
     _store_rounds(settings, session, tenant_id, row, rounds)
     log.info(

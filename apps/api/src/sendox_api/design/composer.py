@@ -53,7 +53,14 @@ from sendox_api.design.plan import DesignPlan, TooClose, TooFewReferences
 from sendox_api.design.references import REFERENCES
 from sendox_api.design.spec import EmailSpec, Section
 from sendox_api.models import PromptLog
-from sendox_api.services import assets, generation, prompt_assembly, prompts, retrieval
+from sendox_api.services import (
+    assets,
+    figure_guard,
+    generation,
+    prompt_assembly,
+    prompts,
+    retrieval,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -791,6 +798,35 @@ def _resolve_image(source: str, images: dict[str, str]) -> str:
     return ""
 
 
+def _unsourced_in(filled: dict[str, str | list[str]], guard: figure_guard.Guard) -> list[str]:
+    found: list[str] = []
+    for value in filled.values():
+        for text in value if isinstance(value, list) else [value]:
+            found += guard.unsourced(str(text))
+    return list(dict.fromkeys(found))
+
+
+def _scrubbed(
+    filled: dict[str, str | list[str]], guard: figure_guard.Guard
+) -> tuple[dict[str, str | list[str]], list[str]]:
+    """Every slot, without the sentences that state an unsourced figure."""
+    out: dict[str, str | list[str]] = {}
+    removed: list[str] = []
+    for key, value in filled.items():
+        if isinstance(value, list):
+            kept: list[str] = []
+            for item in value:
+                cleaned, found = guard.clean(str(item))
+                kept.append(cleaned)
+                removed += found
+            out[key] = kept
+        else:
+            cleaned, found = guard.clean(str(value))
+            out[key] = cleaned
+            removed += found
+    return out, list(dict.fromkeys(removed))
+
+
 def _product_capacity(field: Any) -> int | None:
     """How many products a field holds, or None if it is not a product field."""
     from sendox_api.design.spec import ProductRef
@@ -1033,6 +1069,8 @@ async def compose(
     # here is what was wrong, try again knowing it — and separate loops for
     # each one multiply into minutes of model time for no extra correction.
     rejected: list[str] = []
+    guard = figure_guard.Guard(session, tenant_id, request)
+    figures_refused = figures_removed = 0
     # A critic looked at the last attempt and said what was wrong with it.
     # It enters the same channel as a rejected plan, because it is the same
     # kind of information — here is what was wrong, design it again knowing
@@ -1099,10 +1137,28 @@ async def compose(
             brief,
             design_plan,
             brand_context=brand_context,
-            product_context=product_context,
+            product_context=product_context + "\n\n" + guard.rule(),
             requested_by=requested_by,
             correction=correction,
         )
+        # No source means no number. Asked again once, by name; whatever is
+        # still there after that has its sentence removed. See `figure_guard`.
+        invented = _unsourced_in(filled, guard)
+        if invented:
+            log.info("composer.figures_refused", tenant=str(tenant_id), figures=invented[:8])
+            filled = await fill(
+                settings,
+                session,
+                tenant_id,
+                brief,
+                design_plan,
+                brand_context=brand_context,
+                product_context=product_context + "\n\n" + guard.rule(),
+                requested_by=requested_by,
+                correction=figure_guard.correction(invented),
+            )
+            filled, removed = _scrubbed(filled, guard)
+            figures_refused, figures_removed = len(invented), len(removed)
 
         try:
             spec = to_spec(
@@ -1146,6 +1202,8 @@ async def compose(
         attempts=attempts,
         closest=closest,
         similarity=score,
+        figures_refused=figures_refused,
+        figures_removed=figures_removed,
     )
     return Composition(
         brief=brief,

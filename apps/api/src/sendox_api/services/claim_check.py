@@ -508,6 +508,10 @@ class Evidence:
     colour_counts: set[int] = field(default_factory=set)
     product_counts: set[int] = field(default_factory=set)
     cheapest: float | None = None
+    # Each product's own lowest price. "Gavesett, fra 1.244 kr" is a claim
+    # about the gift set, and it is true when the gift set starts there —
+    # whatever a towel costs.
+    product_lowest: set[str] = field(default_factory=set)
     # How many products are reduced, and how many there are. A claim that
     # *all* of something is on sale is true only when these agree.
     on_sale: int = 0
@@ -631,22 +635,29 @@ class Evidence:
         return self.colour_counts if kind == "colour" else self.product_counts
 
     def is_cheapest(self, amount: str) -> bool:
-        """Is this the lowest price in the catalogue? "From" says it is."""
+        """Is this where something starts? "From" says it is.
+
+        The lowest price in the catalogue, or the lowest price of one
+        product. The second reading was missing, so "the gift set, from
+        1 244 kr" was blocked for a shop whose towels cost 798 — a true
+        sentence about one product, refused for not being about all of them.
+        """
         value = _figure(amount)
-        if value is None or self.cheapest is None:
+        if value is None:
             return False
-        return abs(value - self.cheapest) < 0.005
+        if self.cheapest is not None and abs(value - self.cheapest) < 0.005:
+            return True
+        return f"{value:.2f}" in self.product_lowest
 
     def everything_reduced(self) -> bool:
         return self.stocked > 0 and self.on_sale == self.stocked
 
     def has_price(self, amount: str) -> bool:
-        digits = re.sub(r"[^\d.]", "", THOUSANDS.sub("", amount))
-        if not digits:
-            return False
-        try:
-            value = float(digits)
-        except ValueError:
+        # Read the way every other figure here is read, so that a market's
+        # thousands separator — a comma, a point, a space — is one habit
+        # understood in one place.
+        value = _figure(amount)
+        if value is None:
             return False
         return any(abs(value - known) < 0.005 for known in self._numeric_prices())
 
@@ -688,6 +699,12 @@ def _figure(text: str) -> float | None:
     if not match:
         return None
     raw = match.group(0)
+    # "1.244 kr" is one thousand two hundred and forty-four: a point followed
+    # by exactly three digits, every time, groups thousands. No price has
+    # three decimal places, and reading this as 1.244 blocked five true
+    # Norwegian prices as figures the catalogue had never heard of.
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw):
+        raw = raw.replace(".", "")
     # Whichever separator comes last is the decimal one, if either does.
     if "," in raw and "." in raw:
         raw = raw.replace(",", "") if raw.rindex(".") > raw.rindex(",") else raw.replace(".", "")
@@ -750,6 +767,19 @@ def gather(session: Session, brief: str = "", confirmed: Iterable[str] = ()) -> 
             evidence.on_sale += 1
         if product.family_key and product.family_variant:
             families.setdefault(product.family_key, set()).add(product.family_variant.lower())
+        variant_prices = [
+            float(v["price"])
+            for v in (product.variants or [])
+            if isinstance(v, dict) and isinstance(v.get("price"), (int, float))
+        ]
+        for value in variant_prices:
+            # A size or a colour that costs more is still a price of theirs.
+            evidence.prices.add(f"{value:.2f}")
+        lowest = min(
+            [*variant_prices, *([product.price] if product.price is not None else [])], default=None
+        )
+        if lowest is not None:
+            evidence.product_lowest.add(f"{lowest:.2f}")
         was = product.compare_at_price
         if product.price is not None and was and was > product.price:
             # What it used to cost is a price the email may quote (struck
@@ -1117,6 +1147,18 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
 
     if claim.kind == "price" and numbers_in(claim.text):
         if evidence.has_price(claim.text):
+            return None
+        # The model layer hands over whole sentences: "Luxe Sateen: 107.40
+        # USD (was 259.00, 59% off)." Read as one amount that is every digit
+        # in the sentence run together, which is a price nobody has — so six
+        # true prices were blocked. A sentence is judged by the figures in
+        # it, each by its own kind.
+        parts = [part for part in claims_by_shape(claim.text) if part.text != claim.text]
+        if parts:
+            for part in parts:
+                finding = _verify_one(part, evidence)
+                if finding is not None:
+                    return finding
             return None
         return Finding(
             check="claim",
