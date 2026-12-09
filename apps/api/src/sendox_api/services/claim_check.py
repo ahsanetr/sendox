@@ -115,6 +115,9 @@ _GROUP = r"[ \u00a0\u202f.,]"
 # Space within a line. `\s` would let a pattern run from one band of an email
 # into the next.
 _GAP = r"[^\S\n]+"
+# A percentage standing alone. One hundred is what a thing is made of, never
+# what is taken off it.
+_BARE_PERCENT = r"(?<![\d.,])(?!100\s?%)\d+\s?%"
 AMOUNT = rf"\d{{1,3}}(?:{_GROUP}\d{{3}})+(?:[.,]\d{{1,2}})?|\d+(?:[.,]\d{{1,2}})?"
 
 
@@ -228,9 +231,14 @@ def patterns_for(found: locale.Locale | None = None) -> Patterns:
         # inside "everyday", two bands away from the word it was paired with.
         # "20% off everything" is still one: the ending is allowed for, by
         # name, rather than by letting any word that starts "every" count.
+        #
+        # Nor a comma, and a bare "100 %" is never a reduction: "100 %
+        # bambusviskose, strikk rundt hele" is what a sheet is made of and
+        # where its elastic runs, and it blocked a launch email as a sale on
+        # everything.
         scope=re.compile(
-            rf"\b(?:(?:{_any(vocab.scope)})\b(?:{_GAP}[^\s.!?]+){{0,5}}?{_GAP}(?:{discount}|{_any(vocab.sale)}|\d+\s?%)"
-            rf"|(?:{discount}|{_any(vocab.sale)}|\d+\s?%)(?:{_GAP}[^\s.!?]+){{0,5}}?{_GAP}(?:{_any(vocab.scope)})(?:thing|one)?\b)",
+            rf"\b(?:(?:{_any(vocab.scope)})\b(?:{_GAP}[^\s.!?,;:]+){{0,5}}?{_GAP}(?:{discount}|{_any(vocab.sale)}|{_BARE_PERCENT})"
+            rf"|(?:{discount}|{_any(vocab.sale)}|{_BARE_PERCENT})(?:{_GAP}[^\s.!?,;:]+){{0,5}}?{_GAP}(?:{_any(vocab.scope)})(?:thing|one)?\b)",
             re.IGNORECASE,
         ),
     )

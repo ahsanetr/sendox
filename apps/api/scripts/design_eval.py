@@ -316,7 +316,9 @@ async def _generate(
             # the designer, so calling the designer alone would skip it.
             checked = await asyncio.wait_for(
                 validation.validate(settings, session, tenant, row),
-                timeout=VALIDATION_SECONDS,
+                # A batch answers in minutes, not seconds, and the bound is
+                # there to catch something that has stopped answering.
+                timeout=VALIDATION_SECONDS * (15 if settings.llm_batch else 1),
             )
             render.validation_id = checked.id
             session.commit()

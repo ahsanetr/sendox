@@ -15,7 +15,7 @@
   "",
   "Routine: update this after every checkpoint or merged feature."
  ],
- "updated": "2026-12-09",
+ "updated": "2026-12-10",
  "states": {
   "done": "built and covered by tests",
   "partial": "something real runs, but the module is not finished",
@@ -343,6 +343,10 @@
   ]
  },
  "changelog": [
+  {
+   "date": "2026-12-10",
+   "note": "A reply from the model is paid for once. Replies are kept by the hash of the model and the whole prompt and replayed in tests, evaluations and a demo mode, while a studio build or a rebuild always asks afresh; the brand context, block library and references are sent as a cached prefix; evaluations go through the batch API at half price; and every report now prints the cost of each email. Eight evaluation emails cost $3.00, between $0.24 and $0.48 each, against about $0.80 before. An offer the merchant states in the brief is the offer: subject lines, preheader and copy use it rather than a larger figure found in the catalogue. What the design lists is what is built: a product grid is made from the products chosen, a section with nothing to show for the brand is left out of both the email and the summary, and a test holds that every designed section draws. The footer carries the brand's name and a band that suits its logo, a button beside a photograph is fitted to one line, the review applies the repairs that are safe on an email that passes, capital-letter checks leave certification names alone, and a claim about everything being reduced is no longer read out of two separate lines or out of what a fabric is made of. A read timeout or an unreadable reply is retried once."
+  },
   {
    "date": "2026-12-09",
    "note": "A build is shown when it exists. The job used to hold a finished email until its checks were done; it now finishes with the email, and the checks and the design review update the same draft in place. A section that will not assemble is mended or left out instead of sending the whole design back, the review looks twice rather than three times, and the brief is read once. Time to a first view on the nine evaluation emails: median 141s to 108s, ninetieth percentile 226s to 158s. A hero whose words cannot be read over its photograph now sets them beneath it, which took the lowest-scoring email from 9 to 14 of 16; the nine average 14.0. Nothing unfinished can be stored any more: a bracketed placeholder, a token with no fallback or a writer's note is removed before a draft exists, and blocks approval on older drafts. The claim check was tried on a smaller model and kept on the current one: it agreed on 13 of 20 emails where 19 were required."

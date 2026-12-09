@@ -1035,3 +1035,14 @@ def test_the_brands_own_capitals_are_its_name_not_its_volume() -> None:
     assert spam_check.check("The AURA collection from NORDLYS.", brand_copy=copy) == []
     # A word the brand never capitalises is still shouting.
     assert spam_check.check("The AURA collection is HERE.", brand_copy=copy) != []
+
+
+def test_what_a_thing_is_made_of_is_not_a_sale_on_everything() -> None:
+    for line in (
+        "100 % bambusviskose, strikk rundt hele",
+        "100% cotton all the way through",
+        "30 % bomull, myk hele natten",
+    ):
+        kinds = [c.kind for c in claim_check.claims_by_shape(line)]
+        assert "scope" not in kinds, line
+    assert "scope" in [c.kind for c in claim_check.claims_by_shape("30 % på alle putetrekk")]
