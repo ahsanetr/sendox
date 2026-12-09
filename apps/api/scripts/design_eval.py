@@ -394,6 +394,7 @@ async def run_all(
     *,
     out: str = "",
     review_here: bool = False,
+    everything: bool = False,
 ) -> None:
     if again:
         # The same brands and the same briefs with their outcomes cleared:
@@ -401,9 +402,12 @@ async def run_all(
         stored = load()
         runs = [
             Run(brand=run.brand, tenant=run.tenant, brief_type=run.brief_type, brief=run.brief)
-            for run in not_clean(stored)
+            for run in (stored if everything else not_clean(stored))
         ]
-        print(f"re-running {len(runs)} of {len(stored)} that were not clean")
+        print(
+            f"re-running {len(runs)} of {len(stored)}"
+            + ("" if everything else " that were not clean")
+        )
     else:
         runs = plan(settings)
     if limit:
@@ -674,6 +678,11 @@ def main() -> None:
         default="runs.json",
         help="which results file to read for report and pairwise",
     )
+    parser.add_argument(
+        "--everything",
+        action="store_true",
+        help="with --again: every stored run, the same brands and briefs, not only the unclean",
+    )
     parser.add_argument("--out", default="", help="results file to write for run")
     parser.add_argument(
         "--review-here",
@@ -694,6 +703,7 @@ def main() -> None:
                 again=args.again,
                 out=args.out,
                 review_here=args.review_here,
+                everything=args.everything,
             )
         )
     elif args.action == "pairwise":

@@ -55,7 +55,13 @@ from sendox_api.models import (
     Tenant,
     TrackedLink,
 )
-from sendox_api.services import designer, rate_limit, sending_domains, tracking
+from sendox_api.services import (
+    designer,
+    image_hosting,
+    rate_limit,
+    sending_domains,
+    tracking,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -243,6 +249,14 @@ def plan(
 
     emails = [c.email for c in contacts if c.email]
     allowed, note = _sendable(settings, emails)
+
+    # Every guard has passed, so this email is about to be somebody's inbox.
+    # From here it carries our copy of each picture rather than the address
+    # of the merchant's: see `image_hosting`.
+    try:
+        image_hosting.host(settings, tenant_id, render)
+    except image_hosting.CannotHost as exc:
+        raise CannotSend(str(exc)) from exc
 
     run = SendRun(
         tenant_id=tenant_id,
