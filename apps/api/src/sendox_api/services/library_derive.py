@@ -169,12 +169,62 @@ def blocks_for_import() -> str:
     return "\n".join(lines)
 
 
-# Fields typed `str` whose real domain is a CSS length. MJML validates them
-# strictly and rejects the whole document for one bad value, which is how a
-# perfectly good spec came back `does_not_render`: the model wrote
-# `height: "medium"` and `mj-hero` wanted `"420px"`.
-LENGTH_FIELDS = ("height", "width")
+# Fields whose Python type says `str` and whose real domain is narrower.
+#
+# Found by reading every interpolation in `blocks.py` rather than by guessing:
+# of everything a spec carries, exactly two reach an MJML *attribute*, where a
+# wrong value is not a cosmetic problem but a 422 that loses the whole
+# document. Everything else interpolated there comes from the brand kit or
+# from our own logic, and every other spec field is text content, where any
+# string is a legal string.
+#
+#   height   -> `height` and `background-height` on mj-hero: a CSS length.
+#   backdrop -> `background-color` on mj-hero: a colour.
+#
+# URLs are here for a different reason. A bad one compiles perfectly and
+# renders a broken image, which is worse than a 422 because nothing reports
+# it — the reference just quietly has a hole in it.
+#
+# This table is the whole class, in one place, rather than one field per
+# round of fixes: `height` cost a round, and `backdrop` was one hero away
+# from costing the next.
 LENGTH = re.compile(r"^\d+(?:\.\d+)?(px|%)$")
+COLOUR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+LINK = re.compile(r"^(?:https?://|/|cid:)")
+
+DOMAINS: dict[str, str] = {
+    "height": "length",
+    "width": "length",
+    "backdrop": "colour",
+    "background": "colour",
+    "color": "colour",
+    "colour": "colour",
+    "image_url": "url",
+    "url": "url",
+}
+
+DOMAIN_WORDS = {
+    "length": 'a CSS length like "420px" — never a word like "medium"',
+    "colour": 'a hex colour like "#1A1A1A" — never a name like "dark navy"',
+    "url": "one of the URLs listed above, exactly as written, or an empty string",
+}
+
+
+def _max_length(info: Any) -> int | None:
+    """The `max_length` a field declares, if it declares one."""
+    for item in getattr(info, "metadata", ()) or ():
+        found = getattr(item, "max_length", None)
+        if isinstance(found, int):
+            return found
+    return None
+
+
+def _domain_ok(domain: str, value: str) -> bool:
+    if domain == "length":
+        return bool(LENGTH.match(value))
+    if domain == "colour":
+        return bool(COLOUR.match(value))
+    return value == "" or bool(LINK.match(value))
 
 
 def _shape(annotation: Any, named: str = "") -> str:
@@ -210,8 +260,8 @@ def _shape(annotation: Any, named: str = "") -> str:
             f"{named}: {_shape(info.annotation)}" for named, info in annotation.model_fields.items()
         )
         return "{" + inner + "}"
-    if named in LENGTH_FIELDS and annotation is str:
-        return 'a CSS length like "420px" — never a word like "medium"'
+    if named in DOMAINS and annotation in (str, str | None):
+        return DOMAIN_WORDS[DOMAINS[named]]
     if annotation is bool:
         return "true or false"
     if annotation in (int, float):
@@ -290,11 +340,33 @@ def coerce_sections(spec: dict[str, Any]) -> dict[str, Any]:
 
             if typing.get_origin(annotation) is typing.Literal and value not in args:
                 continue
-            if named in LENGTH_FIELDS and isinstance(value, str) and not LENGTH.match(value):
-                # `height: "medium"` is a real intention the block cannot
-                # express. MJML rejects the whole document over it, so the
-                # default — a hero the right height — beats losing the email.
+            domain = DOMAINS.get(named)
+            if domain and isinstance(value, str) and not _domain_ok(domain, value):
+                # A real intention the block cannot express — `height:
+                # "medium"`, `backdrop: "dark navy"`, a URL from the brand's
+                # own CDN. MJML rejects the whole document over the first two
+                # and silently renders a hole for the third, so the block's
+                # own default beats any of them.
+                #
+                # Unless the field is required, where dropping it is the one
+                # thing worse than keeping it: `hero_overlay.image_url` has no
+                # default, so a dropped one fails validation with "field
+                # required" and the email is lost for the opposite reason. An
+                # empty string is a legal value there, and the renderer
+                # already drops a band with no picture rather than drawing a
+                # hole.
+                if info.is_required():
+                    out[named] = ""
                 continue
+
+            if isinstance(value, str):
+                longest = _max_length(info)
+                if longest is not None and len(value) > longest:
+                    # `product_grid_2.joiner` allows three characters. A model
+                    # writing a sentence there invalidates the whole email,
+                    # and a sentence cut to three characters is still closer
+                    # to the design than no email at all.
+                    value = value[:longest]
             if annotation is bool and isinstance(value, str):
                 value = value.strip().lower() in ("true", "yes", "1")
             if isinstance(value, str) and real:
@@ -313,6 +385,15 @@ def coerce_sections(spec: dict[str, Any]) -> dict[str, Any]:
                         } | {labels[0]: value}
             out[named] = value
         mended.append(out)
+
+    # An email longer than the spec allows is trimmed rather than refused. A
+    # long sale email genuinely runs past twenty bands, and twenty of them
+    # describe the design well enough to borrow from; nothing of it describes
+    # the design at all.
+    ceiling = _max_length(spec_module.EmailSpec.model_fields["sections"])
+    if ceiling is not None and len(mended) > ceiling:
+        log.info("library_derive.sections_trimmed", was=len(mended), now=ceiling)
+        mended = mended[:ceiling]
     return {**spec, "sections": mended}
 
 
@@ -500,6 +581,7 @@ async def compare(
     *,
     original: bytes,
     ours: bytes,
+    picture_only: bool = False,
 ) -> tuple[str, str]:
     """Did the description keep the structure? `(verdict, why)`."""
     assembled = prompt_assembly.assemble(
@@ -511,6 +593,17 @@ async def compare(
             "# What you are looking at\n\n"
             "The first photograph is the email as it was sent. The second is our "
             "render of the specification derived from it, in a stand-in brand kit."
+            + (
+                "\n\n**This one was imported as a picture, so there are no "
+                "photographs to render at all.** Every image band is empty and "
+                "every product shot is missing, and none of that is a difference "
+                "worth reporting — the first three comparisons reported it anyway "
+                "and said `different` about descriptions that had kept the whole "
+                "structure. Judge the order of the bands, what each band is for, "
+                "and where the emphasis sits. Nothing else."
+                if picture_only
+                else ""
+            )
         ),
     )
     text = await _ask(

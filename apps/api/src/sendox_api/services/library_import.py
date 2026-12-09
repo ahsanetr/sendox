@@ -527,7 +527,12 @@ async def _run(settings: Settings, session: Session, row: LibraryImport) -> None
         if rendered_html:
             ours = _photograph(settings, rendered_html, Path(work) / "ours")
             row.compare_verdict, row.compare_note = await library_derive.compare(
-                settings, session, row.id, original=original, ours=ours.wide
+                settings,
+                session,
+                row.id,
+                original=original,
+                ours=ours.wide,
+                picture_only=picture_only,
             )
             row.shot_ours_key = f"{SHOT_PREFIX}/{row.id.hex}-ours.png"
             asset_store.put(

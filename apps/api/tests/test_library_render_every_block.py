@@ -1,0 +1,172 @@
+"""Every block, filled the way a model fills it, compiled by the real MJML.
+
+Three rounds of the import batch were lost to one bug wearing three faces: a
+field whose Python type is `str` and whose real domain is narrower. First the
+nesting, then `button` as a string and `align: "center"`, then `height:
+"medium"` — and each round cost a vision call per file to discover the next
+one.
+
+This closes the class instead of the instance. It builds a spec containing
+**every block in the vocabulary**, fills each field with the kind of value a
+model actually produces when it is guessing, runs the repair, and compiles the
+result through the real MJML service under the same strict validation
+production uses. A block that cannot survive a plausible near-miss fails here,
+once, instead of in somebody's import queue a week later.
+
+If MJML is not running the test skips rather than failing: it is checking our
+specs against a compiler, and no compiler means no answer either way.
+"""
+
+from __future__ import annotations
+
+import typing
+from typing import Any
+
+import httpx
+import pytest
+from pydantic import BaseModel
+
+from sendox_api.config import Settings
+from sendox_api.design import renderer as block_renderer
+from sendox_api.design import spec as spec_module
+from sendox_api.design.spec import EmailSpec
+from sendox_api.services import library_derive as derive
+
+
+def _mjml_up(settings: Settings) -> bool:
+    try:
+        return httpx.get(f"{settings.mjml_url}/health", timeout=2).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def near_miss(named: str, annotation: Any) -> Any:
+    """What a model writes when it is describing an email it can see.
+
+    Not random rubbish — the specific wrong answers observed in production:
+    a button as its own label, a Literal outside its list, a boolean as a
+    word, a length as a size word, a colour by name, and an image described
+    rather than linked.
+    """
+    origin = typing.get_origin(annotation)
+    args = typing.get_args(annotation)
+
+    if origin is typing.Literal:
+        return "center"  # plausible, and in almost no block's list
+    if origin in (list, set, tuple):
+        inner = args[0] if args else str
+        if isinstance(inner, type) and issubclass(inner, BaseModel):
+            return [example_of(inner), example_of(inner)]
+        return ["one", "two"]
+    real = [arg for arg in args if arg is not type(None)]
+    if real and isinstance(real[0], type) and issubclass(real[0], BaseModel):
+        # A button given as the words printed on it.
+        return "SHOP NOW"
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return example_of(annotation)
+    if annotation is bool:
+        return "true"
+    if annotation in (int, float):
+        return "3"
+    domain = derive.DOMAINS.get(named)
+    if domain == "length":
+        return "medium"
+    if domain == "colour":
+        return "dark navy"
+    if domain == "url":
+        return "the hero photograph"
+    return "Some words a brand would write"
+
+
+def example_of(model: type[BaseModel]) -> dict[str, Any]:
+    """A nested object with its required fields filled."""
+    out: dict[str, Any] = {}
+    for named, info in model.model_fields.items():
+        if info.is_required():
+            out[named] = "x" if info.annotation is str else near_miss(named, info.annotation)
+    # A product reference carries the visible name the importer is told to put
+    # there, so a stand-in can be built from it.
+    if "product_id" in out:
+        out["product_id"] = "relaxed-fit-zip-hoodie"
+        out["meta"] = "Relaxed Fit Zip Hoodie"
+    if "heading" in out:
+        out["heading"] = "A group"
+    return out
+
+
+def a_section(block: str, model: type[BaseModel]) -> dict[str, Any]:
+    section: dict[str, Any] = {"block": block}
+    for named, info in model.model_fields.items():
+        if named == "block":
+            continue
+        section[named] = near_miss(named, info.annotation)
+    return section
+
+
+@pytest.mark.parametrize("block", sorted(spec_module.BY_BLOCK))
+def test_every_block_survives_a_model_style_near_miss(block: str) -> None:
+    """One block at a time, so a failure names the block."""
+    settings = Settings(env="test", log_level="WARNING")
+    if not _mjml_up(settings):
+        pytest.skip("MJML is not running, so there is nothing to compile against")
+
+    import asyncio
+
+    section = a_section(block, spec_module.BY_BLOCK[block])
+    mended = derive.coerce_sections({"title": "A subject", "sections": [section]})
+
+    spec = EmailSpec.model_validate(mended)
+    built = asyncio.run(
+        block_renderer.render(
+            settings,
+            spec,
+            derive.neutral_kit(),
+            _stand_ins(spec),
+        )
+    )
+
+    assert built.html, f"{block} did not compile: {'; '.join(built.errors or [])}"
+
+
+@pytest.mark.parametrize("half", [0, 1])
+def test_the_whole_vocabulary_compiles_as_real_emails(half: int) -> None:
+    """And together, because a document is more than its sections.
+
+    In two halves: there are twenty-one blocks and an `EmailSpec` allows
+    twenty sections, so "every block in one email" is a thing the schema
+    forbids rather than a thing worth asserting.
+    """
+    settings = Settings(env="test", log_level="WARNING")
+    if not _mjml_up(settings):
+        pytest.skip("MJML is not running, so there is nothing to compile against")
+
+    import asyncio
+
+    blocks = sorted(spec_module.BY_BLOCK.items())
+    chosen = blocks[half::2]
+    sections = [a_section(block, model) for block, model in chosen]
+    mended = derive.coerce_sections({"title": "Everything at once", "sections": sections})
+    spec = EmailSpec.model_validate(mended)
+
+    built = asyncio.run(
+        block_renderer.render(settings, spec, derive.neutral_kit(), _stand_ins(spec))
+    )
+
+    assert built.html, f"the vocabulary did not compile: {'; '.join(built.errors or [])}"
+
+
+def test_a_spec_with_too_many_sections_is_trimmed_not_refused() -> None:
+    """A long sale email runs past twenty bands. Twenty of them describe the
+    design well enough to borrow from; nothing of it describes it at all."""
+    sections = [{"block": "logo_header"} for _ in range(26)]
+
+    mended = derive.coerce_sections({"title": "A very long email", "sections": sections})
+
+    assert len(mended["sections"]) == 20
+    assert EmailSpec.model_validate(mended)
+
+
+def _stand_ins(spec: EmailSpec) -> dict[str, Any]:
+    from sendox_api.services.library_import import stand_ins
+
+    return stand_ins(spec)
