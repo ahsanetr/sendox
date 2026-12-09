@@ -299,11 +299,21 @@ def test_a_non_image_is_refused_by_type(client: TestClient) -> None:
 def test_a_reference_cannot_have_its_design_swapped_by_hand(client: TestClient) -> None:
     operator = register_and_verify(client, prefix="uploader")
     allowed = app_for(operator.email)
-    listed = allowed.get("/admin/templates", headers=operator.auth).json()["templates"]
-    reference = next(row for row in listed if row["kind"] == "reference")
-    refused = allowed.post(
-        f"/admin/templates/{reference['slug']}/image",
-        files={"file": ("x.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+    # Its own reference, not one it hopes the database already has: a seeded
+    # development database has several and a fresh one in CI has none.
+    slug = "test-reference-no-swap"
+    saved = allowed.put(
+        f"/admin/templates/{slug}",
+        json={"name": "Test reference", "goal": "Prove the guard", "kind": "reference"},
         headers=operator.auth,
     )
-    assert refused.status_code == 409
+    assert saved.status_code == 200, saved.text
+    try:
+        refused = allowed.post(
+            f"/admin/templates/{slug}/image",
+            files={"file": ("x.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+            headers=operator.auth,
+        )
+        assert refused.status_code == 409
+    finally:
+        allowed.delete(f"/admin/templates/{slug}", headers=operator.auth)
