@@ -5,8 +5,8 @@ The pipeline, and why it is shaped this way:
   **Brief.** What the email must achieve — goal, offer, urgency, audience,
   tone. Deliberately says nothing about shape. An archetype here is a
   description of a goal, never a layout, because naming a layout at this
-  point settles the design before anything has been looked at, and the rest
-  of the pipeline becomes theatre.
+  point settles the design before anything has been looked at. A reading
+  task, so it is given to the checking model rather than the creative one.
 
   **Inspiration.** Several references, re-ranked for difference from each
   other, each shown as its picture, its written anatomy, and — for the six
@@ -14,21 +14,24 @@ The pipeline, and why it is shaped this way:
   a model shown only structure learns structure, and the thing being asked
   for is taste.
 
-  **Design plan.** Ordered sections, each with a purpose in *this* email,
-  what it borrowed and from where, and the copy slots it needs. Stored, and
-  readable by a person, so "the agent designed this" is checkable.
+  **One creative pass.** The story first — what the email says, beat by
+  beat, each a different thing — then a section per beat, then the words.
+  One model, once. It used to be two passes, a designer declaring slots and
+  a writer filling them, on the theory that one model doing both bends copy
+  to a layout. What two passes produced instead was an email that said its
+  offer in the hero, again in a recap, and again in the close: the designer
+  could not see the words and the writer could not see the email. The plan
+  is stored, and readable by a person, so "the agent designed this" is
+  checkable.
 
-  **Copy.** A second pass fills the slots the design declared. One model
-  doing both bends copy to fit a layout, or a layout to fit a sentence, and
-  usually both.
+  **Checks on what came back.** The sequence of blocks is compared against
+  every reference (past three quarters similar it is a reference with
+  different words in it). Figures nobody can source are removed. The story
+  is read off the assembled email for a section repeating an earlier one.
 
-  **Anti-copy check.** The sequence of block types is compared against every
-  reference. Past three quarters similar it goes back with the reason, because
-  at that point the email is a reference with different words in it.
-
-  **EmailSpec.** Assembled from plan plus copy, validated by the same
-  discriminated union everything else renders through, and retried against the
-  validation error when the model gets a prop wrong.
+  **EmailSpec.** Assembled from the plan, validated by the same
+  discriminated union everything else renders through, one band at a time,
+  so a band that cannot be built costs that band and not the email.
 """
 
 from __future__ import annotations
@@ -46,13 +49,13 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from sendox_api.config import Settings
-from sendox_api.design import blocks, renderer
+from sendox_api.design import blocks, renderer, story
 from sendox_api.design import plan as plan_module
 from sendox_api.design.inspiration import Candidate, Inspiration, gather
 from sendox_api.design.kit import BrandKit
 from sendox_api.design.plan import DesignPlan, TooClose, TooFewReferences
 from sendox_api.design.references import REFERENCES
-from sendox_api.design.spec import EmailSpec, Section
+from sendox_api.design.spec import EmailSpec, Look, Section
 from sendox_api.models import PromptLog
 from sendox_api.services import (
     assets,
@@ -66,6 +69,8 @@ from sendox_api.services import (
 log = structlog.get_logger(__name__)
 
 AGENT = "design"
+# Reading the request is not creative work: it runs on the checking model.
+BRIEF_AGENT = "brief"
 
 # Attempts at the whole of design, write and assemble.
 #
@@ -285,7 +290,18 @@ def blocks_block() -> str:
         "by its name in the list of pictures, as `image_url`.",
         "",
         "`feature_tiles.titles` and `.details`, and `numbered_steps.titles`, are",
-        "writing: declare them as copy slots, one line per tile or step, in order.",
+        "writing: they go in `copy`, one line per tile or step, in order.",
+        "",
+        "`badge` is a few characters on every product photograph in a band —",
+        "the offer in the merchant's own figures, or a word like New. It is",
+        "writing too, and a figure in it must be one the merchant or the",
+        "catalogue states.",
+        "",
+        "A hero is drawn as one composed picture from the brand's own fonts,",
+        "colours and photograph. `hero_overlay.composition` chooses how:",
+        "`overlay` sets the words over the photograph, `split` sets them on a",
+        "band of the brand's colour above it, `framed` sets the photograph",
+        "inside a border of the brand's colour with the words beneath.",
         "",
     ]
     for name, model in sorted(spec_module.BY_BLOCK.items()):
@@ -500,43 +516,6 @@ def library_block(inspirations: list[Inspiration]) -> str:
     return "\n".join(lines)
 
 
-def _hard_limit(block: str, slot_name: str) -> str:
-    """The block field's actual ceiling, stated to the writer.
-
-    The word count is a guide; this is not. A code box holds thirty-two
-    characters, and copy that overruns does not get trimmed — it fails
-    validation and costs the whole email. The writer could not have known:
-    it was being shown an intent and a word count and nothing else.
-    """
-    from sendox_api.design import spec as spec_module
-
-    model = spec_module.BY_BLOCK.get(block)
-    if model is None:
-        return ""
-    field = model.model_fields.get(slot_name)
-    if field is None:
-        return ""
-    high = next((m.max_length for m in field.metadata if hasattr(m, "max_length")), None)
-    return f", hard limit {high} characters" if high else ""
-
-
-def plan_block(design: DesignPlan, correction: str = "") -> str:
-    """The plan, written for the copywriter, with a stable id per slot."""
-    lines = [f"Design idea: {design.idea}", ""]
-    for index, section in enumerate(design.sections, start=1):
-        lines.append(f"### s{index} — `{section.block}`")
-        lines.append(f"Purpose: {section.purpose}")
-        for slot in section.copy_slots:
-            limit = _hard_limit(section.block, slot.name)
-            lines.append(
-                f"- `s{index}.{slot.name}` ({slot.words} words or so{limit}): {slot.intent}"
-            )
-        lines.append("")
-    if correction:
-        lines += ["# Your previous copy was rejected", "", correction]
-    return "\n".join(lines)
-
-
 # ------------------------------------------------------------------- stages
 
 
@@ -563,7 +542,7 @@ async def analyse(
         settings,
         session,
         tenant_id,
-        agent=AGENT,
+        agent=BRIEF_AGENT,
         assembled=assembled,
         requested_by=requested_by,
         readable=parse_brief,
@@ -571,11 +550,11 @@ async def analyse(
     return parse_brief(text), row
 
 
-async def design(
+async def create(
     settings: Settings,
     session: Session,
     tenant_id: uuid.UUID,
-    brief: Brief,
+    brief_block: str,
     inspirations: list[Inspiration],
     *,
     brand_context: str,
@@ -584,21 +563,21 @@ async def design(
     correction: str = "",
     existing: PromptLog | None = None,
 ) -> tuple[DesignPlan, PromptLog]:
-    """Stage C, once. Raises if the reply is not a usable plan.
+    """The one creative pass: story, design and words. Raises if unreadable.
 
     `correction` is whatever went wrong last time, named. A retry that only
     says "try again" gets the same answer again.
     """
     assembled = prompt_assembly.assemble(
-        prompts.get("email.design"),
+        prompts.get("email.create"),
         brand_context=brand_context,
         retrieved=retrieval.RetrievalResult(query=""),
-        brief=brief.as_prompt_block(),
+        brief=brief_block,
         product_context=product_context,
         blocks=blocks_block(),
         library=library_block(inspirations),
         retry=correction,
-        schema=prompts.EMAIL_DESIGN_SCHEMA,
+        schema=prompts.EMAIL_CREATE_SCHEMA,
     )
     row, text = await generation.run(
         settings,
@@ -616,48 +595,51 @@ async def design(
         raise UnreadablePlan(row, exc) from exc
 
 
-async def fill(
-    settings: Settings,
-    session: Session,
-    tenant_id: uuid.UUID,
-    brief: Brief,
-    design_plan: DesignPlan,
-    *,
-    brand_context: str,
-    product_context: str,
-    requested_by: uuid.UUID | None = None,
-    correction: str = "",
-) -> dict[str, str | list[str]]:
-    """Stage D's first half. The writer fills the slots the design declared."""
-    assembled = prompt_assembly.assemble(
-        prompts.get("email.fill"),
-        brand_context=brand_context,
-        retrieved=retrieval.RetrievalResult(query=""),
-        brief=brief.as_prompt_block(),
-        product_context=product_context,
-        plan=plan_block(design_plan, correction),
-        schema=prompts.EMAIL_FILL_SCHEMA,
-    )
-    _, text = await generation.run(
-        settings,
-        session,
-        tenant_id,
-        agent=AGENT,
-        assembled=assembled,
-        requested_by=requested_by,
-        readable=only_json,
-    )
-    raw = only_json(text)
-    out: dict[str, str | list[str]] = {}
-    for key, value in raw.items():
-        if isinstance(value, str | int | float):
-            out[str(key)] = str(value)
-        elif isinstance(value, list):
-            # A slot for a list field — the three lines of a numbered band —
-            # comes back as a list. Flattening it to a string here would
-            # throw away the only structure the block needs.
-            out[str(key)] = [str(item) for item in value if str(item).strip()]
-    return out
+def look_of(design_plan: DesignPlan) -> Look:
+    """The plan's choices about the whole email, each one a step that exists.
+
+    Read one at a time, so `density: "tight"` costs that one choice and not
+    the other two.
+    """
+    chosen: dict[str, Any] = {}
+    for name in ("density", "type_scale", "tile_ratio"):
+        value = str((design_plan.look or {}).get(name) or "").strip().lower()
+        try:
+            Look.model_validate({name: value})
+        except ValidationError:
+            continue
+        chosen[name] = value
+    return Look(**chosen)
+
+
+def brief_block(
+    brief: Brief, request: str, guard: figure_guard.Guard, *, title: str = "", preview: str = ""
+) -> str:
+    """Everything the creative pass is told about this one email.
+
+    The merchant's sentence is given as they wrote it, after our reading of
+    it, and said to win: a reading is a summary, and the one thing a summary
+    must never do is replace the figure the merchant typed.
+    """
+    lines = [brief.as_prompt_block()]
+    if request.strip():
+        lines += [
+            "",
+            "The merchant's own words. Where they differ from anything else here, these win:",
+            f"> {request.strip()}",
+        ]
+    if title.strip() or preview.strip():
+        lines += [
+            "",
+            "This email is sent under a subject line and preheader that are already",
+            "written. Deliver on them; do not repeat them word for word:",
+        ]
+        if title.strip():
+            lines.append(f"- Subject: {title.strip()}")
+        if preview.strip():
+            lines.append(f"- Preheader: {preview.strip()}")
+    lines += ["", guard.rule()]
+    return "\n".join(lines)
 
 
 # ------------------------------------------------- plan plus copy to a spec
@@ -1194,32 +1176,39 @@ async def compose(
         thumbnail_dirs(settings),
     )
 
-    # One loop over the three things that can be wrong with a design: it is
-    # not a readable plan, it is a reference reproduced, or it does not
-    # assemble into a valid spec. All three are the same kind of problem —
-    # here is what was wrong, try again knowing it — and separate loops for
-    # each one multiply into minutes of model time for no extra correction.
+    # One loop over the things that can be wrong with what came back: it is
+    # not a readable plan, it is a reference reproduced, it states a figure
+    # nobody can source, it does not assemble, or it says the same thing
+    # twice. All are the same kind of problem — here is what was wrong, try
+    # again knowing it — and separate loops for each multiply into minutes of
+    # model time for no extra correction.
     rejected: list[str] = []
     guard = figure_guard.Guard(session, tenant_id, request)
+    told = brief_block(brief, request, guard, title=title, preview=preview)
     figures_refused = figures_removed = 0
     # A critic looked at the last attempt and said what was wrong with it.
     # It enters the same channel as a rejected plan, because it is the same
-    # kind of information — here is what was wrong, design it again knowing
-    # that — and the designer needs no new vocabulary to read it.
+    # kind of information.
     correction = critique
     design_plan: DesignPlan | None = None
     spec: EmailSpec | None = None
     existing: PromptLog | None = None
+    # An email that assembled but repeats itself is kept while it is written
+    # again: the second go is not guaranteed to assemble at all.
+    kept: tuple[DesignPlan, EmailSpec] | None = None
+    asked_about_figures = asked_about_story = False
     attempts = 0
 
     for attempt in range(1, MAX_ATTEMPTS + 1):
         attempts = attempt
+        last = attempt == MAX_ATTEMPTS
+        design_plan, spec = None, None
         try:
-            design_plan, existing = await design(
+            design_plan, existing = await create(
                 settings,
                 session,
                 tenant_id,
-                brief,
+                told,
                 inspirations,
                 brand_context=brand_context,
                 product_context=design_context,
@@ -1249,6 +1238,7 @@ async def compose(
                 similarity=exc.score,
                 attempt=attempt,
             )
+            design_plan = None
             continue
         except TooFewReferences as exc:
             rejected.append(str(exc))
@@ -1259,38 +1249,27 @@ async def compose(
                 used=exc.used,
                 attempt=attempt,
             )
+            design_plan = None
             continue
 
-        filled = await fill(
-            settings,
-            session,
-            tenant_id,
-            brief,
-            design_plan,
-            brand_context=brand_context,
-            product_context=product_context + "\n\n" + guard.rule(),
-            requested_by=requested_by,
-            correction=correction,
-        )
-        # No source means no number. Asked again once, by name; whatever is
-        # still there after that has its sentence removed. See `figure_guard`.
-        filled = figure_guard.restate_within(filled, guard)
+        # No source means no number. The merchant's own figure is put back
+        # where a catalogue figure replaced it; anything else unsourced is
+        # asked about once, by name, and after that its sentence is removed.
+        # See `figure_guard`.
+        filled = figure_guard.restate_within(design_plan.written, guard)
         invented = _unsourced_in(filled, guard)
-        if invented:
+        if invented and not asked_about_figures and not last:
+            asked_about_figures = True
+            figures_refused = len(invented)
+            rejected.append(f"unsourced figures: {', '.join(invented[:6])}")
+            correction = figure_guard.correction(invented)
             log.info("composer.figures_refused", tenant=str(tenant_id), figures=invented[:8])
-            filled = await fill(
-                settings,
-                session,
-                tenant_id,
-                brief,
-                design_plan,
-                brand_context=brand_context,
-                product_context=product_context + "\n\n" + guard.rule(),
-                requested_by=requested_by,
-                correction=figure_guard.correction(invented),
-            )
-            filled, removed = _scrubbed(figure_guard.restate_within(filled, guard), guard)
-            figures_refused, figures_removed = len(invented), len(removed)
+            design_plan = None
+            continue
+        if invented:
+            filled, removed = _scrubbed(filled, guard)
+            figures_removed = len(removed)
+        design_plan.rewrite(filled)
 
         try:
             built: list[int] = []
@@ -1305,11 +1284,11 @@ async def compose(
                 preview=(preview or brief.offer or brief.goal)[:200],
                 built=built,
             )
+            spec.look = look_of(design_plan)
             # The plan says what was built. A band left out above is left
             # out of the plan too, or the merchant is shown a design with
             # nine sections beside an email with seven.
             design_plan.sections = [design_plan.sections[i] for i in built]
-            break
         except (ValueError, ValidationError) as exc:
             rejected.append(f"did not assemble: {exc}")
             correction = (
@@ -1325,6 +1304,33 @@ async def compose(
                 attempt=attempt,
                 error=str(exc)[:200],
             )
+            design_plan, spec = None, None
+            continue
+
+        # The story, read off the email. A section that only restates is
+        # taken out here; anything else that repeats is written again, once.
+        again = story.repeats(spec)
+        gone = {repeat.index for repeat in again if repeat.block in story.RESTATEMENTS}
+        if gone:
+            log.info("composer.restatements_removed", blocks=[spec.sections[i].block for i in gone])
+            spec.sections = [s for i, s in enumerate(spec.sections) if i not in gone]
+            design_plan.sections = [s for i, s in enumerate(design_plan.sections) if i not in gone]
+            again = story.repeats(spec)
+        if again and not asked_about_story and not last:
+            asked_about_story = True
+            kept = (design_plan, spec)
+            rejected.append("repeats itself: " + "; ".join(r.as_note() for r in again[:4]))
+            correction = story.correction(again)
+            log.info(
+                "composer.story_repeats",
+                tenant=str(tenant_id),
+                repeats=[repeat.as_note() for repeat in again[:4]],
+            )
+            continue
+        break
+
+    if (design_plan is None or spec is None) and kept is not None:
+        design_plan, spec = kept
 
     if design_plan is None or spec is None:
         raise CannotCompose(

@@ -640,7 +640,7 @@ def _composed_warnings(result: Any, text: str) -> list[str]:
 
 
 def _catalogue_for_composer(
-    session: Session, tenant_id: uuid.UUID
+    session: Session, tenant_id: uuid.UUID, brief: str = ""
 ) -> tuple[dict[str, str], dict[str, Any]]:
     """Titles to ids for the design, and ids to products for the render.
 
@@ -651,7 +651,15 @@ def _catalogue_for_composer(
     Pictures are not here. They come from the asset pool, which holds every
     photograph the brand has rather than the one square card image a product
     row carries.
+
+    `brief` is what the merchant asked for. When it states an offer, that is
+    the offer the email shows, and the catalogue's own crossed-out prices
+    are left off the cards: "30 % på alt" over a card that says 64 % off is
+    two offers, and only one of them is the merchant's.
     """
+    from sendox_api.services import figure_guard
+
+    own_offer = bool(figure_guard.stated_percents(brief))
     from sendox_api.design import derive
     from sendox_api.design import renderer as block_renderer
 
@@ -686,7 +694,7 @@ def _catalogue_for_composer(
             # ever looked like one.
             compare_at=(
                 _amount(product.compare_at_price, product, money)
-                if product.on_sale and product.compare_at_price
+                if product.on_sale and product.compare_at_price and not own_offer
                 else ""
             ),
             swatches=swatches,
@@ -1153,7 +1161,7 @@ async def review_render(
 
     # Everything a repair or a redesign needs, rebuilt from what is stored.
     kit = derive.load(session, tenant_id)
-    titles, resolved = _catalogue_for_composer(session, tenant_id)
+    titles, resolved = _catalogue_for_composer(session, tenant_id, message.goal or "")
     context = brand_resolver.resolve(
         session,
         tenant_id,
@@ -1355,7 +1363,10 @@ async def rebuild(
     spec = EmailSpec.model_validate(row.spec)
     _finish(spec)
     kit = derive.load(session, tenant_id)
-    _, resolved = _catalogue_for_composer(session, tenant_id)
+    message = session.get(Message, row.message_id)
+    _, resolved = _catalogue_for_composer(
+        session, tenant_id, (message.goal if message else "") or ""
+    )
     built = await block_renderer.render(settings, spec, kit, resolved)
     if not built.html:
         return False
@@ -1500,7 +1511,7 @@ async def render_composed(
     brand_resolver.handed_to(context, composer.AGENT)
 
     kit = derive.load(session, tenant_id)
-    titles, resolved = _catalogue_for_composer(session, tenant_id)
+    titles, resolved = _catalogue_for_composer(session, tenant_id, message.goal or "")
 
     # The pictures come from the asset pool, not from product rows. A
     # product row holds one square-cropped card image; the pool holds every

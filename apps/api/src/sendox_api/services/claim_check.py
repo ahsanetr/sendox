@@ -544,6 +544,10 @@ class Evidence:
     # cannot be a figure of speech, so a discount claim that matches one is
     # sourced, not invented.
     markdown_percents: set[int] = field(default_factory=set)
+    # The discount percentages the merchant's own brief names. Their offer is
+    # theirs to state, and may be one the catalogue will not show until it
+    # starts — or ever, when it runs through a discount code.
+    stated_percents: set[str] = field(default_factory=set)
     markdown_amounts: set[str] = field(default_factory=set)
     # Claims the merchant has confirmed, normalised, for the exact match: a
     # confirmed "40%" has no words in it for `supports` to count.
@@ -799,6 +803,9 @@ def gather(session: Session, brief: str = "", confirmed: Iterable[str] = ()) -> 
     evidence = Evidence()
     if brief.strip():
         evidence.add(BRIEF, brief)
+        from sendox_api.services import figure_guard
+
+        evidence.stated_percents = set(figure_guard.stated_percents(brief))
     for claim in confirmed:
         if claim and claim.strip():
             evidence.add(CONFIRMED, claim)
@@ -1116,6 +1123,18 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
     if evidence.merchant_says(claim.text) or evidence.merchant_says(claim.subject):
         return None
 
+    # The merchant's own offer, restated with other numbers beside it: "30 %
+    # på alle putetrekk, to i hver pakke" names a figure the brief does not —
+    # the two — and used to fall through to "a discount you did not give us"
+    # for a discount they had given us. What matters for an offer is the
+    # percentage, and that is theirs.
+    if claim.kind in ("discount", "scope") and evidence.stated_percents:
+        from sendox_api.services import figure_guard
+
+        named = set(figure_guard.stated_percents(claim.text))
+        if named and named <= evidence.stated_percents:
+            return None
+
     if claim.kind in UNHOLDABLE:
         if claim.kind == "discount" and evidence.marked_down_by(claim.text):
             return None
@@ -1295,6 +1314,34 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
     )
 
 
+def offer_note(evidence: Evidence) -> Finding | None:
+    """A line of information when the merchant's offer is not the catalogue's.
+
+    Not a question and not a problem. The merchant said thirty percent and
+    the catalogue shows products marked down by twenty-nine and sixty-four:
+    the offer may not have started, may run through a code, or may be on
+    top. They are told what the catalogue shows, once, in case it is news,
+    and nothing waits on an answer.
+    """
+    stated, shown = evidence.stated_percents, sorted(evidence.markdown_percents)
+    if not stated or not shown or {str(n) for n in shown} == stated:
+        return None
+    span = f"{shown[0]}%" if shown[0] == shown[-1] else f"{shown[0]}\u2013{shown[-1]}%"
+    yours = " / ".join(f"{n}%" for n in sorted(stated, key=float))
+    return Finding(
+        check="claim",
+        severity=Severity.NOTE,
+        kind="offer",
+        summary=f"Your offer is {yours}; the catalogue shows {span} off.",
+        detail=(
+            "The email states your offer as you gave it and shows current prices "
+            "without crossed-out ones beside them. Nothing to do unless that is a surprise."
+        ),
+        quote="",
+        where="body",
+    )
+
+
 def score(findings: list[Finding]) -> float:
     """0 to 1, how much of what the email asserts can be stood behind.
 
@@ -1303,7 +1350,7 @@ def score(findings: list[Finding]) -> float:
     imply a precision this cannot have, and the number that matters — can this
     be sent — is carried by the severities, not by this.
     """
-    cost = {Severity.BLOCKER: 0.5, Severity.CONFIRM: 0.25}
+    cost = {Severity.BLOCKER: 0.5, Severity.CONFIRM: 0.25, Severity.NOTE: 0.0}
     penalty = sum(
         cost.get(finding.severity, 0.1) for finding in findings if finding.check == "claim"
     )

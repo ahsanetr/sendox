@@ -23,9 +23,22 @@ from typing import Any
 import pytest
 
 from sendox_api.models import Message, MessageChannel, MessageStatus, Verdict
-from sendox_api.services import claim_check, locale, spam_check, validation, voice_check
+from sendox_api.services import (
+    claim_check,
+    figure_guard,
+    locale,
+    spam_check,
+    validation,
+    voice_check,
+)
 from sendox_api.services.claim_check import Claim, Evidence
-from sendox_api.services.findings import Finding, Severity, blocked, sorted_findings
+from sendox_api.services.findings import (
+    Finding,
+    Severity,
+    blocked,
+    sorted_findings,
+    to_confirm,
+)
 from sendox_api.services.voice_check import VoiceScore
 
 
@@ -1046,3 +1059,41 @@ def test_what_a_thing_is_made_of_is_not_a_sale_on_everything() -> None:
         kinds = [c.kind for c in claim_check.claims_by_shape(line)]
         assert "scope" not in kinds, line
     assert "scope" in [c.kind for c in claim_check.claims_by_shape("30 % på alle putetrekk")]
+
+
+def _stated(brief: str, *, marked_down: set[int] | None = None) -> Evidence:
+    said = evidence()
+    said.add(claim_check.BRIEF, brief)
+    said.stated_percents = set(figure_guard.stated_percents(brief))
+    said.markdown_percents = marked_down or set()
+    said.stocked, said.on_sale = 40, 6
+    return said
+
+
+def test_the_merchants_offer_is_never_a_question_or_a_block() -> None:
+    """Their offer, restated with other figures beside it, or as a claim about
+    everything, is still their offer — even where the catalogue shows another."""
+    said = _stated("30% off all putetrekk this weekend", marked_down={29, 64})
+    restated = [
+        Claim("30 % på alle putetrekk, to i hver pakke", "discount"),
+        Claim("30 % på alle putetrekk", "scope"),
+        Claim("30 % rabatt i helgen", "discount"),
+    ]
+    assert claim_check.verify(restated, said) == []
+    # Somebody else's figure is still put to them.
+    other = claim_check.verify([Claim("opptil 64 % av", "discount")], _stated("30% off all"))
+    assert [finding.severity for finding in other] == [Severity.CONFIRM]
+
+
+def test_a_catalogue_that_disagrees_with_the_offer_is_a_note_and_nothing_more() -> None:
+    noted = claim_check.offer_note(_stated("30% off all putetrekk", marked_down={29, 64}))
+    assert noted is not None
+    assert noted.severity is Severity.NOTE
+    assert "30%" in noted.summary and "29\u201364%" in noted.summary
+    # It costs the email nothing: not its verdict, not its score.
+    assert not blocked([noted]) and not to_confirm([noted])
+    assert claim_check.score([noted]) == 1.0
+    # No offer stated, or a catalogue that agrees: nothing to say.
+    assert claim_check.offer_note(_stated("new pillowcases", marked_down={29})) is None
+    assert claim_check.offer_note(_stated("30% off", marked_down={30})) is None
+    assert claim_check.offer_note(_stated("30% off")) is None

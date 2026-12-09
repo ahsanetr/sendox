@@ -188,6 +188,9 @@ async def validate(
     claims.extend(extracted)
     claims = claim_check.dedupe(claims)
     findings.extend(claim_check.verify(claims, evidence))
+    noted = claim_check.offer_note(evidence)
+    if noted is not None:
+        findings.append(noted)
 
     if claim_error:
         checks_skipped.append("claims.extracted")

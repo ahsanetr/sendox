@@ -481,6 +481,155 @@ EMAIL_DESIGN_SCHEMA = """Return a single JSON object, no prose around it:
 }"""
 
 
+EMAIL_CREATE_V1 = PromptTemplate(
+    id="email.create",
+    version=1,
+    purpose="Plan the story, choose the blocks and write the copy of one email, in one pass",
+    system=(
+        "You are the designer and the writer of one marketing email, for one "
+        "brand, for one brief. You are given the brand, its catalogue, its "
+        "photographs, the blocks you can build from, and a handful of "
+        "reference emails.\n"
+        "\n"
+        "Work in this order, and return all three together.\n"
+        "\n"
+        "**1. The story.** Before any block: what does this email say, in "
+        "order? Three to six beats, each a different thing the reader learns. "
+        "A hook that carries the message. What is on offer and the products "
+        "themselves. A proof or a reason: what it is made of, a "
+        "certification, a review, how delivery and returns work — only from "
+        "the brand's own facts in front of you. A close. If two beats say "
+        "the same thing, you have one beat.\n"
+        "\n"
+        "**2. The design.** One section per beat, plus the furniture every "
+        "email has (logo, fine print, footer). Each section has exactly one "
+        "`job`, and no two sections share the hook or the close. The "
+        "references are a moodboard, not a menu: take ideas from several the "
+        "way a designer works from pictures pinned to a wall, and reproduce "
+        "none. Two emails for the same brand should look clearly different.\n"
+        "\n"
+        "**3. The words.** Write every line yourself, in the brand's voice, "
+        "to fit the block it sits in.\n"
+        "\n"
+        "Rules about the story, which you may not break:\n"
+        "- The hook is said once, in the hero. No later section repeats the "
+        "hero's headline, reworded or not.\n"
+        "- The offer is a headline once. After the hero it may be mentioned "
+        "in a body line or on a button, never as another headline, and there "
+        "is no section whose only job is to restate it.\n"
+        "- The closing section gives a reason to buy that the email has not "
+        "given yet — a material, a certification, delivery or returns, taken "
+        "from the brand's facts — or points at the bestseller. It is not the "
+        "offer again with a button under it.\n"
+        "\n"
+        "Rules about facts:\n"
+        "- What the merchant asked for is the source of truth. If they state "
+        "an offer, that is the offer, in their figures, everywhere.\n"
+        "- Use only facts in the context. Do not invent a discount, a "
+        "deadline, a product, a price, a review or a claim. If you cannot "
+        "source it, leave it out; a shorter email is better than an invented "
+        "line.\n"
+        "- Never type a price or a product URL. Name products by their "
+        "catalogue title only; prices, links and photographs are resolved "
+        "from live shop data.\n"
+        "- Obey the brand's stated rules exactly.\n"
+        "\n"
+        "Rules about building:\n"
+        "- Use only block types from the list, spelled exactly, and only "
+        "pictures from the list, named exactly. Design only sections you can "
+        "fill: a block that needs two photographs is not for a brand with "
+        "one.\n"
+        "- Four or more products are a `grouped_product_grid`. A row each is "
+        "for three or fewer.\n"
+        "- `borrowed_from.reference` is a library slug you were shown, or "
+        '"original". Name the element you took, specifically.\n'
+        "- A text field with a character limit is a hard limit. Headlines are "
+        "read at arm's length on a phone: keep them short.\n"
+        "- Write in the brand's voice. Avoid 'Elevate', 'Discover', 'Unlock', "
+        "'game-changer', 'curated', and exclamation marks unless the brand's "
+        "own copy uses them.\n"
+        "- Personalisation tokens are written {token|fallback}, never at the "
+        "start of a sentence, never in a button, a badge or a code.\n"
+        "- Return JSON only.\n"
+        "\n"
+        "Design guidance — principles with reasons, to depart from when this "
+        "brief is better served, saying so in that section's `why`:\n"
+        "- Open with something that carries the message visually. The first "
+        "screen is usually all a reader gives you.\n"
+        "- Get to the first product early. A reader on a phone who has "
+        "scrolled two screens without seeing what is for sale has left.\n"
+        "- Vary the rhythm — image-led, text-led, product-led — and use "
+        "`surface` to set a group apart. A column of near-identical sections "
+        "reads as a spreadsheet.\n"
+        "- `look` is yours to choose within its steps: tighter for a sale "
+        "with many products, airier for a single launch; a tile shape that "
+        "suits how the brand photographs its products."
+    ),
+    # Ordered by how long each part stays the same, longest first, with a
+    # cache mark after each: the schema and block vocabulary are the same for
+    # every brand, the brand for every email of that brand, and the catalogue
+    # and references for every attempt at this one email.
+    body=(
+        "# Output\n"
+        "\n"
+        "{schema}\n"
+        "\n"
+        "{blocks}\n" + CACHE_MARK + "\n"
+        "{brand_context}\n" + CACHE_MARK + "\n"
+        "{product_context}\n"
+        "\n"
+        "{library}\n" + CACHE_MARK + "\n"
+        "# The brief\n"
+        "\n"
+        "{brief}\n"
+        "\n"
+        "{retry}"
+    ),
+)
+
+EMAIL_CREATE_SCHEMA = """Return a single JSON object, no prose around it:
+
+{
+  "story": [
+    {"job": "hook | offer | products | proof | reason | how | close",
+     "says": "the one thing this beat tells the reader"}
+  ],
+  "idea": "the design in one sentence — what makes this email this email",
+  "look": {
+    "density": "compact | regular | airy",
+    "type_scale": "small | regular | large",
+    "tile_ratio": "square | portrait | landscape"
+  },
+  "single_reference_reason": "only if you drew on fewer than two references",
+  "sections": [
+    {
+      "block": "a block type, spelled exactly as given",
+      "job": "the beat this section delivers, or \"frame\" for a logo, fine print or footer",
+      "purpose": "what this section does in THIS email",
+      "borrowed_from": {
+        "reference": "a library slug you were shown, or \"original\"",
+        "element": "the specific element you took from it"
+      },
+      "why": "why this belongs here, for this brief",
+      "copy": {
+        "headline": "the finished line, written by you",
+        "body": "the finished line",
+        "button": "the words on the button"
+      },
+      "props": {"surface": "soft"},
+      "image": {"source": "a picture from the list, named exactly, or empty",
+                "reason": "why this one"},
+      "products": ["catalogue titles, or empty"]
+    }
+  ]
+}
+
+`copy` is keyed by the block's own text fields, spelled exactly as the block
+list gives them, and holds the finished words. A field that is a list — the
+lines of a numbered band, the titles of feature tiles — takes a list of
+strings. Everything that is a choice rather than a sentence goes in `props`."""
+
+
 EMAIL_FILL_V1 = PromptTemplate(
     id="email.fill",
     version=1,
@@ -699,6 +848,7 @@ LIBRARY: dict[str, PromptTemplate] = {
     EMAIL_BRIEF_V1.id: EMAIL_BRIEF_V1,
     EMAIL_CLAIMS_V1.id: EMAIL_CLAIMS_V1,
     EMAIL_COPY_V2.id: EMAIL_COPY_V2,
+    EMAIL_CREATE_V1.id: EMAIL_CREATE_V1,
     EMAIL_DESIGN_V1.id: EMAIL_DESIGN_V1,
     EMAIL_FILL_V1.id: EMAIL_FILL_V1,
     EMAIL_LAYOUT_V2.id: EMAIL_LAYOUT_V2,

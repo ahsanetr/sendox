@@ -1,0 +1,239 @@
+"""One creative pass: the story is planned, kept, and checked on the email."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from typing import Any, ClassVar
+
+import pytest
+
+from sendox_api.config import Settings
+from sendox_api.design import composer, reference_kits, story
+from sendox_api.design.plan import DesignPlan
+from sendox_api.design.spec import EmailSpec
+from sendox_api.services import figure_guard, generation, prompts
+
+KIT = reference_kits.LOUVERA
+
+
+def _plan(close_headline: str, *, recap: bool = False) -> dict[str, Any]:
+    sections: list[dict[str, Any]] = [
+        {"block": "logo_header", "job": "frame", "purpose": "who"},
+        {
+            "block": "hero_text",
+            "job": "hook",
+            "purpose": "the offer",
+            "borrowed_from": {"reference": "louvera-black-month", "element": "type on colour"},
+            "copy": {"headline": "30 % på alle putetrekk", "body": "Bare denne helgen."},
+        },
+    ]
+    if recap:
+        sections.append(
+            {
+                "block": "offer_recap",
+                "job": "offer",
+                "purpose": "say it again",
+                "copy": {"eyebrow": "30 % på alle putetrekk", "detail": "Hele helgen"},
+            }
+        )
+    sections += [
+        {
+            "block": "feature_tiles",
+            "job": "proof",
+            "purpose": "why bamboo",
+            "borrowed_from": {"reference": "louvera-farsdag", "element": "three facts in a row"},
+            "copy": {"titles": ["Pustende", "Silkemyk"], "details": ["Hele natten", "Mot huden"]},
+        },
+        {
+            "block": "closing_cta",
+            "job": "close",
+            "purpose": "the last ask",
+            "copy": {"heading": close_headline, "button": "Se putetrekkene"},
+        },
+        {"block": "footer", "job": "frame", "purpose": "sign off"},
+    ]
+    return {
+        "story": [
+            {"job": "hook", "says": "thirty percent off pillowcases this weekend"},
+            {"job": "proof", "says": "bamboo breathes"},
+            {"job": "close", "says": "certified, delivered free"},
+        ],
+        "idea": "type-led weekend offer",
+        "look": {"density": "compact", "type_scale": "enormous", "tile_ratio": "portrait"},
+        "sections": sections,
+    }
+
+
+# ------------------------------------------------------------------ plan
+
+
+def test_the_plan_carries_the_words_it_wrote() -> None:
+    plan = DesignPlan.model_validate(_plan("Sertifisert etter OEKO-TEX"))
+    assert plan.written["s2.headline"] == "30 % på alle putetrekk"
+    assert plan.written["s3.titles"] == ["Pustende", "Silkemyk"]
+    assert [beat.job for beat in plan.story] == ["hook", "proof", "close"]
+    assert [section.job for section in plan.sections][:2] == ["frame", "hook"]
+
+
+def test_a_plan_from_before_the_single_pass_still_reads() -> None:
+    plan = DesignPlan.model_validate(
+        {
+            "idea": "old",
+            "sections": [
+                {
+                    "block": "hero_text",
+                    "purpose": "open",
+                    "copy": [{"name": "headline", "intent": "say the offer", "words": 6}],
+                },
+                {"block": "footer", "purpose": "legal"},
+                {"block": "logo_header", "purpose": "mark"},
+            ],
+        }
+    )
+    assert plan.sections[0].copy_slots[0].intent == "say the offer"
+    assert plan.written == {}
+
+
+def test_a_look_keeps_the_steps_that_exist_and_defaults_the_rest() -> None:
+    look = composer.look_of(DesignPlan.model_validate(_plan("x y z")))
+    assert (look.density, look.type_scale, look.tile_ratio) == ("compact", "regular", "portrait")
+
+
+def test_the_single_pass_prompt_states_the_story_rules_and_hides_system_fields() -> None:
+    template = prompts.get("email.create")
+    for phrase in ("The hook is said once", "The offer is a headline once", "reason to buy"):
+        assert phrase in template.system
+    listed = composer.blocks_block()
+    assert "`art`" not in listed
+    assert "`composition`" in listed and "`badge`" in listed
+
+
+# ----------------------------------------------------------------- story
+
+
+def _spec(close_headline: str, *, recap: bool = False) -> EmailSpec:
+    plan = DesignPlan.model_validate(_plan(close_headline, recap=recap))
+    return composer.to_spec(plan, plan.written, KIT, product_ids={})
+
+
+def test_a_close_that_gives_a_new_reason_is_not_a_repeat() -> None:
+    assert story.repeats(_spec("Sertifisert etter OEKO-TEX Standard 100")) == []
+
+
+def test_the_offer_as_a_second_headline_is_a_repeat() -> None:
+    found = story.repeats(_spec("30 % rabatt, bare i helgen"))
+    assert [repeat.block for repeat in found] == ["closing_cta"]
+    assert "second time" in found[0].why
+
+
+def test_a_reworded_hero_headline_is_a_repeat() -> None:
+    found = story.repeats(_spec("Alle putetrekk nå på tilbud"))
+    assert [repeat.block for repeat in found] == []  # different words, no figure: allowed
+    found = story.repeats(_spec("På alle putetrekk: 30 %"))
+    assert [repeat.block for repeat in found] == ["closing_cta"]
+
+
+def test_a_recap_of_the_hero_is_found() -> None:
+    found = story.repeats(_spec("Fri frakt over 499 kr", recap=True))
+    assert [repeat.block for repeat in found] == ["offer_recap"]
+
+
+# --------------------------------------------------------------- compose
+
+
+class _Guard:
+    stated: ClassVar[list[str]] = ["30"]
+
+    def __init__(self, *_: Any) -> None:
+        pass
+
+    def rule(self) -> str:
+        return "Figures: only the merchant's 30%."
+
+    def unsourced(self, text: str) -> list[str]:
+        return ["64%"] if "64" in text else []
+
+    def restate(self, text: str) -> str:
+        return text
+
+    def clean(self, text: str) -> tuple[str, list[str]]:
+        return ("", ["64%"]) if "64" in text else (text, [])
+
+
+def _compose(monkeypatch: pytest.MonkeyPatch, replies: list[dict[str, Any]]) -> Any:
+    asked: list[str] = []
+
+    async def fake_run(*_: Any, agent: str, assembled: Any, **__: Any) -> tuple[Any, str]:
+        import json
+
+        asked.append(agent)
+        if agent == composer.BRIEF_AGENT:
+            return None, json.dumps({"goal": "sell pillowcases", "offer": "30% off"})
+        return object(), json.dumps(replies[min(asked.count(composer.AGENT), len(replies)) - 1])
+
+    monkeypatch.setattr(generation, "run", fake_run)
+    monkeypatch.setattr(figure_guard, "Guard", _Guard)
+    monkeypatch.setattr(composer, "gather", lambda *_, **__: [])
+    monkeypatch.setattr(composer.plan_module, "check", lambda *_: None)
+    result = asyncio.run(
+        composer.compose(
+            Settings(env="test", log_level="WARNING"),
+            None,  # type: ignore[arg-type]
+            uuid.uuid4(),
+            "30% off all putetrekk this weekend",
+            KIT,
+            library_rows=[],
+            product_ids={},
+        )
+    )
+    return result, asked
+
+
+def test_one_creative_call_makes_the_email_and_the_brief_is_read_by_the_checker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, asked = _compose(monkeypatch, [_plan("Sertifisert etter OEKO-TEX Standard 100")])
+    assert asked == [composer.BRIEF_AGENT, composer.AGENT]
+    assert generation.model_for(Settings(env="test"), composer.BRIEF_AGENT) == (
+        Settings(env="test").anthropic_check_model
+    )
+    assert result.spec.look.density == "compact"
+    assert [s.block for s in result.spec.sections] == [s.block for s in result.plan.sections]
+
+
+def test_a_recap_is_removed_without_asking_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    result, asked = _compose(monkeypatch, [_plan("Fri frakt over 499 kr", recap=True)])
+    assert asked.count(composer.AGENT) == 1
+    assert "offer_recap" not in [s.block for s in result.spec.sections]
+    assert "offer_recap" not in [s.block for s in result.plan.sections]
+
+
+def test_a_repeated_close_is_written_again_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    result, asked = _compose(
+        monkeypatch,
+        [_plan("30 % rabatt, bare i helgen"), _plan("Sertifisert etter OEKO-TEX Standard 100")],
+    )
+    assert asked.count(composer.AGENT) == 2
+    assert result.spec.sections[-2].heading.startswith("Sertifisert")  # type: ignore[union-attr]
+    assert any("repeats itself" in reason for reason in result.rejected)
+
+
+def test_a_repeat_that_survives_the_second_go_still_ships_an_email(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result, asked = _compose(monkeypatch, [_plan("30 % rabatt, bare i helgen")])
+    assert asked.count(composer.AGENT) == 2
+    assert result.spec is not None
+
+
+def test_an_unsourced_figure_is_asked_about_once_then_removed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bad = _plan("Sertifisert etter OEKO-TEX Standard 100")
+    bad["sections"][1]["copy"]["body"] = "Opptil 64 % av."
+    result, asked = _compose(monkeypatch, [bad])
+    assert asked.count(composer.AGENT) == 2
+    hero = result.spec.sections[1]
+    assert hero.body == ""  # type: ignore[union-attr]
+    assert "64" not in str(result.plan.written)

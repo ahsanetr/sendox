@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from sendox_api.design.spec import EmailSpec
 
@@ -54,7 +54,12 @@ class CopySlot(BaseModel):
     """One piece of writing this section needs, and its brief."""
 
     name: str = Field(..., max_length=60)
-    intent: str = Field(..., max_length=300)
+    # What the line is for. Empty when the line itself is here: the single
+    # creative pass writes the words where it decides they are needed, so
+    # there is no second writer to brief.
+    intent: str = Field(default="", max_length=300)
+    # The finished words, or the lines of a list field.
+    text: str | list[str] = ""
     # Roughly how long, in words. A guide for the writer, not a validator:
     # rejecting copy for being seven words instead of six would be absurd,
     # but a headline written without knowing it has to fit on one line of a
@@ -84,6 +89,10 @@ class PlannedSection(BaseModel):
 
     block: str = Field(..., max_length=40)
     purpose: str = Field(..., max_length=300)
+    # The one job this section does in the email's story: the hook, the
+    # products, the proof, the close. Two sections with the same job are one
+    # section said twice, which is what the story is planned first to stop.
+    job: str = Field(default="", max_length=20)
     borrowed_from: Borrowing = Field(default_factory=Borrowing)
     why: str = Field(default="", max_length=400)
     copy_slots: list[CopySlot] = Field(default_factory=list, alias="copy")
@@ -99,13 +108,63 @@ class PlannedSection(BaseModel):
     # never state one.
     products: list[str] = Field(default_factory=list)
 
+    @field_validator("copy_slots", mode="before")
+    @classmethod
+    def _written_or_briefed(cls, value: Any) -> Any:
+        """`copy` as the words themselves, keyed by the field they fill.
+
+        `{"headline": "Soft all night", "titles": ["One", "Two"]}` is how the
+        single pass writes. A list of slots — a name and an intent each — is
+        how a plan was written when a second pass filled it, and every stored
+        plan is in that shape, so both are read.
+        """
+        if isinstance(value, dict):
+            return [
+                {"name": str(name), "text": text if isinstance(text, list) else str(text or "")}
+                for name, text in value.items()
+                if isinstance(text, str | int | float | list)
+            ]
+        return value
+
+
+class StoryBeat(BaseModel):
+    """One thing the email says, decided before any block is chosen."""
+
+    job: str = Field(default="", max_length=20)
+    says: str = Field(default="", max_length=300)
+
 
 class DesignPlan(BaseModel):
     idea: str = Field(..., max_length=400)
+    # The story, planned first: each beat a different thing the reader
+    # learns. Empty on plans made before the story was planned at all.
+    story: list[StoryBeat] = Field(default_factory=list, max_length=8)
+    # The design's choices about the whole email, as named steps. Validated
+    # where it is used (`design/spec.Look`), so a step that does not exist
+    # is the default rather than a failed plan.
+    look: dict[str, Any] = Field(default_factory=dict)
     sections: list[PlannedSection] = Field(..., min_length=3, max_length=20)
     # Required only when fewer than two references were drawn on, which the
     # agent is allowed to do if it can say why.
     single_reference_reason: str = Field(default="", max_length=400)
+
+    @property
+    def written(self) -> dict[str, str | list[str]]:
+        """Every line the plan wrote, keyed `s<n>.<field>` as assembly reads it."""
+        out: dict[str, str | list[str]] = {}
+        for index, section in enumerate(self.sections, start=1):
+            for slot in section.copy_slots:
+                if slot.text:
+                    out[f"s{index}.{slot.name}"] = slot.text
+        return out
+
+    def rewrite(self, written: dict[str, str | list[str]]) -> None:
+        """Put checked words back, so the plan says what the email says."""
+        for index, section in enumerate(self.sections, start=1):
+            for slot in section.copy_slots:
+                key = f"s{index}.{slot.name}"
+                if key in written:
+                    slot.text = written[key]
 
     @property
     def block_sequence(self) -> list[str]:
