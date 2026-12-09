@@ -602,3 +602,29 @@ def test_a_colour_strip_with_no_colours_is_not_drawn() -> None:
     strip = m.SwatchStrip(heading="Every colour", product=m.ProductRef(product_id="p1"))
     assert blocks.render_section(strip, sentinel_kit(), [OneColour()]) == ""  # type: ignore[list-item]
     assert "Every colour" in blocks.render_section(strip, sentinel_kit(), resolved())
+
+
+def test_words_that_cannot_be_read_on_a_photograph_are_set_beneath_it() -> None:
+    """White type on a pale picture used to be reported in a warning and sent."""
+    from sendox_api.design import spec as m
+    from sendox_api.services import designer
+
+    hero = m.HeroOverlay(
+        image_url="https://shop.test/pale.jpg",
+        eyebrow="The duvet cover sale",
+        headline="Every way you sleep",
+        button=m.Button(label="Shop", url="https://shop.test"),
+    )
+    spec = EmailSpec(title="t", sections=[LogoHeader(), hero, m.Footer()])
+    designer._words_off_the_photograph(spec, [hero])
+
+    assert [s.block for s in spec.sections] == [
+        "logo_header",
+        "lifestyle_image",
+        "hero_text",
+        "footer",
+    ]
+    photo, words = spec.sections[1], spec.sections[2]
+    assert photo.image_url == "https://shop.test/pale.jpg"  # type: ignore[union-attr]
+    assert words.headline == "Every way you sleep"  # type: ignore[union-attr]
+    assert words.button is not None and words.surface == "page"  # type: ignore[union-attr]

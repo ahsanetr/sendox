@@ -773,6 +773,7 @@ async def make_heroes_readable(
     origin = settings.tracking_origin.rstrip("/")
     text_colour = getattr(getattr(kit, "colors", None), "on_primary", "#ffffff") or "#ffffff"
     notes: list[str] = []
+    unreadable: list[Any] = []
 
     for section in spec.sections:
         if section.block not in OVERLAY_BLOCKS:
@@ -807,10 +808,11 @@ async def make_heroes_readable(
         # 2. Darken behind them.
         darker = await assets.darkened_url(settings, session, asset, origin, area)
         if not darker:
+            unreadable.append(section)
             notes.append(
-                f"the type on the {section.block} photograph reads at "
-                f"{here.contrast:.1f}:1, below {legibility.MIN_CONTRAST}:1, and a "
-                "darkened copy could not be made"
+                f"the type on the {section.block} photograph read at only "
+                f"{here.contrast:.1f}:1 and the picture could not be darkened, so the "
+                "words were set under the photograph instead of over it"
             )
             continue
         section.image_url = darker
@@ -819,9 +821,11 @@ async def make_heroes_readable(
         shaded = _pool_asset(pool, darker) or await _measure_now(settings, darker)
         after = legibility.read(shaded, area, text_colour) if shaded else None
         if after is not None and not after.readable:
+            unreadable.append(section)
             notes.append(
                 f"the {section.block} photograph was darkened and its type still "
-                f"reads at only {after.contrast:.1f}:1"
+                f"read at only {after.contrast:.1f}:1, so the words were set under "
+                "the photograph instead of over it"
             )
         log.info(
             "designer.hero_darkened",
@@ -831,7 +835,41 @@ async def make_heroes_readable(
             area=area,
         )
 
+    _words_off_the_photograph(spec, unreadable)
     return notes
+
+
+def _words_off_the_photograph(spec: Any, heroes: list[Any]) -> None:
+    """A hero whose words cannot be read becomes a photograph and a headline.
+
+    Moving the words did not help and darkening did not help or could not be
+    done. What is left is white type on a pale picture, which was reported in
+    a warning and sent anyway — the one outcome nobody wanted. The picture is
+    kept whole and the message is set beneath it on the page, where it reads
+    whatever the photograph looks like. A brand whose photography is all
+    bright rooms gets an email that opens with a bright room and a headline,
+    which is what its own emails do.
+    """
+    if not heroes:
+        return
+    from sendox_api.design.spec import HeroText, LifestyleImage
+
+    out: list[Any] = []
+    for section in spec.sections:
+        if not any(section is hero for hero in heroes):
+            out.append(section)
+            continue
+        out.append(LifestyleImage(image_url=section.image_url, alt=section.headline[:160]))
+        out.append(
+            HeroText(
+                eyebrow=section.eyebrow,
+                headline=section.headline,
+                body=section.body,
+                button=section.button,
+                surface="page",
+            )
+        )
+    spec.sections = out
 
 
 def hero_contrast(spec: Any, pool: list[Any], kit: Any = None) -> list[tuple[str, float]]:
