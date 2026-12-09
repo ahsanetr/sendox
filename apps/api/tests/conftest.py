@@ -16,6 +16,41 @@ from sendox_api.main import create_app
 TEST_EMAIL_DOMAIN = "example.com"
 
 
+class Queued:
+    """What a test gets back from `.delay()`: an id, and nothing on a broker."""
+
+    def __init__(self, name: str, args: tuple[object, ...], kwargs: dict[str, object]) -> None:
+        self.id = str(uuid.uuid4())
+        self.task_id = self.id
+        self.name, self.args, self.kwargs = name, args, kwargs
+
+
+@pytest.fixture(autouse=True)
+def queued_tasks(monkeypatch: pytest.MonkeyPatch) -> list[Queued]:
+    """No test publishes to a real broker. Every test, no opting in.
+
+    The suite runs against the development machine, whose Redis is the
+    developer's own. Registering an account queues a confirmation email, so
+    every run left a few hundred `send_email` tasks there, addressed to test
+    accounts and waiting for the next worker to start.
+
+    Recorded rather than run eagerly: an eager task would crawl a site or call
+    a model in the middle of a test about a sign-up form. A test that cares
+    what was queued reads this list.
+    """
+    from celery.app.task import Task
+
+    sent: list[Queued] = []
+
+    def record(self: Task, args: object = None, kwargs: object = None, **_: object) -> Queued:
+        made = Queued(self.name, tuple(args or ()), dict(kwargs or {}))  # type: ignore[call-overload]
+        sent.append(made)
+        return made
+
+    monkeypatch.setattr(Task, "apply_async", record)
+    return sent
+
+
 @pytest.fixture
 def settings() -> Settings:
     return Settings(env="test", log_level="WARNING")

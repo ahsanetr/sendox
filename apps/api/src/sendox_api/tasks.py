@@ -225,6 +225,12 @@ def heartbeat() -> dict[str, str]:
 def send_email(to: str, subject: str, text: str) -> dict[str, str]:
     """Deliver one transactional email, retrying transient SMTP failures."""
     settings = get_settings()
+    why = email.refusal(settings, to)
+    if why:
+        # Returned, not raised: a refusal is a decision, and raising would put
+        # it through five retries to reach the same decision each time.
+        log.warning("email.refused", to=to, why=why)
+        return {"status": "refused", "to": to, "why": why}
     email.send(settings, email.Outgoing(to=to, subject=subject, text=text))
     return {"status": "sent", "to": to}
 

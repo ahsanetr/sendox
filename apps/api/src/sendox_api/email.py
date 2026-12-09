@@ -39,6 +39,38 @@ class Outgoing:
     text: str
 
 
+# Domains reserved so that they can never belong to anybody (RFC 2606 and
+# RFC 6761). Every account the test suite makes lives at one of these, which
+# is what makes "is this test data" a question with a certain answer.
+RESERVED_DOMAINS = ("example.com", "example.org", "example.net")
+RESERVED_SUFFIXES = (".test", ".example", ".invalid", ".localhost")
+# A mail catcher on this machine or beside it in compose. Anything else is a
+# server that delivers.
+LOCAL_SMTP_HOSTS = ("localhost", "127.0.0.1", "::1", "mailpit", "mailhog")
+
+
+def refusal(settings: Settings, to: str) -> str | None:
+    """Why this message must not be sent, or `None` if it may be.
+
+    Asked by the task at the moment of sending rather than by whoever queued
+    it, because the two are different processes with different configuration:
+    12,434 messages to test addresses were once found waiting on a developer's
+    broker, queued by the test suite, and the only thing that stopped them
+    being sent was that no worker happened to be running.
+    """
+    domain = to.rsplit("@", 1)[-1].strip().strip(">").lower()
+    if domain in RESERVED_DOMAINS or domain.endswith(RESERVED_SUFFIXES):
+        return f"{domain} is a reserved test domain"
+    if settings.env == "test":
+        return "this process is configured for tests"
+    if not settings.is_production:
+        if ses.is_configured(settings):
+            return "a real mail service is configured outside production"
+        if settings.smtp_host.strip().lower() not in LOCAL_SMTP_HOSTS:
+            return f"{settings.smtp_host} is not a local mail catcher, and this is not production"
+    return None
+
+
 def send(settings: Settings, message: Outgoing) -> None:
     """Deliver one message, by whichever transport is configured."""
     if ses.is_configured(settings):
