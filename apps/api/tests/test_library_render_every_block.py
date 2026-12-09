@@ -170,3 +170,37 @@ def _stand_ins(spec: EmailSpec) -> dict[str, Any]:
     from sendox_api.services.library_import import stand_ins
 
     return stand_ins(spec)
+
+
+# ------------------------------------------------- nothing silently vanishes
+
+
+def test_a_block_that_names_one_product_is_drawn() -> None:
+    """`product_feature` and `swatch_strip` hold `product`, not `products`.
+
+    The renderer collected only the plural, handed both an empty list, and
+    both returned nothing: a split photo-and-words panel was in the spec and
+    absent from every email, with no error anywhere.
+    """
+    from sendox_api.services import library_import
+
+    spec = EmailSpec.model_validate(
+        {
+            "title": "t",
+            "sections": [
+                {
+                    "block": "product_feature",
+                    "product": {"product_id": "grey", "meta": "Deep grey"},
+                    "heading": "Some are deep grey.",
+                },
+                {
+                    "block": "swatch_strip",
+                    "product": {"product_id": "grey"},
+                    "heading": "Every colour it comes in",
+                },
+            ],
+        }
+    )
+    mjml = block_renderer.to_mjml(spec, derive.neutral_kit(), library_import.stand_ins(spec))
+    assert "Some are deep grey." in mjml
+    assert "Every colour it comes in" in mjml

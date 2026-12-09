@@ -142,6 +142,12 @@ def _refs(section: object) -> list[Any]:
     groups = getattr(section, "groups", None)
     if groups is not None:
         return [ref for group in groups for ref in group.products]
+    # `product_feature` and `swatch_strip` name one product, in `product`.
+    # This read only the plural, so both were handed an empty list and drew
+    # nothing — in every email that used one, since the day they were added.
+    single = getattr(section, "product", None)
+    if single is not None:
+        return [single]
     return []
 
 
