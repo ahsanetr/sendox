@@ -69,6 +69,13 @@ from sendox_api.services import (
 log = structlog.get_logger(__name__)
 
 AGENT = "design"
+# What the one creative pass may be sent. It carries what two prompts used
+# to carry between them — the block vocabulary, the brand, the catalogue, the
+# pictures, the references, the output shape — and the default budget, sized
+# for one of those, refused every brand with a long brand context. Most of
+# this is the same from one email to the next and is read from the cache.
+CREATE_TOKEN_BUDGET = 28_000
+
 # Reading the request is not creative work: it runs on the checking model.
 BRIEF_AGENT = "brief"
 
@@ -578,6 +585,7 @@ async def create(
         library=library_block(inspirations),
         retry=correction,
         schema=prompts.EMAIL_CREATE_SCHEMA,
+        budget=CREATE_TOKEN_BUDGET,
     )
     row, text = await generation.run(
         settings,

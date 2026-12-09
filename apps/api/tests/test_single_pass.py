@@ -237,3 +237,23 @@ def test_an_unsourced_figure_is_asked_about_once_then_removed(
     hero = result.spec.sections[1]
     assert hero.body == ""  # type: ignore[union-attr]
     assert "64" not in str(result.plan.written)
+
+
+def test_the_single_pass_fits_a_brand_with_a_long_context() -> None:
+    """Three of four evaluation emails were refused for being a thousand
+    tokens over a budget sized for half this prompt."""
+    from sendox_api.services import prompt_assembly, retrieval
+
+    assembled = prompt_assembly.assemble(
+        prompts.get("email.create"),
+        brand_context="A brand fact. " * 1200,
+        retrieved=retrieval.RetrievalResult(query=""),
+        brief="30% off",
+        product_context="A product line.\n" * 600,
+        blocks=composer.blocks_block(),
+        library="A reference.\n" * 300,
+        retry="",
+        schema=prompts.EMAIL_CREATE_SCHEMA,
+        budget=composer.CREATE_TOKEN_BUDGET,
+    )
+    assert assembled.estimated_tokens > prompt_assembly.DEFAULT_TOKEN_BUDGET

@@ -1738,7 +1738,13 @@ async def render(
             return await render_composed(
                 settings, session, tenant_id, message, requested_by=requested_by
             )
-        except (CannotCompose, generation.GenerationUnavailable) as exc:
+        except (
+            CannotCompose,
+            generation.GenerationUnavailable,
+            prompt_assembly.ContextTooLarge,
+        ) as exc:
+            # A prompt that will not fit is the same to a merchant as a model
+            # that will not answer: they still need an email.
             log.warning(
                 "designer.composer_unavailable",
                 tenant=str(tenant_id),
