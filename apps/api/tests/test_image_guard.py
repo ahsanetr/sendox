@@ -125,7 +125,7 @@ def test_a_tile_is_the_shape_the_design_chose_and_carries_its_badge() -> None:
 
 
 def test_a_shop_picture_is_asked_for_at_the_size_it_is_shown() -> None:
-    url = "https://cdn.shopify.com/s/files/1/a.jpg?v=3&width=4000"
+    url = "https://cdn.shopify.com/s/files/1/a.jpg?v=3&width=4000&height=600&crop=center"
     assert image_guard.sized(url, 1200) == "https://cdn.shopify.com/s/files/1/a.jpg?v=3&width=1200"
     assert image_guard.sized("https://other.test/a.jpg", 1200) == "https://other.test/a.jpg"
 

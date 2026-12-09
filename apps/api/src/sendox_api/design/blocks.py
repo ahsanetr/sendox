@@ -1265,9 +1265,9 @@ def grouped_product_grid(
     def card(product: Resolved) -> str:
         return (
             f'<mj-column width="50%" padding="0 6px 18px" vertical-align="top">'
-            f"{_tile_image(kit, product, '0 0 8px', section.badge)}"
+            f"{_tile_image(kit, product, '0', section.badge)}"
             f'<mj-text align="center" font-size="13px" line-height="1.3"'
-            f' color="{kit.colors.text}" padding="0 2px 3px">{esc(product.title)}</mj-text>'
+            f' color="{kit.colors.text}" padding="8px 2px 3px">{esc(product.title)}</mj-text>'
             f'<mj-text align="center" font-size="13px" padding="0 0 8px">'
             f"{_price(kit, product)}</mj-text>"
             f"{action(product)}</mj-column>"
@@ -1291,9 +1291,11 @@ def grouped_product_grid(
             pair = taken[start : start + 2]
             cells = "".join(card(product) for product in pair)
             if len(pair) == 1:
-                # Half a row, held at half width: on its own it would be one
-                # card the size of two.
-                cells += '<mj-column width="50%"><mj-spacer height="1px" /></mj-column>'
+                # Half a row, held at half width and set in the middle: on
+                # its own it would be one card the size of two, and against
+                # the left edge it reads as a card that went missing.
+                gap = '<mj-column width="25%"><mj-spacer height="1px" /></mj-column>'
+                cells = gap + cells + gap
             out.append(
                 f'<mj-section background-color="{kit.colors.bg}" padding="0 24px"'
                 f' css-class="mob-grid"><mj-group>{cells}</mj-group></mj-section>'

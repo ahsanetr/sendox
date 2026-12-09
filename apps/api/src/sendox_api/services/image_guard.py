@@ -95,7 +95,14 @@ def sized(url: str, width: int) -> str:
     parsed = urlparse(url)
     if "cdn.shopify.com" not in parsed.netloc and "/cdn/shop/" not in parsed.path:
         return url
-    query = [(key, value) for key, value in parse_qsl(parsed.query) if key != "width"]
+    # A stored address may already ask for a size and a crop. Changing the
+    # width alone would keep its height and have the host crop the picture
+    # to a shape nobody chose.
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parsed.query)
+        if key not in ("width", "height", "crop")
+    ]
     query.append(("width", str(width)))
     return urlunparse(parsed._replace(query=urlencode(query)))
 

@@ -114,7 +114,8 @@ def test_a_grid_is_two_across_on_a_phone_too() -> None:
     # Pairs held together, so a phone shows two cards and not one.
     assert markup.count("<mj-group>") == 3
     # The fifth card is half a row, not a row.
-    assert markup.count('<mj-column width="50%"') == 6
+    assert markup.count('<mj-column width="50%"') == 5
+    assert markup.count('<mj-column width="25%"') == 2
     # The badge is said once per card, as a label, where it is not on the picture.
     assert markup.count("-30 %") == 5
     assert "Hvit" in markup and "Putetrekk hvit" not in markup.replace('alt="', "")
