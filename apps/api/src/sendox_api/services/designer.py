@@ -64,6 +64,7 @@ from sendox_api.services import (
     brand_context,
     brand_profile,
     brand_resolver,
+    copy_guard,
     email_layouts,
     email_styling,
     generation,
@@ -1200,6 +1201,7 @@ async def review_render(
             break
 
         await make_heroes_readable(settings, session, composition.spec, pool, kit)
+        _finish(composition.spec)
         built = await block_renderer.render(settings, composition.spec, kit, resolved)
         if not built.html:
             this_round.repairs = done
@@ -1283,16 +1285,41 @@ async def rebuild(
     from sendox_api.design.spec import EmailSpec
 
     spec = EmailSpec.model_validate(row.spec)
+    _finish(spec)
     kit = derive.load(session, tenant_id)
     _, resolved = _catalogue_for_composer(session, tenant_id)
     built = await block_renderer.render(settings, spec, kit, resolved)
     if not built.html:
         return False
+    row.spec = spec.model_dump(mode="json")
     row.html, row.mjml = built.html, built.mjml
     row.text = block_renderer.plain_text(spec, kit)
     row.html_bytes = built.bytes
     session.flush()
     return True
+
+
+def _finish(spec: Any) -> list[str]:
+    """Take anything unfinished out of a design's words, in place.
+
+    Called at each of the three points where a design becomes an email — the
+    first build, a redesign after the review, and a rebuild from a saved
+    design — so that none of them is a way round it. Raises if a gap
+    survives, which stores nothing: see `copy_guard`.
+    """
+    from sendox_api.design.spec import EmailSpec
+
+    cleaned, removed = copy_guard.clean_within(spec.model_dump(mode="json"))
+    if removed:
+        spec.sections = EmailSpec.model_validate(cleaned).sections
+        spec.title, spec.preview = cleaned["title"], cleaned.get("preview", "")
+        log.info("designer.unfinished_removed", removed=removed[:8])
+    copy_guard.insist(spec.model_dump(mode="json"), "the designed email")
+    return (
+        [f"took out {len(removed)} unfinished piece(s) of copy: {'; '.join(removed[:3])}"]
+        if removed
+        else []
+    )
 
 
 def _destinations(context: Any, kit: Any) -> dict[str, str]:
@@ -1375,6 +1402,7 @@ async def render_composed(
     )
 
     legible = await make_heroes_readable(settings, session, composition.spec, pool, kit)
+    legible += _finish(composition.spec)
     result = await block_renderer.render(settings, composition.spec, kit, resolved)
     if not result.html:
         raise composer.CannotCompose(

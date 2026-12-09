@@ -48,6 +48,7 @@ from sendox_api.models import (
 from sendox_api.services import (
     brand_context,
     brand_resolver,
+    copy_guard,
     figure_guard,
     generation,
     personalisation,
@@ -271,7 +272,14 @@ async def write(
 
     parsed = parse_response(text)
     removed = _without_unsourced_figures(parsed, guard)
+    unfinished = _finished(parsed)
     warnings = check(parsed, known=known_sources(session))
+    if unfinished:
+        warnings.append(
+            f"Took out {len(unfinished)} unfinished piece(s) the draft left for somebody "
+            "to fill in: " + "; ".join(unfinished[:4])
+        )
+        log.info("copywriter.unfinished_removed", tenant=str(tenant_id), removed=unfinished[:8])
     if removed:
         warnings.append(
             f"Left out {len(removed)} figure(s) the draft stated with no source: "
@@ -310,6 +318,36 @@ async def write(
         warnings=len(warnings),
     )
     return message
+
+
+def _finished(parsed: dict[str, Any]) -> list[str]:
+    """Make the draft's copy finished, and refuse a draft that cannot be.
+
+    A subject line with a gap in it is dropped when another is left; if every
+    one had a gap they are kept with the gap cut out, and if that leaves
+    nothing the draft is not stored.
+    """
+    removed: list[str] = []
+    subjects = [copy_guard.mend(str(s)) for s in parsed.get("subject_variants") or []]
+    whole = [s for s in subjects if not copy_guard.problems(s)]
+    if len(whole) < len(subjects):
+        removed += [gap for s in subjects for gap in copy_guard.problems(s)]
+        subjects = whole or [
+            cleaned for cleaned in (copy_guard.clean(s)[0] for s in subjects) if cleaned
+        ]
+    if parsed.get("subject_variants") is not None:
+        parsed["subject_variants"] = subjects
+    for key in ("preheader", "body", "cta"):
+        if key in parsed:
+            parsed[key], found = copy_guard.clean_within(parsed[key])
+            removed += found
+    if parsed.get("subject_variants") == [] and removed:
+        raise copy_guard.UnfinishedCopy("every subject line the draft offered was unfinished")
+    copy_guard.insist(
+        {key: parsed.get(key) for key in ("subject_variants", "preheader", "body", "cta")},
+        "the draft",
+    )
+    return list(dict.fromkeys(removed))
 
 
 def _without_unsourced_figures(parsed: dict[str, Any], guard: figure_guard.Guard) -> list[str]:

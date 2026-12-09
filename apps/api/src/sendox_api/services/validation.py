@@ -54,6 +54,7 @@ from sendox_api.models import (
 from sendox_api.services import (
     brand_profile,
     claim_check,
+    copy_guard,
     personalisation,
     spam_check,
     voice_check,
@@ -206,6 +207,24 @@ async def validate(
     checks_run.append("claims.shape")
     if not claim_error:
         checks_run.append("claims.extracted")
+
+    # --- unfinished copy. Nothing stored now can hold a gap, but drafts
+    # written before that was true can, and so can one edited by hand.
+    gaps = copy_guard.problems(parts.everything)
+    if gaps:
+        findings.append(
+            Finding(
+                check="structure",
+                severity=Severity.BLOCKER,
+                summary="The email has unfinished copy in it.",
+                detail=(
+                    "A placeholder, a token with no fallback or a writer's note would be "
+                    "sent exactly as it is written. Remove it or finish the sentence."
+                ),
+                quote=", ".join(gaps[:4]),
+            )
+        )
+    checks_run.append("unfinished")
 
     # --- spam and compliance (FE-3, FE-4)
     spam_findings = spam_check.check(parts.everything, brand_copy=brand_copy(session))
