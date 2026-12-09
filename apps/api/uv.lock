@@ -2316,7 +2316,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.14" },
-    { name = "anthropic", marker = "extra == 'ai'", specifier = ">=0.40" },
+    { name = "anthropic", marker = "extra == 'ai'", specifier = ">=1.0" },
     { name = "boto3", specifier = ">=1.35" },
     { name = "celery", specifier = ">=5.4" },
     { name = "chromadb", marker = "extra == 'ai'", specifier = ">=1.5" },

@@ -483,6 +483,7 @@ async def critique(
         assembled=assembled,
         requested_by=requested_by,
         images=[claude.Image(data=data, media_type=media_type(data)) for data in images],
+        readable=parse,
     )
     scores, findings = parse(text)
     return scores, findings, row

@@ -29,6 +29,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from sendox_api.clients.claude import CACHE_MARK
+
 SLOT_PATTERN = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 
 
@@ -110,8 +112,7 @@ EMAIL_COPY_V2 = PromptTemplate(
         "- Return JSON only."
     ),
     body=(
-        "{brand_context}\n"
-        "\n"
+        "{brand_context}\n" + CACHE_MARK + "\n"
         "{retrieved_context}\n"
         "\n"
         "{product_context}\n"
@@ -347,8 +348,7 @@ EMAIL_BRIEF_V1 = PromptTemplate(
         "- Return JSON only."
     ),
     body=(
-        "{brand_context}\n"
-        "\n"
+        "{brand_context}\n" + CACHE_MARK + "\n"
         "{product_context}\n"
         "\n"
         "# What the merchant asked for\n"
@@ -378,7 +378,7 @@ EMAIL_BRIEF_SCHEMA = """Return a single JSON object, no prose around it:
 
 EMAIL_DESIGN_V1 = PromptTemplate(
     id="email.design",
-    version=1,
+    version=2,
     purpose="Design one email from blocks, inspired by several references (M11)",
     system=(
         "You are the designer. You are given a brief, a brand kit, the blocks "
@@ -426,15 +426,17 @@ EMAIL_DESIGN_V1 = PromptTemplate(
         "footer. A reader who has got that far has decided, and should not "
         "have to hunt."
     ),
+    # Ordered by how long each part stays the same, longest first, with a
+    # cache mark after each: the block vocabulary is the same for every
+    # brand, the brand for every email of that brand, and the catalogue and
+    # references for every attempt at this one email. Only the brief and the
+    # correction below them are new each call.
     body=(
-        "{brand_context}\n"
-        "\n"
-        "{blocks}\n"
-        "\n"
+        "{blocks}\n" + CACHE_MARK + "\n"
+        "{brand_context}\n" + CACHE_MARK + "\n"
         "{product_context}\n"
         "\n"
-        "{library}\n"
-        "\n"
+        "{library}\n" + CACHE_MARK + "\n"
         "# The brief\n"
         "\n"
         "{brief}\n"
@@ -506,14 +508,12 @@ EMAIL_FILL_V1 = PromptTemplate(
         "- Return one JSON object keyed by slot id, and nothing else."
     ),
     body=(
-        "{brand_context}\n"
-        "\n"
+        "{brand_context}\n" + CACHE_MARK + "\n"
         "{product_context}\n"
         "\n"
         "# The brief\n"
         "\n"
-        "{brief}\n"
-        "\n"
+        "{brief}\n" + CACHE_MARK + "\n"
         "# The design, and the slots it needs written\n"
         "\n"
         "{plan}\n"

@@ -25,6 +25,7 @@ from sendox_api.models.invitation import Invitation
 from sendox_api.models.job import Job, JobState
 from sendox_api.models.library_import import ImportKind, ImportStatus, LibraryImport
 from sendox_api.models.library_import_log import LibraryImportLog
+from sendox_api.models.llm_reply import LlmReply
 from sendox_api.models.membership import MemberRole, Membership
 from sendox_api.models.message import Message, MessageChannel, MessageStatus
 from sendox_api.models.prompt_log import PromptLog, PromptStatus
@@ -65,6 +66,7 @@ __all__ = [
     "LayoutChoiceSource",
     "LibraryImport",
     "LibraryImportLog",
+    "LlmReply",
     "MemberRole",
     "Membership",
     "Message",

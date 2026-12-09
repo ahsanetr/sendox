@@ -204,6 +204,22 @@ class Settings(BaseSettings):
     # design critic here cuts about an eighth off the cost of an email while
     # the creative step keeps the best model available.
     anthropic_check_model: str = "claude-sonnet-5"
+    # Spending. All three are off in production, where a merchant's build is
+    # always a real, fresh model call.
+    #
+    # `llm_cache` keeps every reply under the hash of the model and the whole
+    # prompt, and answers an identical question from the table instead of the
+    # API. On for tests and evaluation runs, where the same brief is built
+    # again and again and only the stage that changed should cost anything.
+    llm_cache: bool = False
+    # The same cache, for a workspace being shown to an audience: a brief that
+    # was built in rehearsal replays at once and for nothing. A rebuild still
+    # asks the model.
+    demo_mode: bool = False
+    # Send through the Message Batches API: half price, answered in minutes
+    # rather than seconds. Evaluation runs only — nobody waits at a screen
+    # for a batch.
+    llm_batch: bool = False
     # Only needed for an API key that is not scoped to a workspace
     # (sk-ant-usr-...). Console-issued keys carry their own workspace.
     anthropic_workspace_id: str | None = None

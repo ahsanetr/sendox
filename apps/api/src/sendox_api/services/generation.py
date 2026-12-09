@@ -24,8 +24,9 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 import structlog
 from sqlalchemy.orm import Session
@@ -69,7 +70,9 @@ def open_log(
         template_id=assembled.template_id,
         template_version=assembled.template_version,
         system=assembled.system,
-        prompt=assembled.body,
+        # Without the cache marks: they are instructions to the transport,
+        # and the log is read by people.
+        prompt=assembled.body.replace(claude.CACHE_MARK, "\n"),
         assembly=assembled.as_log(),
         estimated_tokens=assembled.estimated_tokens,
         status=PromptStatus.RUNNING,
@@ -120,6 +123,7 @@ async def run(
     requested_by: uuid.UUID | None = None,
     existing_log: PromptLog | None = None,
     images: Sequence[claude.Image] | None = None,
+    readable: Callable[[str], Any] | None = None,
 ) -> tuple[PromptLog, str]:
     """Send the assembled prompt; return its log row and the raw reply text.
 
@@ -131,7 +135,57 @@ async def run(
     written to the log: the log is read by people, a row holding six base64
     screenshots is unreadable, and the prompt already names which references
     were shown.
+
+    `readable` is the caller's own parser. A reply it raises `ValueError` on
+    is asked for once more — the same question, a fresh answer — because a
+    reply with a stray line after its JSON is a bad roll, not a bad prompt,
+    and failing a whole email on it costs everything spent getting that far.
+    Once only: a prompt that cannot be answered readably twice is the
+    caller's to deal with, and it gets the second reply to raise on itself.
     """
+    row, text = await _run_once(
+        settings,
+        session,
+        tenant_id,
+        agent=agent,
+        assembled=assembled,
+        requested_by=requested_by,
+        existing_log=existing_log,
+        images=images,
+    )
+    if readable is None:
+        return row, text
+    try:
+        readable(text)
+    except ValueError as exc:
+        log.warning("generation.unreadable_retrying", agent=agent, error=str(exc)[:160])
+        # Past the reply cache, which would hand the same unreadable text
+        # straight back.
+        with claude.fresh():
+            row, text = await _run_once(
+                settings,
+                session,
+                tenant_id,
+                agent=agent,
+                assembled=assembled,
+                requested_by=requested_by,
+                existing_log=row,
+                images=images,
+            )
+    return row, text
+
+
+async def _run_once(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    *,
+    agent: str,
+    assembled: AssembledPrompt,
+    requested_by: uuid.UUID | None = None,
+    existing_log: PromptLog | None = None,
+    images: Sequence[claude.Image] | None = None,
+) -> tuple[PromptLog, str]:
     row = existing_log or open_log(
         settings, session, tenant_id, agent=agent, assembled=assembled, requested_by=requested_by
     )
@@ -177,6 +231,8 @@ async def run(
         # bill, and it belongs where somebody watching cost can see it.
         cache_write=completion.cache_write_tokens,
         cache_read=completion.cache_read_tokens,
+        replayed=completion.replayed,
+        dollars=round(completion.dollars, 4),
         latency_ms=row.latency_ms,
     )
     return row, completion.text

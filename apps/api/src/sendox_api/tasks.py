@@ -52,8 +52,10 @@ def render_message(
     stops a *caller* retry from starting a second one at all.
     """
     import asyncio
+    import contextlib
     import uuid as _uuid
 
+    from sendox_api.clients import claude
     from sendox_api.db import tenant_session
     from sendox_api.models import Message
     from sendox_api.services import designer, jobs, validation
@@ -70,14 +72,20 @@ def render_message(
             message = session.get(Message, _uuid.UUID(message_id))
             if message is None:
                 raise RuntimeError("the draft disappeared before it could be built")
-            row = await designer.render(
-                settings,
-                session,
-                tenant,
-                message,
-                layout_id=layout_id,
-                requested_by=asked_by,
-            )
+            # A draft that has been built before is being built *again*, and
+            # somebody asked for that: it goes to the model whatever replies
+            # are kept. Only matters where replies are kept at all, which a
+            # normal production workspace is not.
+            again = designer.latest(session, message.id) is not None
+            with claude.fresh() if again else contextlib.nullcontext():
+                row = await designer.render(
+                    settings,
+                    session,
+                    tenant,
+                    message,
+                    layout_id=layout_id,
+                    requested_by=asked_by,
+                )
             return {
                 "render_id": str(row.id),
                 "message_id": message_id,

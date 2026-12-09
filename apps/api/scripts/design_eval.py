@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import time
 import uuid
@@ -35,6 +36,7 @@ from typing import Any
 
 from sqlalchemy import func, select, text
 
+from sendox_api.clients import claude
 from sendox_api.config import Settings
 from sendox_api.db import get_sessionmaker, global_session, tenant_session
 from sendox_api.models import (
@@ -68,6 +70,13 @@ OUT = ROOT / "var" / "design-eval"
 # reported because the pass bar is written in them, and this is reported
 # beside them because it is the number that means something.
 STRUCTURAL = ("spacing", "hero", "images")
+
+# What one email costs end to end — copy, design, checks, review and a
+# redesign in about half of them — measured over the runs of 9 December:
+# forty dollars across fifty-five emails. Rounded up.
+DOLLARS_PER_EMAIL = 0.80
+ASK_ABOVE_DOLLARS = 5.0
+BATCH_TOGETHER = 6
 
 
 def structural(run: Run) -> int:
@@ -113,6 +122,12 @@ class Run:
     # to be wrong, not sourced to anybody. Counted apart from blockers,
     # because the first is a question and the second is a refusal.
     confirms: list[str] = field(default_factory=list)
+    # What the model calls for this one email cost, counted as they were
+    # made. `replayed` calls were answered from kept replies and cost nothing.
+    dollars: float = 0.0
+    calls: int = 0
+    replayed: int = 0
+    cache_read_tokens: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -141,6 +156,10 @@ class Run:
             "pairwise_why": self.pairwise_why,
             "offer_answer": self.offer_answer,
             "confirms": self.confirms,
+            "dollars": round(self.dollars, 4),
+            "calls": self.calls,
+            "replayed": self.replayed,
+            "cache_read_tokens": self.cache_read_tokens,
         }
 
 
@@ -258,6 +277,16 @@ async def generate(
 ) -> None:
     """Write it, build it, and let production review it on its own queue."""
     started = time.monotonic()
+    with claude.ledger() as book:
+        await _generate(settings, tenant, run, review_here=review_here)
+    run.dollars, run.calls = book.dollars, len(book.calls)
+    run.replayed, run.cache_read_tokens = book.replayed, book.cache_read_tokens
+    run.seconds = time.monotonic() - started
+
+
+async def _generate(
+    settings: Settings, tenant: uuid.UUID, run: Run, *, review_here: bool = False
+) -> None:
     try:
         with tenant_session(settings, tenant) as session:
             brief_text = run.brief
@@ -302,7 +331,6 @@ async def generate(
                 session.commit()
     except Exception as exc:  # noqa: BLE001 — one brand failing is a result
         run.error = f"{type(exc).__name__}: {exc}"[:300]
-    run.seconds = time.monotonic() - started
 
 
 def collect(settings: Settings, run: Run) -> None:
@@ -395,11 +423,21 @@ async def run_all(
     out: str = "",
     review_here: bool = False,
     everything: bool = False,
+    only: str = "",
+    source: str = "runs.json",
+    batch: bool = False,
+    fresh: bool = False,
+    ok: bool = False,
 ) -> None:
+    # Kept replies on, always: an evaluation builds the same briefs again
+    # and again, and a stage whose prompt has not changed since the last
+    # run should not be paid for twice. `--fresh` is for measuring the
+    # model's variance rather than a change.
+    settings = settings.model_copy(update={"llm_cache": True, "llm_batch": batch})
     if again:
         # The same brands and the same briefs with their outcomes cleared:
         # a second measurement of the nine, not a new set.
-        stored = load()
+        stored = load(source)
         runs = [
             Run(brand=run.brand, tenant=run.tenant, brief_type=run.brief_type, brief=run.brief)
             for run in (stored if everything else not_clean(stored))
@@ -410,8 +448,29 @@ async def run_all(
         )
     else:
         runs = plan(settings)
+    if only:
+        # "bosant:sale,louvera:newsletter" — a brand's name, in part, and a
+        # brief type. The runs a fix touches, and no others.
+        wanted = [tuple(item.strip().lower().split(":")) for item in only.split(",") if item]
+        runs = [
+            run
+            for run in runs
+            if any(
+                brand in run.brand.lower() and (not kind or kind[0] == run.brief_type)
+                for brand, *kind in wanted
+            )
+        ]
     if limit:
         runs = runs[:limit]
+
+    # The rule: anything expected to cost more than five dollars is stated
+    # and waits for a yes. Kept replies make the real figure lower, never
+    # higher, so this is the ceiling.
+    expected = len(runs) * DOLLARS_PER_EMAIL * (0.5 if batch else 1.0)
+    print(f"expected cost: up to ${expected:.2f} for {len(runs)} emails")
+    if expected > ASK_ABOVE_DOLLARS and not ok:
+        print(f"over ${ASK_ABOVE_DOLLARS:.0f}: not started. Run again with --ok once approved.")
+        return
     # Beside the first measurement, never over it: the comparison is the
     # whole point of running them again.
     name = out or ("runs-offers.json" if again else "runs.json")
@@ -420,15 +479,35 @@ async def run_all(
         # that would look at the same email a second time whenever it starts.
         designer._queue_review = lambda *_, **__: None  # type: ignore[assignment]
     print(f"{len(runs)} runs across {len({run.brand for run in runs})} brands")
-    for index, run in enumerate(runs, start=1):
+
+    async def one(index: int, run: Run) -> None:
         print(f"[{index}/{len(runs)}] {run.brand} · {run.brief_type}: {run.brief[:60]}")
-        await generate(settings, run.brand, uuid.UUID(run.tenant), run, review_here=review_here)
+        with claude.fresh() if fresh else contextlib.nullcontext():
+            await generate(settings, run.brand, uuid.UUID(run.tenant), run, review_here=review_here)
         print(
-            f"      {'failed: ' + run.error if run.error else 'built ' + run.render_id[:8]} "
-            f"in {run.seconds:.0f}s"
+            f"      {run.brand} · {run.brief_type}: "
+            f"{'failed: ' + run.error if run.error else 'built ' + run.render_id[:8]} "
+            f"in {run.seconds:.0f}s, ${run.dollars:.2f} "
+            f"({run.calls} calls, {run.replayed} replayed)"
         )
         save(runs, name)
-    print(f"\nwritten to {save(runs, name)}")
+
+    if batch:
+        # Side by side. A batch answers in minutes, and eleven emails each
+        # waiting their turn behind fifteen of those is a day; together it
+        # is about as long as the slowest one.
+        gate = asyncio.Semaphore(BATCH_TOGETHER)
+
+        async def gated(index: int, run: Run) -> None:
+            async with gate:
+                await one(index, run)
+
+        await asyncio.gather(*(gated(i, run) for i, run in enumerate(runs, start=1)))
+    else:
+        for index, run in enumerate(runs, start=1):
+            await one(index, run)
+    print(f"\ncost: ${sum(run.dollars for run in runs):.2f} for {len(runs)} emails")
+    print(f"written to {save(runs, name)}")
 
 
 def _blocks_of(render: Any) -> list[str]:
@@ -589,6 +668,17 @@ def report(settings: Settings, name: str = "runs.json") -> None:
             + (f"  [{run.error[:40]}]" if run.error else "")
         )
 
+    spent = [run for run in runs if run.calls]
+    if spent:
+        print("\ncost per email:")
+        for run in spent:
+            print(
+                f"  {run.brand[:22]:22} {run.brief_type:11} ${run.dollars:5.2f}  "
+                f"{run.calls} calls, {run.replayed} replayed, "
+                f"{run.cache_read_tokens} tokens read from cache"
+            )
+        print(f"  total ${sum(run.dollars for run in spent):.2f}")
+
     scored = [run for run in runs if run.total]
     if scored:
         print(f"\npass bar: design ≥ {bar['design_total']}/16, no zeros, no blockers")
@@ -685,6 +775,12 @@ def main() -> None:
     )
     parser.add_argument("--out", default="", help="results file to write for run")
     parser.add_argument(
+        "--only", default="", help='with run: "brand:type,brand:type" — just these runs'
+    )
+    parser.add_argument("--batch", action="store_true", help="half price, minutes per call")
+    parser.add_argument("--fresh", action="store_true", help="ignore kept replies")
+    parser.add_argument("--ok", action="store_true", help="the cost was approved")
+    parser.add_argument(
         "--review-here",
         action="store_true",
         help="run the visual review in this process instead of queueing it",
@@ -704,6 +800,11 @@ def main() -> None:
                 out=args.out,
                 review_here=args.review_here,
                 everything=args.everything,
+                only=args.only,
+                source=args.name,
+                batch=args.batch,
+                fresh=args.fresh,
+                ok=args.ok,
             )
         )
     elif args.action == "pairwise":
