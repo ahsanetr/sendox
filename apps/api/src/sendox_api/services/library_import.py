@@ -30,6 +30,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import structlog
 from sqlalchemy import func, select
@@ -274,6 +275,60 @@ class StandIn:
     colour_names: tuple[str, ...] = ()
 
 
+def placeholder(label: str, width: int, height: int, *, dark: bool = False) -> str:
+    """A grey rectangle that says what photograph belongs in it.
+
+    A reference imported as a picture has no photographs to draw, and the
+    renderer — rightly, for an email being sent — drops a band that has no
+    picture. On a review card that meant a hero, two split panels and a row
+    of products became blank space, and the reviewer was asked to judge a
+    structure they could not see. So the slot is drawn, labelled, and plainly
+    not a photograph.
+
+    A data URI rather than a hosted file: it is the importer's own drawing,
+    nothing has to be fetched, and no URL exists for it to end up in a spec.
+    `dark` is for a hero, whose words are set in the kit's light colour.
+    """
+    fill, ink = ("#8d8d8d", "#f2f2f2") if dark else ("#dcdcdc", "#6b6b6b")
+    size = max(13, min(22, width // 16))
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"'
+        f' viewBox="0 0 {width} {height}">'
+        f'<rect width="{width}" height="{height}" fill="{fill}"/>'
+        f'<rect x="6" y="6" width="{width - 12}" height="{height - 12}" fill="none"'
+        f' stroke="{ink}" stroke-width="1" stroke-dasharray="6 5" opacity="0.6"/>'
+        f'<text x="{width // 2}" y="{height * 0.3 if dark else height / 2:.0f}"'
+        f' font-family="Helvetica, Arial, sans-serif" font-size="{size}"'
+        f' fill="{ink}" text-anchor="middle" dominant-baseline="middle">{label}</text>'
+        "</svg>"
+    )
+    return "data:image/svg+xml," + quote(svg, safe="")
+
+
+def with_placeholders(spec: Any) -> Any:
+    """The spec, with every empty image slot drawn as a labelled placeholder.
+
+    Only for the picture of a reference. The stored spec keeps its empty
+    strings: a placeholder that reached the library would be a grey box in
+    somebody's moodboard.
+    """
+    sections = []
+    for section in spec.sections:
+        kind = getattr(section, "block", "")
+        empty = not (getattr(section, "image_url", "") or "").strip()
+        if kind == "hero_overlay" and empty:
+            height = int("".join(ch for ch in section.height if ch.isdigit()) or 0) or 520
+            section = section.model_copy(
+                update={"image_url": placeholder("hero image", 600, height, dark=True)}
+            )
+        elif kind == "lifestyle_image" and empty:
+            section = section.model_copy(
+                update={"image_url": placeholder("lifestyle image", 556, 360)}
+            )
+        sections.append(section)
+    return spec.model_copy(update={"sections": sections})
+
+
 def stand_ins(spec: Any) -> dict[str, Any]:
     """One stand-in per product the derived spec refers to."""
     from sendox_api.design.renderer import _refs
@@ -286,7 +341,9 @@ def stand_ins(spec: Any) -> dict[str, Any]:
             # `meta` is where the importer is told to put the visible name;
             # the id is a slug of it, so it reads tolerably either way.
             name = (getattr(ref, "meta", "") or ref.product_id.replace("-", " ")).strip()
-            out[ref.product_id] = StandIn(title=name[:120])
+            out[ref.product_id] = StandIn(
+                title=name[:120], image_url=placeholder("product image", 400, 400)
+            )
     return out
 
 
@@ -444,6 +501,58 @@ async def process(settings: Settings, session: Session, import_id: uuid.UUID) ->
     return row
 
 
+async def redraw(settings: Settings, session: Session, import_id: uuid.UUID) -> LibraryImport:
+    """Draw the stored spec again and compare it again. Derives nothing.
+
+    For when the *drawing* changes and the description has not: a renderer
+    fix, or placeholders where there was blank space. Processing the file
+    again would also work and would also throw away a spec somebody has
+    already read and may have corrected, at the price of a second vision call
+    to get back roughly what was there.
+    """
+    from sendox_api.design import renderer as block_renderer
+    from sendox_api.design.spec import EmailSpec
+
+    row = session.get(LibraryImport, import_id)
+    if row is None:
+        raise CannotProcess("that import is not here any more")
+    try:
+        spec = EmailSpec.model_validate(row.spec)
+    except ValueError as exc:
+        raise CannotProcess("there is no valid spec to draw") from exc
+    original = asset_store.fetch(settings, row.shot_wide_key) if row.shot_wide_key else None
+    if original is None:
+        raise CannotProcess("the photograph of the original is gone")
+
+    built = await block_renderer.render(
+        settings, with_placeholders(spec), library_derive.neutral_kit(), stand_ins(spec)
+    )
+    if not built.html:
+        raise CannotProcess(f"the spec did not compile: {'; '.join(built.errors or [])[:300]}")
+
+    picture_only = row.kind is not ImportKind.EML
+    with tempfile.TemporaryDirectory(prefix="sendox-redraw-") as work:
+        ours = _photograph(settings, built.html, Path(work) / "ours")
+    row.compare_verdict, row.compare_note = await library_derive.compare(
+        settings,
+        session,
+        row.id,
+        original=original,
+        ours=ours.wide,
+        picture_only=picture_only,
+    )
+    row.shot_ours_key = f"{SHOT_PREFIX}/{row.id.hex}-ours.png"
+    asset_store.put(
+        settings,
+        row.shot_ours_key,
+        ours.wide,
+        content_type="image/png",
+        cache_control=asset_store.LIBRARY_CACHE,
+    )
+    session.flush()
+    return row
+
+
 async def _run(settings: Settings, session: Session, row: LibraryImport) -> None:
     raw = asset_store.fetch(settings, row.inbox_key)
     if raw is None:
@@ -538,7 +647,7 @@ async def _run(settings: Settings, session: Session, row: LibraryImport) -> None
             from sendox_api.design import renderer as block_renderer
 
             built = await block_renderer.render(
-                settings, spec, library_derive.neutral_kit(), stand_ins(spec)
+                settings, with_placeholders(spec), library_derive.neutral_kit(), stand_ins(spec)
             )
             rendered_html = built.html or ""
             # MJML validates strictly and refuses the whole document for one

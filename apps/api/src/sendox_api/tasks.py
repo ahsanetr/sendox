@@ -454,6 +454,27 @@ def import_library_file(self: Any, import_id: str) -> dict[str, Any]:
     return answer
 
 
+@celery_app.task(name="sendox.redraw_library_import", bind=True, max_retries=0)
+def redraw_library_import(self: Any, import_id: str) -> dict[str, Any]:
+    """Draw one import's stored spec again and compare it again.
+
+    On the library queue because it needs the browser, which only that worker
+    has. One vision call, for the comparison; the spec is not touched. A
+    failure leaves the row exactly as it was, since the transaction rolls
+    back, and is reported to whoever asked.
+    """
+    import asyncio
+    import uuid as _uuid
+
+    from sendox_api.db import owner_session
+    from sendox_api.services import library_import
+
+    settings = get_settings()
+    with owner_session(settings) as session:
+        row = asyncio.run(library_import.redraw(settings, session, _uuid.UUID(import_id)))
+        return {"import": import_id, "verdict": row.compare_verdict}
+
+
 @celery_app.task(name="sendox.read_swatch_colours", bind=True, max_retries=1)
 def read_swatch_colours(self: Any, tenant_id: str) -> dict[str, Any]:
     """Read each colourway's colour off its own photograph.

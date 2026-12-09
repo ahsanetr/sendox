@@ -57,6 +57,7 @@ celery_app.conf.update(
     task_routes={
         "sendox.review_render": {"queue": QA_QUEUE},
         "sendox.import_library_file": {"queue": LIBRARY_QUEUE},
+        "sendox.redraw_library_import": {"queue": LIBRARY_QUEUE},
     },
     # Periodic jobs land here as phases need them (e.g. the 15-minute Shopify
     # incremental sync in phase 2.1).

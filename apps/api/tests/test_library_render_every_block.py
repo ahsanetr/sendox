@@ -204,3 +204,33 @@ def test_a_block_that_names_one_product_is_drawn() -> None:
     mjml = block_renderer.to_mjml(spec, derive.neutral_kit(), library_import.stand_ins(spec))
     assert "Some are deep grey." in mjml
     assert "Every colour it comes in" in mjml
+
+
+def test_a_picture_import_draws_its_image_slots_as_labelled_placeholders() -> None:
+    """A reviewer cannot judge a structure whose bands are blank space."""
+    from sendox_api.services import library_import
+
+    spec = EmailSpec.model_validate(
+        {
+            "title": "t",
+            "sections": [
+                {"block": "hero_overlay", "image_url": "", "headline": "Two colours."},
+                {"block": "lifestyle_image", "image_url": ""},
+                {
+                    "block": "product_grid_2",
+                    "products": [{"product_id": "a"}, {"product_id": "b"}],
+                },
+            ],
+        }
+    )
+    kit = derive.neutral_kit()
+    bare = block_renderer.to_mjml(spec, kit, {})
+    drawn = block_renderer.to_mjml(
+        library_import.with_placeholders(spec), kit, library_import.stand_ins(spec)
+    )
+
+    assert "mj-hero" not in bare and "mj-hero" in drawn
+    for label in ("hero%20image", "lifestyle%20image", "product%20image"):
+        assert label in drawn
+    # The stored spec is what reaches the library; a placeholder must not.
+    assert all(not getattr(s, "image_url", "") for s in spec.sections)

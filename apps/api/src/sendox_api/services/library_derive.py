@@ -646,12 +646,14 @@ async def compare(
             "render of the specification derived from it, in a stand-in brand kit."
             + (
                 "\n\n**This one was imported as a picture, so there are no "
-                "photographs to render at all.** Every image band is empty and "
-                "every product shot is missing, and none of that is a difference "
-                "worth reporting — the first three comparisons reported it anyway "
-                "and said `different` about descriptions that had kept the whole "
-                "structure. Judge the order of the bands, what each band is for, "
-                "and where the emphasis sits. Nothing else."
+                "photographs to render at all.** Where a photograph belongs the "
+                "render shows a grey box labelled with what goes there — `hero "
+                "image`, `lifestyle image`, `product image` — and a grey box in "
+                "the right place is the band being kept, not lost. None of that "
+                "is a difference worth reporting: the first three comparisons "
+                "reported it anyway and said `different` about descriptions that "
+                "had kept the whole structure. Judge the order of the bands, what "
+                "each band is for, and where the emphasis sits. Nothing else."
                 if picture_only
                 else ""
             )
