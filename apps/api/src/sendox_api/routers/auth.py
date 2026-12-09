@@ -3,11 +3,13 @@
 from datetime import datetime
 from typing import Annotated, Any
 
+import structlog
 from fastapi import APIRouter, Cookie, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field
 
 from sendox_api import email as mail
 from sendox_api import tasks
+from sendox_api.clients import google_identity
 from sendox_api.config import Settings
 from sendox_api.db import global_session, user_session
 from sendox_api.dependencies import CurrentUser, SettingsDep, is_local
@@ -20,7 +22,7 @@ from sendox_api.security import (
     create_access_token,
     decode_access_token,
 )
-from sendox_api.services import auth, session_revocation, workspaces
+from sendox_api.services import auth, public_brand, session_revocation, workspaces
 from sendox_api.services.errors import (
     AccountInactive,
     EmailAlreadyRegistered,
@@ -31,6 +33,7 @@ from sendox_api.services.errors import (
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+log = structlog.get_logger(__name__)
 
 Password = Annotated[str, Field(min_length=MIN_PASSWORD_LENGTH, max_length=200)]
 
@@ -42,6 +45,16 @@ class RegisterRequest(BaseModel):
     workspace_name: str | None = Field(
         default=None, max_length=200, description="Creates a first workspace if given"
     )
+    website: str | None = Field(
+        default=None,
+        max_length=300,
+        description="The brand's website. Creates a first workspace and reads the site.",
+    )
+
+
+class GoogleRequest(BaseModel):
+    credential: str = Field(min_length=20, max_length=4096, description="Google's ID token")
+    website: str | None = Field(default=None, max_length=300)
 
 
 class LoginRequest(BaseModel):
@@ -124,6 +137,51 @@ def _set_session_cookie(response: Response, settings: Settings, token: str) -> N
     )
 
 
+def _website(raw: str | None) -> str | None:
+    """The address as we will fetch it, or a 422 saying what is wrong with it."""
+    if not (raw or "").strip():
+        return None
+    try:
+        return public_brand.normalise_url(raw or "")
+    except public_brand.CannotIngest as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+def _workspace_from_website(session: Any, user: User, url: str) -> None:
+    """A first workspace named after the site, to be read once the person is confirmed.
+
+    Built the way "try a brand" builds one — from the brand's public pages —
+    because that is the only reading of a site that needs nothing connected.
+    """
+    workspaces.create_workspace(
+        session, user, public_brand.brand_name_from(url), sandbox=True, source_url=url
+    )
+
+
+def _start_reading(settings: Settings, user_id: Any) -> None:
+    """Read the site of every workspace this person made from a website and has not read.
+
+    Called at the moment an address is proved, not at registration: until
+    then anybody could have typed it, and reading a shop on the say-so of an
+    address nobody owns is a way to make us crawl sites for strangers.
+    """
+    with user_session(settings, user_id) as session:
+        tenant_ids = [m.tenant_id for m in workspaces.memberships_for_user(session, user_id)]
+    pending = []
+    with global_session(settings) as session:
+        for tenant_id in tenant_ids:
+            tenant = session.get(Tenant, tenant_id)
+            if tenant is not None and tenant.sandbox and tenant.source_url:
+                pending.append(str(tenant.id))
+    for workspace_id in pending:
+        try:
+            tasks.run_sandbox_pipeline.delay(workspace_id)
+        except Exception as exc:  # noqa: BLE001 - never fail a sign-in over the queue
+            # The queue being down must not stop somebody signing in; the
+            # workspace is there, and this says why its site was not read.
+            log.warning("auth.site_reading_not_queued", tenant=workspace_id, error=str(exc)[:200])
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED, summary="Create an account")
 async def register(
     request: RegisterRequest, settings: SettingsDep, http_request: Request
@@ -133,10 +191,13 @@ async def register(
     The account cannot sign in until the link is followed, which proves the address
     belongs to the person and keeps the sending domain's reputation intact.
     """
+    website = _website(request.website)
     try:
         with global_session(settings) as session:
             user, token = auth.register(session, request.email, request.password, request.full_name)
-            if request.workspace_name:
+            if website:
+                _workspace_from_website(session, user, website)
+            elif request.workspace_name:
                 workspaces.create_workspace(session, user, request.workspace_name)
             session.flush()
             payload = _user_out(user)
@@ -170,10 +231,13 @@ async def verify_email(
             user = auth.verify_email(session, request.token)
             session.flush()
             payload = _user_out(user)
+            user_id = user.id
             token, _ = create_access_token(settings, user.id)
     except TokenNotUsable as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    # A confirmation link works once, so this runs once per account.
+    _start_reading(settings, user_id)
     _set_session_cookie(response, settings, token)
     return {"user": payload, "access_token": token, "token_type": "bearer"}
 
@@ -218,6 +282,57 @@ async def login(request: LoginRequest, response: Response, settings: SettingsDep
     _set_session_cookie(response, settings, token)
     return {
         "user": payload,
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_at": expires_at,
+    }
+
+
+@router.get("/google", summary="Whether Google sign-in is offered, and its client id")
+async def google_config(settings: SettingsDep) -> dict[str, Any]:
+    """The client id is public by design: Google's button cannot be drawn without it."""
+    configured = google_identity.is_configured(settings)
+    return {"client_id": settings.google_client_id.strip() if configured else None}
+
+
+@router.post("/google", summary="Sign in, or create an account, with Google")
+async def google_sign_in(
+    request: GoogleRequest, response: Response, settings: SettingsDep
+) -> dict[str, Any]:
+    """One button for both, because the person does not know which they need.
+
+    Somebody who has an account is signed in; somebody who has none gets one,
+    already confirmed, since Google has vouched for the address.
+    """
+    website = _website(request.website)
+    try:
+        identity = await google_identity.verify(settings, request.credential)
+    except google_identity.GoogleSignInUnavailable as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except google_identity.GoogleTokenRejected as exc:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+
+    try:
+        with global_session(settings) as session:
+            user, created = auth.sign_in_with_google(session, identity.email, identity.name)
+            # Only for a new account: an existing one already has its
+            # workspaces, and a stray value in the form must not add another.
+            if created and website:
+                _workspace_from_website(session, user, website)
+            session.flush()
+            payload = _user_out(user)
+            user_id = user.id
+            token, expires_at = create_access_token(settings, user.id)
+    except AccountInactive as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+    if created and website:
+        _start_reading(settings, user_id)
+
+    _set_session_cookie(response, settings, token)
+    return {
+        "user": payload,
+        "created": created,
         "access_token": token,
         "token_type": "bearer",
         "expires_at": expires_at,

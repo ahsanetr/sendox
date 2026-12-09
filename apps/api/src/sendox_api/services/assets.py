@@ -27,7 +27,7 @@ import io
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -443,7 +443,23 @@ def candidates(session: Session) -> list[tuple[str, str, str | None, str]]:
     # and its collection banners. These are the pictures a hero wants, and
     # under a ceiling they must not be the ones that are cut.
     scene_roles = ("home", "collection", "about")
-    pages = list(session.scalars(select(BrandPage)))
+    # In a stated order. Unordered, the database returned pages in whatever
+    # order it liked, and since the ceiling keeps the first hundred-odd and a
+    # near-duplicate keeps whichever copy came first, two readings of the
+    # same shop ended up with different pictures.
+    pages = list(session.scalars(select(BrandPage).order_by(BrandPage.url)))
+    # Only what the latest reading of the site saw. Pages are kept across
+    # crawls, so a workspace read five times held pictures from pages the
+    # crawl no longer chooses, and looked nothing like the same shop read
+    # once. Skipped when the latest crawl was stopped almost at once: a shop
+    # that refused us after two pages has not lost its pictures.
+    latest = max((page.crawled_at for page in pages if page.crawled_at), default=None)
+    if latest is not None:
+        fresh = [
+            page for page in pages if page.crawled_at and latest - page.crawled_at <= SAME_CRAWL
+        ]
+        if len(fresh) >= MIN_PAGES_TO_TRUST:
+            pages = fresh
     pages.sort(key=lambda page: 0 if (page.role or page.kind) in scene_roles else 1)
     for page in pages:
         if (page.role or page.kind) == "product":
@@ -451,7 +467,7 @@ def candidates(session: Session) -> list[tuple[str, str, str | None, str]]:
         for url in page.images or []:
             add(url, "page", None, "")
 
-    for product in session.scalars(select(Product)):
+    for product in session.scalars(select(Product).order_by(Product.shopify_product_id)):
         for index, url in enumerate((product.media or [])[:MAX_PER_PRODUCT]):
             # "Salvie sengesett" for the first, "Salvie sengesett 2" after —
             # distinct enough to name, obvious enough to mean something.
@@ -459,6 +475,34 @@ def candidates(session: Session) -> list[tuple[str, str, str | None, str]]:
             add(url, "product", product.shopify_product_id, f"{product.title}{suffix}")
 
     return out[:MAX_CANDIDATES]
+
+
+# Pages stamped within this of the newest belong to the same crawl.
+SAME_CRAWL = timedelta(minutes=30)
+# A crawl that read fewer pages than this was cut short too early to judge by.
+MIN_PAGES_TO_TRUST = 4
+
+
+def forget_unseen(session: Session, wanted: list[tuple[str, str, str | None, str]]) -> int:
+    """Drop pictures the site no longer shows, so the pool is the shop as it is.
+
+    Only what the crawler found itself. A picture the merchant added, pinned,
+    relabelled or excluded is their decision and outlives any crawl.
+    """
+    keep = {url for url, *_ in wanted}
+    if not keep:
+        return 0
+    gone = 0
+    for row in session.scalars(
+        select(BrandAsset).where(BrandAsset.source.in_(("page", "product")))
+    ):
+        meta = row.meta or {}
+        if row.url in keep or meta.get("pinned") or meta.get("shot_by") or row.rejected == EXCLUDED:
+            continue
+        session.delete(row)
+        gone += 1
+    session.flush()
+    return gone
 
 
 async def build_pool(settings: Settings, session: Session, tenant_id: uuid.UUID) -> dict[str, int]:
@@ -469,7 +513,14 @@ async def build_pool(settings: Settings, session: Session, tenant_id: uuid.UUID)
     needs one, and produces a letter — for a cosmetics brand with four
     thousand product photographs.
     """
-    counts = await collect(session, tenant_id, candidates(session))
+    wanted = candidates(session)
+    forgotten = forget_unseen(session, wanted)
+    counts = {**await collect(session, tenant_id, wanted), "forgotten": forgotten}
+    # Every picture kept, not the first two dozen. A picture nobody has
+    # looked at is filed by where it was found — anything from a page as a
+    # scene — and that guess was shown as if it were known. So a shop read
+    # once showed mostly "scenes", the same shop read three times showed
+    # them sorted properly, and the two looked like different shops.
     described = await tag(settings, session, tenant_id, limit=DESCRIBED_ON_BUILD)
     return {**counts, "described": described.get("tagged", 0)}
 
@@ -649,7 +700,8 @@ EXCLUDED = "excluded by you"
 # brings its own pictures with it.
 MAX_CANDIDATES = 120
 MAX_PER_PRODUCT = 3
-DESCRIBED_ON_BUILD = 24
+# The ceiling on candidates, so one build describes everything it keeps.
+DESCRIBED_ON_BUILD = MAX_CANDIDATES
 
 
 def shot_of(asset: object) -> str:
@@ -747,6 +799,11 @@ async def tag(
                     cached.mood,
                     cached.tagged_at,
                 )
+                # The kind of picture too: it was left behind, so the second
+                # copy of a photograph fell back to a guess.
+                kind = (cached.meta or {}).get("shot")
+                if kind in SHOTS:
+                    row.meta = {**(row.meta or {}), "shot": kind}
                 counts["skipped"] += 1
                 continue
 

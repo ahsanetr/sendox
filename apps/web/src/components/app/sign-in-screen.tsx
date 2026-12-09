@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { forgotPassword, login, register, verifyEmail } from "@/lib/api";
+import { GoogleButton } from "@/components/app/google-button";
 import { useSession } from "@/lib/session";
 
 type Mode = "signin" | "signup" | "forgot";
@@ -22,7 +23,7 @@ export function SignInScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
-  const [workspaceName, setWorkspaceName] = useState("");
+  const [website, setWebsite] = useState("");
   const [pendingToken, setPendingToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +38,7 @@ export function SignInScreen() {
           email,
           password,
           full_name: fullName || undefined,
-          workspace_name: workspaceName || undefined,
+          website: website.trim() || undefined,
         });
         setPendingToken(created.dev_verification_token);
       } else if (mode === "forgot") {
@@ -103,8 +104,9 @@ export function SignInScreen() {
             Your store’s marketing, planned and written by AI. Approved by you.
           </h1>
           <p className="text-base leading-relaxed text-brand-deep-muted">
-            Connect Shopify and Sendox learns your voice, drafts the campaigns
-            worth sending, and waits for your approval before anything goes out.
+            Give Sendox your website and it learns your voice, drafts the
+            campaigns worth sending, and waits for your approval before
+            anything goes out.
           </p>
         </div>
 
@@ -229,7 +231,7 @@ export function SignInScreen() {
                 </h2>
                 <p className="text-muted-foreground">
                   {mode === "signup"
-                    ? "Connect your Shopify store in the next step"
+                    ? "Tell us your website and Sendox starts learning your brand"
                     : mode === "forgot"
                       ? "We will email you a link to choose a new one."
                       : "Sign in to your workspace"}
@@ -289,16 +291,23 @@ export function SignInScreen() {
 
               {mode === "signup" && (
                 <Labelled
-                  label="Brand name"
-                  htmlFor="signin-workspace"
-                  hint="This becomes your first workspace."
+                  label="Your website"
+                  htmlFor="signin-website"
+                  hint="Sendox reads it to learn your brand: its look, its voice and its products. Joining a teammate's workspace? Leave this empty."
                 >
                   <input
-                    id="signin-workspace"
-                    value={workspaceName}
-                    onChange={(event) => setWorkspaceName(event.target.value)}
+                    id="signin-website"
+                    // Text, not url: a url field refuses "yourstore.com"
+                    // without https:// in front, which nobody types.
+                    type="text"
+                    inputMode="url"
+                    autoComplete="url"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={website}
+                    onChange={(event) => setWebsite(event.target.value)}
                     className={FIELD}
-                    placeholder="Northpeak Outdoor"
+                    placeholder="yourstore.com"
                   />
                 </Labelled>
               )}
@@ -323,6 +332,14 @@ export function SignInScreen() {
                       ? "Email me a link"
                       : "Sign in"}
               </button>
+
+              {mode !== "forgot" && (
+                <GoogleButton
+                  website={mode === "signup" ? website : undefined}
+                  onSignedIn={refresh}
+                  onError={setError}
+                />
+              )}
 
               <button
                 type="button"

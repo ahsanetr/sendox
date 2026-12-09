@@ -349,10 +349,23 @@ export const register = (body: {
   password: string;
   full_name?: string;
   workspace_name?: string;
+  /** The brand's website. Creates the first workspace and reads the site. */
+  website?: string;
 }) =>
   request<RegisterResult>("/auth/register", {
     method: "POST",
     body: JSON.stringify(body),
+  });
+
+/** Whether "Continue with Google" is set up; `client_id` is null when not. */
+export const getGoogleSignIn = () =>
+  request<{ client_id: string | null }>("/auth/google");
+
+/** Sign in, or create an account, with what Google's button handed back. */
+export const googleSignIn = (credential: string, website?: string) =>
+  request<{ user: Me["user"]; created: boolean }>("/auth/google", {
+    method: "POST",
+    body: JSON.stringify({ credential, website }),
   });
 
 export const verifyEmail = (token: string) =>
@@ -418,9 +431,22 @@ export const getInvitations = (id: string) =>
   request<Invitation[]>(`/workspaces/${id}/invitations`);
 
 export const inviteMember = (id: string, email: string, role: MemberRole) =>
-  request<{ invitation: Invitation; dev_invitation_token: string | null }>(
-    `/workspaces/${id}/invitations`,
-    { method: "POST", body: JSON.stringify({ email, role }) },
+  request<{
+    invitation: Invitation;
+    /** True when this replaced an invitation that was still open. */
+    resent?: boolean;
+    /** The link the email carries, for sending by hand if it does not arrive. */
+    invite_link?: string;
+    dev_invitation_token: string | null;
+  }>(`/workspaces/${id}/invitations`, {
+    method: "POST",
+    body: JSON.stringify({ email, role }),
+  });
+
+export const withdrawInvitation = (id: string, invitationId: string) =>
+  request<{ status: string; email: string }>(
+    `/workspaces/${id}/invitations/${invitationId}`,
+    { method: "DELETE" },
   );
 
 export const acceptInvitation = (token: string) =>

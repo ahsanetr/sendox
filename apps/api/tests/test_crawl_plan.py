@@ -503,3 +503,18 @@ def test_an_answer_printed_as_escaped_html_is_read_as_text() -> None:
     assert storefront.structured_lines(html) == [
         "Q: What are net carbs? A: Not all carbs are equal. We've done the maths."
     ]
+
+
+def test_collections_are_chosen_the_same_way_whatever_their_dates() -> None:
+    """A collection's date moves when stock does; the choice must not."""
+
+    def chosen(dates: list[str]) -> list[str]:
+        candidates = [
+            Candidate(f"{SHOP}/collections/c-{n}", FROM_SITEMAP, lastmod=dates[n])
+            for n in range(12)
+        ]
+        return [t.url for t in plan(candidates) if t.role == "collection"]
+
+    monday = [f"2026-11-{n + 10}" for n in range(12)]
+    tuesday = list(reversed(monday))
+    assert chosen(monday) == chosen(tuesday)

@@ -306,3 +306,159 @@ def test_a_signed_out_list_that_cannot_be_reached_does_not_lock_everyone_out() -
         session_revocation.revoke(nowhere, "any-token", datetime.now(UTC) + timedelta(hours=1))
         is False
     )
+
+
+# ------------------------------------------------- a website at registration
+
+
+def test_a_website_at_registration_becomes_the_first_workspace(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Named after the site, and read only once the address is confirmed."""
+    from sendox_api import tasks
+
+    queued: list[str] = []
+    monkeypatch.setattr(tasks.run_sandbox_pipeline, "delay", lambda tenant: queued.append(tenant))
+
+    created = client.post(
+        "/auth/register",
+        json={
+            "email": unique_email(),
+            "password": STRONG_PASSWORD,
+            "website": "www.northwind-supply.com/collections/all",
+        },
+    )
+    assert created.status_code == 201
+    # Anybody can type an address; nothing is fetched for one nobody has proved.
+    assert queued == []
+
+    confirmed = client.post(
+        "/auth/verify-email", json={"token": created.json()["dev_verification_token"]}
+    )
+    assert confirmed.status_code == 200
+
+    spaces = client.get("/auth/me").json()["workspaces"]
+    assert [space["name"] for space in spaces] == ["Northwind Supply"]
+    assert queued == [spaces[0]["id"]]
+    assert client.delete("/auth/me").status_code == 200
+
+
+@pytest.mark.parametrize("website", ["localhost:3000", "not a website", "ftp://shop.com"])
+def test_a_website_that_cannot_be_read_is_refused_before_an_account_is_made(
+    client: TestClient, website: str
+) -> None:
+    address = unique_email()
+    refused = client.post(
+        "/auth/register",
+        json={"email": address, "password": STRONG_PASSWORD, "website": website},
+    )
+    assert refused.status_code == 422
+    # The address is still free: a typo in the website did not use it up.
+    again = client.post("/auth/register", json={"email": address, "password": STRONG_PASSWORD})
+    assert again.status_code == 201
+
+
+# ------------------------------------------------------- sign in with Google
+
+
+def _google(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, email: str, **claims: object
+) -> None:
+    """Stand in for Google: what `tokeninfo` would answer for a good token."""
+    from sendox_api.clients import google_identity
+
+    monkeypatch.setattr(settings, "google_client_id", "sendox-test.apps.googleusercontent.com")
+    answer = {
+        "aud": "sendox-test.apps.googleusercontent.com",
+        "iss": "https://accounts.google.com",
+        "email": email,
+        "email_verified": "true",
+        "name": "Google Person",
+        **claims,
+    }
+
+    async def verify(current: Settings, credential: str) -> google_identity.GoogleIdentity:
+        return google_identity.identity_from(current, answer)
+
+    monkeypatch.setattr(google_identity, "verify", verify)
+
+
+CREDENTIAL = "a-google-id-token-long-enough-to-pass"
+
+
+def test_google_is_not_offered_until_it_is_configured(client: TestClient) -> None:
+    assert client.get("/auth/google").json() == {"client_id": None}
+    refused = client.post("/auth/google", json={"credential": CREDENTIAL})
+    assert refused.status_code == 503
+
+
+def test_a_first_google_sign_in_creates_a_confirmed_account(
+    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    address = unique_email("google")
+    _google(monkeypatch, settings, address)
+
+    first = client.post("/auth/google", json={"credential": CREDENTIAL})
+    assert first.status_code == 200
+    assert first.json()["created"] is True
+    assert first.json()["user"]["email_verified"] is True
+    assert client.get("/auth/me").json()["user"]["email"] == address
+
+    # The second time it is the same account, not another.
+    second = client.post("/auth/google", json={"credential": CREDENTIAL})
+    assert second.json()["created"] is False
+    assert second.json()["user"]["id"] == first.json()["user"]["id"]
+    assert client.delete("/auth/me").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"aud": "somebody-elses-app.apps.googleusercontent.com"},
+        {"iss": "https://accounts.example.com"},
+        {"email_verified": "false"},
+    ],
+)
+def test_a_google_token_we_should_not_trust_is_refused(
+    client: TestClient,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    claims: dict[str, object],
+) -> None:
+    from sendox_api.clients import google_identity
+
+    _google(monkeypatch, settings, unique_email("google"), **claims)
+
+    async def verify(current: Settings, credential: str) -> google_identity.GoogleIdentity:
+        answer = {
+            "aud": "sendox-test.apps.googleusercontent.com",
+            "iss": "https://accounts.google.com",
+            "email": unique_email("google"),
+            "email_verified": "true",
+            **claims,
+        }
+        return google_identity.identity_from(current, answer)
+
+    monkeypatch.setattr(google_identity, "verify", verify)
+    refused = client.post("/auth/google", json={"credential": CREDENTIAL})
+    assert refused.status_code == 401
+    assert client.get("/auth/me").status_code == 401
+
+
+def test_google_takes_over_an_account_nobody_confirmed(
+    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stranger who registered the address first must not keep a way in."""
+    address = unique_email("google")
+    client.post("/auth/register", json={"email": address, "password": STRONG_PASSWORD})
+
+    _google(monkeypatch, settings, address)
+    assert client.post("/auth/google", json={"credential": CREDENTIAL}).status_code == 200
+    client.post("/auth/logout")
+
+    stranger = client.post("/auth/login", json={"email": address, "password": STRONG_PASSWORD})
+    assert stranger.status_code == 401
+
+    _google(monkeypatch, settings, address)
+    client.post("/auth/google", json={"credential": CREDENTIAL})
+    assert client.delete("/auth/me").status_code == 200

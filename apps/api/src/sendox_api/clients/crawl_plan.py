@@ -564,7 +564,13 @@ def plan(
         # Newest first, then stably by source so the better source still
         # leads: two sorts, because one key cannot be ascending in one part
         # and descending in the other.
-        entries.sort(key=lambda entry: entry[1].lastmod, reverse=True)
+        # Only for writing, where "newest" means what the brand said lately.
+        # A collection's date moves every time a product in it sells out, so
+        # sorting collections by it chose a different handful each day, and
+        # the same shop read twice came back with different pictures. Those
+        # stay in the order the shop lists them, which does not move.
+        if role == BLOG:
+            entries.sort(key=lambda entry: entry[1].lastmod, reverse=True)
         entries.sort(key=lambda entry: _SOURCE_RANK.get(entry[1].source, 9))
         for url, candidate in entries[: limits.get(role, 0)]:
             targets.append(

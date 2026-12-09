@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     web_base_url: str = "http://localhost:3000"
     api_base_url: str = "http://localhost:8000"
 
+    # "Continue with Google". The OAuth client id from Google Cloud, which is
+    # public (the browser needs it too); empty means the button is not offered.
+    google_client_id: str = ""
+
     # Auth. The default is long enough to satisfy HS256's 32-byte minimum and
     # obviously unusable in production, where `_reject_weak_secrets` refuses it.
     jwt_secret: str = "dev-only-insecure-secret-change-me-before-deploying"

@@ -14,7 +14,6 @@ from sendox_api.models import Invitation, MemberRole, Membership, Tenant, User
 from sendox_api.services import audit
 from sendox_api.services.errors import (
     AlreadyAMember,
-    AlreadyInvited,
     InsufficientRole,
     LastOwner,
     NotAMember,
@@ -308,8 +307,17 @@ def invite(
     tenant: Tenant,
     email: str,
     role: MemberRole,
-) -> tuple[Invitation, str]:
-    """Create an invitation. Returns it with the plaintext token for the email."""
+) -> tuple[Invitation, str, bool]:
+    """Create an invitation. Returns it, the plaintext token, and whether it
+    replaces one that was still open.
+
+    Inviting an address that already has an open invitation sends a new one.
+    It used to be refused, and that was the whole of "the email never came":
+    the first email is lost, or lands in spam, or its link was the broken one,
+    the admin invites the person again — and nothing was sent, for the seven
+    days the first invitation had left. There is one invitation per address,
+    so the old link stops working the moment the new one is made.
+    """
     require_role(actor.role, MemberRole.ADMIN)
     if role is MemberRole.OWNER:
         require_role(actor.role, MemberRole.OWNER)
@@ -335,8 +343,7 @@ def invite(
             Invitation.accepted_at.is_(None),
         )
     ).scalar_one_or_none()
-    if pending is not None and pending.expires_at > datetime.now(UTC):
-        raise AlreadyInvited(address)
+    resent = pending is not None and pending.expires_at > datetime.now(UTC)
     if pending is not None:
         session.delete(pending)
         session.flush()
@@ -355,12 +362,42 @@ def invite(
         session,
         tenant_id=tenant.id,
         actor_user_id=actor.user_id,
-        action="member.invited",
+        action="member.reinvited" if resent else "member.invited",
         target=address,
         meta={"role": role.value},
     )
     session.flush()
-    return invitation, token
+    return invitation, token, resent
+
+
+def withdraw_invitation(
+    session: Session, *, actor: Membership, tenant_id: uuid.UUID, invitation_id: uuid.UUID
+) -> str | None:
+    """Cancel an open invitation, so its link stops working. Returns the
+    address, or None if there was no such invitation in this workspace."""
+    require_role(actor.role, MemberRole.ADMIN)
+    # Scoped by tenant in the query: invitations carry no RLS policy.
+    invitation = session.execute(
+        select(Invitation).where(
+            Invitation.id == invitation_id,
+            Invitation.tenant_id == tenant_id,
+            Invitation.accepted_at.is_(None),
+        )
+    ).scalar_one_or_none()
+    if invitation is None:
+        return None
+    address = invitation.email
+    session.delete(invitation)
+    audit.record(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor.user_id,
+        action="member.invitation_withdrawn",
+        target=address,
+        meta={},
+    )
+    session.flush()
+    return address
 
 
 def pending_invitations(session: Session, tenant_id: uuid.UUID) -> list[Invitation]:

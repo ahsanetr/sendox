@@ -523,6 +523,8 @@ async def update_picture(
             meta["pinned"] = payload.pinned
         if payload.shot is not None:
             meta["shot"] = payload.shot
+            # Marked as theirs, so a later crawl never clears it away.
+            meta["shot_by"] = "merchant"
         row.meta = meta
         if payload.excluded is not None:
             row.rejected = assets.EXCLUDED if payload.excluded else None

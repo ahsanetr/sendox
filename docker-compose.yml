@@ -128,6 +128,11 @@ services:
       REDIS_URL: redis://redis:6379/0
       CHROMA_URL: http://chromadb:8000
       MJML_URL: http://mjml:7070
+      # The worker is what sends email, not the API. Without these it took
+      # SMTP_HOST=localhost from .env, which inside a container is the worker
+      # itself: every email was refused and retried in a log nobody reads.
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
     volumes:
       - ./apps/api/src:/app/src
     depends_on:

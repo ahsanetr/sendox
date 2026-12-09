@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from sendox_api.config import Settings
 from sendox_api.db import get_sessionmaker
-from tests.helpers import delete_account, first_workspace, register_and_verify
+from tests.helpers import delete_account, first_workspace, register_and_verify, unique_email
 
 pytestmark = pytest.mark.integration
 
@@ -423,3 +423,67 @@ def test_a_stranger_cannot_delete_a_workspace(client: TestClient) -> None:
     )
     assert refused.status_code in (403, 404)
     assert client.get(f"/workspaces/{workspace['id']}", headers=owner.auth).status_code == 200
+
+
+# ------------------------------------------------- inviting somebody a second time
+
+
+def test_inviting_the_same_address_again_sends_a_fresh_invitation(client: TestClient) -> None:
+    """The bug: a second invite was refused, so nothing was sent for a week."""
+    owner = register_and_verify(client, prefix="owner", workspace_name="Second Try Co")
+    workspace_id = first_workspace(client, owner)["id"]
+    invitee = register_and_verify(client, prefix="invitee")
+    url = f"/workspaces/{workspace_id}/invitations"
+
+    first = client.post(url, json={"email": invitee.email, "role": "viewer"}, headers=owner.auth)
+    again = client.post(url, json={"email": invitee.email, "role": "editor"}, headers=owner.auth)
+
+    assert first.status_code == 201 and first.json()["resent"] is False
+    assert again.status_code == 201 and again.json()["resent"] is True
+    # Still one open invitation, not two.
+    assert len(client.get(url, headers=owner.auth).json()) == 1
+
+    # The first link is dead; the second works, with the role it was re-sent with.
+    old, new = first.json()["dev_invitation_token"], again.json()["dev_invitation_token"]
+    assert client.post("/invitations/preview", json={"token": old}).status_code == 400
+    accepted = client.post("/invitations/accept", json={"token": new}, headers=invitee.auth)
+    assert accepted.status_code == 200
+    assert accepted.json()["role"] == "editor"
+
+    delete_account(client, invitee)
+    delete_account(client, owner)
+
+
+def test_the_inviter_is_given_the_link_the_email_carries(client: TestClient) -> None:
+    owner = register_and_verify(client, prefix="owner", workspace_name="Link Co")
+    workspace_id = first_workspace(client, owner)["id"]
+
+    body = client.post(
+        f"/workspaces/{workspace_id}/invitations",
+        json={"email": unique_email("linked"), "role": "viewer"},
+        headers=owner.auth,
+    ).json()
+
+    assert body["invite_link"].endswith(f"/account/invite?token={body['dev_invitation_token']}")
+    delete_account(client, owner)
+
+
+def test_a_withdrawn_invitation_stops_working(client: TestClient) -> None:
+    owner = register_and_verify(client, prefix="owner", workspace_name="Withdrawn Co")
+    workspace_id = first_workspace(client, owner)["id"]
+    url = f"/workspaces/{workspace_id}/invitations"
+    created = client.post(
+        url, json={"email": unique_email("gone"), "role": "viewer"}, headers=owner.auth
+    ).json()
+
+    withdrawn = client.delete(f"{url}/{created['invitation']['id']}", headers=owner.auth)
+
+    assert withdrawn.status_code == 200
+    assert client.get(url, headers=owner.auth).json() == []
+    token = created["dev_invitation_token"]
+    assert client.post("/invitations/preview", json={"token": token}).status_code == 400
+    # Withdrawing it twice is a 404, not a crash.
+    assert (
+        client.delete(f"{url}/{created['invitation']['id']}", headers=owner.auth).status_code == 404
+    )
+    delete_account(client, owner)

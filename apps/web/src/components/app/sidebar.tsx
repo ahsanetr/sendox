@@ -24,7 +24,7 @@ import { useSession } from "@/lib/session";
 
 const NAV: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/", label: "Home", icon: Home },
-  { href: "/messages", label: "Messages", icon: PenLine },
+  { href: "/messages", label: "Email", icon: PenLine },
   { href: "/campaigns", label: "Campaigns", icon: Mail },
   { href: "/flows", label: "Flows", icon: Workflow },
   { href: "/contacts", label: "Contacts", icon: Users },

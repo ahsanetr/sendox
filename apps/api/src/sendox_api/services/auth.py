@@ -110,6 +110,41 @@ def verify_email(session: Session, token: str) -> User:
     return user
 
 
+def sign_in_with_google(session: Session, email: str, full_name: str | None) -> tuple[User, bool]:
+    """The account for an address Google has confirmed, made if there is none.
+
+    Returns the user and whether it was just created.
+
+    Google confirming the address does the job of our confirmation email, so
+    the account is verified here. One case needs care: an account registered
+    with a password and never confirmed. Whoever made it has not proved the
+    address is theirs, and may not be this person — so its password is
+    removed, or a stranger who registered somebody's address in advance would
+    keep a way into the account its real owner just started using.
+    """
+    address = normalise_email(email)
+    user = find_by_email(session, address)
+    if user is None:
+        user = User(
+            email=address,
+            hashed_password=None,
+            full_name=(full_name or "").strip() or None,
+            email_verified_at=datetime.now(UTC),
+        )
+        session.add(user)
+        session.flush()
+        return user, True
+
+    if not user.is_active:
+        raise AccountInactive("this account has been deactivated")
+    if user.email_verified_at is None:
+        user.hashed_password = None
+        user.email_verified_at = datetime.now(UTC)
+    if not user.full_name and full_name:
+        user.full_name = full_name.strip() or None
+    return user, False
+
+
 def authenticate(session: Session, email: str, password: str) -> User:
     user = find_by_email(session, email)
 

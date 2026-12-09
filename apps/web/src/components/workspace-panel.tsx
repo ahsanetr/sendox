@@ -12,6 +12,7 @@ import {
   removeMember,
   setMemberRole,
   updateWorkspace,
+  withdrawInvitation,
   type AuditEntry,
   type Invitation,
   deleteWorkspace,
@@ -62,7 +63,16 @@ export function WorkspacePanel() {
   const [timezoneTo, setTimezoneTo] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<MemberRole>("viewer");
-  const [inviteToken, setInviteToken] = useState<string | null>(null);
+  // What the last invitation did, so "did that send?" has an answer on the
+  // screen: who it went to, whether it replaced an earlier one, and the link
+  // itself in case the email does not arrive.
+  const [sent, setSent] = useState<{
+    email: string;
+    resent: boolean;
+    link: string | null;
+    token: string | null;
+  } | null>(null);
+  const [copied, setCopied] = useState(false);
   const [joinToken, setJoinToken] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -115,6 +125,24 @@ export function WorkspacePanel() {
     } finally {
       setBusy(null);
     }
+  }
+
+  /** One path for the form and for "Send again", so both report the same way. */
+  async function sendInvite(email: string, as: MemberRole) {
+    if (!activeWorkspace) return;
+    const workspaceId = activeWorkspace.id;
+    await run("invite", async () => {
+      const created = await inviteMember(workspaceId, email, as);
+      setSent({
+        email: created.invitation.email,
+        resent: created.resent ?? false,
+        link: created.invite_link ?? null,
+        token: created.dev_invitation_token,
+      });
+      setCopied(false);
+      setInviteEmail("");
+      await loadDetail(workspaceId, role);
+    });
   }
 
   if (!me) {
@@ -421,16 +449,7 @@ export function WorkspacePanel() {
                 className="mt-4 flex flex-wrap items-end gap-2 border-t border-border pt-4"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  void run("invite", async () => {
-                    const created = await inviteMember(
-                      activeWorkspace.id,
-                      inviteEmail,
-                      inviteRole,
-                    );
-                    setInviteToken(created.dev_invitation_token);
-                    setInviteEmail("");
-                    await loadDetail(activeWorkspace.id, role);
-                  });
+                  void sendInvite(inviteEmail, inviteRole);
                 }}
               >
                 <div className="min-w-48 flex-1">
@@ -463,32 +482,50 @@ export function WorkspacePanel() {
                   </select>
                 </Field>
                 <Button
-                  onClick={() =>
-                    void run("invite", async () => {
-                      const created = await inviteMember(
-                        activeWorkspace.id,
-                        inviteEmail,
-                        inviteRole,
-                      );
-                      setInviteToken(created.dev_invitation_token);
-                      setInviteEmail("");
-                      await loadDetail(activeWorkspace.id, role);
-                    })
-                  }
+                  onClick={() => void sendInvite(inviteEmail, inviteRole)}
                   disabled={busy !== null || !inviteEmail.includes("@")}
                 >
                   {busy === "invite" ? "Inviting…" : "Invite"}
                 </Button>
               </form>
 
-              {inviteToken && (
-                <div className="mt-3">
+              {sent && (
+                <div className="mt-3" role="status" aria-live="polite">
                   <Note>
-                    Invitation token (development only — normally this arrives
-                    by email):
-                    <code className="mt-1 block break-all font-mono text-xs">
-                      {inviteToken}
-                    </code>
+                    <span className="font-medium">
+                      {sent.resent
+                        ? `A new invitation was sent to ${sent.email}. The earlier link no longer works.`
+                        : `Invitation sent to ${sent.email}.`}
+                    </span>{" "}
+                    It can take a minute or two, and may land in spam.
+                    {sent.link && (
+                      <>
+                        {" "}
+                        If it does not arrive, send them this link yourself — it only
+                        works for {sent.email}:
+                        <span className="mt-1.5 flex flex-wrap items-center gap-2">
+                          <code className="min-w-0 flex-1 break-all font-mono text-xs">
+                            {sent.link}
+                          </code>
+                          <Button
+                            onClick={() => {
+                              void navigator.clipboard
+                                .writeText(sent.link ?? "")
+                                .then(() => setCopied(true))
+                                .catch(() => setCopied(false));
+                            }}
+                          >
+                            {copied ? "Copied" : "Copy link"}
+                          </Button>
+                        </span>
+                      </>
+                    )}
+                    {sent.token && (
+                      <span className="mt-1.5 block">
+                        Token (development only):{" "}
+                        <code className="break-all font-mono text-xs">{sent.token}</code>
+                      </span>
+                    )}
                   </Note>
                 </div>
               )}
@@ -512,6 +549,25 @@ export function WorkspacePanel() {
                           expires{" "}
                           {new Date(invitation.expires_at).toLocaleDateString()}
                         </span>
+                        <Button
+                          onClick={() => void sendInvite(invitation.email, invitation.role)}
+                          disabled={busy !== null}
+                        >
+                          Send again
+                        </Button>
+                        <Button
+                          tone="danger"
+                          disabled={busy !== null}
+                          onClick={() =>
+                            void run("invite", async () => {
+                              await withdrawInvitation(activeWorkspace.id, invitation.id);
+                              setSent(null);
+                              await loadDetail(activeWorkspace.id, role);
+                            })
+                          }
+                        >
+                          Withdraw
+                        </Button>
                       </li>
                     ))}
                   </ul>

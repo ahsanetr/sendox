@@ -17,7 +17,6 @@ from sendox_api.models import AuditLog, MemberRole, Tenant, User
 from sendox_api.services import asset_store, workspaces
 from sendox_api.services.errors import (
     AlreadyAMember,
-    AlreadyInvited,
     InsufficientRole,
     LastOwner,
     NotAMember,
@@ -248,7 +247,7 @@ async def create_invitation(
             tenant = session.get(Tenant, workspace.tenant_id)
             if tenant is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, detail="workspace not found")
-            invitation, token = workspaces.invite(
+            invitation, token, resent = workspaces.invite(
                 session,
                 actor=actor,
                 tenant=tenant,
@@ -269,10 +268,6 @@ async def create_invitation(
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="that person is already in this workspace"
         ) from exc
-    except AlreadyInvited as exc:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="that address already has a pending invitation"
-        ) from exc
 
     tasks.queue_email(
         mail.invitation_email(
@@ -286,6 +281,13 @@ async def create_invitation(
     )
     return {
         "invitation": payload,
+        # True when this replaced an invitation that was still open: the
+        # earlier link no longer works.
+        "resent": resent,
+        # For the person who sent it, in case the email does not arrive. It
+        # is safe to hand over by any route: accepting requires being signed
+        # in as the invited address, so the link is no use to anybody else.
+        "invite_link": f"{settings.web_base_url}/account/invite?token={token}",
         "dev_hint": None
         if settings.is_production
         else "Mailpit (Docker stack) shows the email at http://localhost:8025.",
@@ -355,6 +357,29 @@ async def review_shot(filename: str, workspace: Workspace, settings: SettingsDep
         media_type="image/png",
         headers={"Cache-Control": "private, max-age=3600"},
     )
+
+
+@router.delete(
+    "/{workspace_id}/invitations/{invitation_id}",
+    summary="Withdraw an invitation",
+)
+async def withdraw_invitation(
+    invitation_id: uuid.UUID, workspace: Workspace, settings: SettingsDep
+) -> dict[str, str]:
+    try:
+        with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+            actor = workspaces.membership_in(session, workspace.tenant_id, workspace.user_id)
+            address = workspaces.withdraw_invitation(
+                session,
+                actor=actor,
+                tenant_id=workspace.tenant_id,
+                invitation_id=invitation_id,
+            )
+    except InsufficientRole as exc:
+        raise _http_role_error(exc) from exc
+    if address is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such invitation")
+    return {"status": "withdrawn", "email": address}
 
 
 @router.get("/{workspace_id}/audit", summary="Workspace activity log")
