@@ -269,6 +269,47 @@ class ImageRow(BaseModel):
     surface: Surface = "page"
 
 
+class FeatureTiles(BaseModel):
+    """Two to four short facts, each under its own mark, in a row or a 2x2.
+
+    What is in the box, what a subscription gives, what the fabric does. The
+    reassurance rows already here read the brand's standing claims from its
+    kit, so they say the same three things in every email; this one says
+    whatever this email needs said, and the words are the writer's.
+
+    `titles` are the facts and `details` the line under each, in the same
+    order. The mark is a character, never an image: an icon set is one more
+    thing to host, and a row of broken pictures is worse than none.
+    """
+
+    block: Literal["feature_tiles"] = "feature_tiles"
+    heading: str = Field(default="", max_length=120)
+    titles: list[str] = Field(..., min_length=2, max_length=4)
+    details: list[str] = Field(default_factory=list, max_length=4)
+    mark: Literal["check", "star", "heart", "spark", "number", "none"] = "check"
+    layout: Literal["row", "grid"] = "row"
+    surface: Surface = "page"
+
+
+class PhotoPanel(BaseModel):
+    """A photograph on one side and a short message on the other.
+
+    The split panel of a lookbook email — a mood, a colour, a room — with its
+    own heading and its own button. `product_feature` is the same shape tied
+    to one product and its price; this is for the half of an email that is
+    not about a price at all.
+    """
+
+    block: Literal["photo_panel"] = "photo_panel"
+    image_url: str = Field(..., max_length=600)
+    eyebrow: str = Field(default="", max_length=60)
+    heading: str = Field(..., max_length=120)
+    body: str = Field(default="", max_length=300)
+    button: Button | None = None
+    image_side: Literal["left", "right"] = "left"
+    surface: Surface = "page"
+
+
 class ClosingCta(BaseModel):
     """The last ask, on the page background rather than a dark band."""
 
@@ -298,13 +339,19 @@ class NumberedSteps(BaseModel):
     """How to use the thing, in three numbered lines.
 
     `band` puts them in circles across a dark section; `list` sets them
-    stacked. Both appear in the references and they are not the same shape.
+    stacked; `cards` gives each step its own card with a large number and,
+    from `titles`, a name of its own — a routine of three products, a plan in
+    three stages. All three appear in the references and they are not the
+    same shape.
     """
 
     block: Literal["numbered_steps"] = "numbered_steps"
     heading: str = Field(default="", max_length=120)
     steps: list[str] = Field(..., min_length=2, max_length=4)
-    style: Literal["list", "band"] = "list"
+    # One per step, in order: "Cleanse", "Deodorize", "Elevate". Optional,
+    # and only drawn by `cards`.
+    titles: list[str] = Field(default_factory=list, max_length=4)
+    style: Literal["list", "band", "cards"] = "list"
     surface: Surface = "page"
 
 
@@ -347,6 +394,10 @@ class GroupedProductGrid(BaseModel):
 
     block: Literal["grouped_product_grid"] = "grouped_product_grid"
     groups: list[ProductGroup] = Field(..., min_length=1, max_length=6)
+    # A button under every product, in these words. Empty leaves the cards as
+    # a name and a price, which is right for a clearance of sixty and wrong
+    # for eight watches each of which is its own decision.
+    button_label: str = Field(default="", max_length=40)
     surface: Surface = "page"
 
 
@@ -384,6 +435,8 @@ Section = Annotated[
     | GroupedProductGrid
     | SwatchStrip
     | LifestyleImage
+    | PhotoPanel
+    | FeatureTiles
     | ImageRow
     | NumberedSteps
     | CodeBox

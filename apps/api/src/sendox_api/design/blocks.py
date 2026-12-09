@@ -25,6 +25,7 @@ from sendox_api.design.spec import (
     ClosingCta,
     CodeBox,
     DarkBannerCta,
+    FeatureTiles,
     FinePrint,
     Footer,
     GroupedProductGrid,
@@ -37,6 +38,7 @@ from sendox_api.design.spec import (
     LogoHeader,
     NumberedSteps,
     OfferRecap,
+    PhotoPanel,
     ProductCardStack,
     ProductFeature,
     ProductGrid2,
@@ -140,6 +142,10 @@ def on_surface(kit: BrandKit, surface: str) -> BrandKit:
         swapped = colors.model_copy(
             update={
                 "bg": colors.primary,
+                # A card on a dark band is drawn in the band's own colour.
+                # The pale tile would sit under light type — which is how the
+                # first step cards on a dark surface came out blank.
+                "tile": colors.primary,
                 "text": colors.on_primary,
                 "body": colors.on_primary_muted,
                 "muted": colors.on_primary_faint,
@@ -163,6 +169,7 @@ def on_surface(kit: BrandKit, surface: str) -> BrandKit:
         swapped = colors.model_copy(
             update={
                 "bg": colors.sale,
+                "tile": colors.sale,
                 "text": ink,
                 "body": ink,
                 "muted": ink,
@@ -748,6 +755,115 @@ def product_feature(section: ProductFeature, kit: BrandKit, products: list[Resol
     )
 
 
+def photo_panel(section: PhotoPanel, kit: BrandKit, _: list[Resolved]) -> str:
+    """A photograph one side, a message the other. Nothing without the photograph."""
+    if not section.image_url.strip():
+        return ""
+    image = (
+        f'<mj-column width="50%" vertical-align="middle">'
+        f'<mj-image src="{esc(section.image_url)}" alt="{esc(section.heading)}" padding="0" />'
+        f"</mj-column>"
+    )
+    pad = "0 0 0 26px" if section.image_side == "left" else "0 26px 0 0"
+    italic = ' font-style="italic"' if kit.type.heading_italic else ""
+    eyebrow = _eyebrow(kit, section.eyebrow, kit.colors.muted, "14px 0 8px").replace(
+        'align="center"', 'align="left"'
+    )
+    body = (
+        f'<mj-text font-size="{kit.type.meta_size}" line-height="{kit.type.body_line_height}"'
+        f' color="{kit.colors.body}" align="left" padding="0 0 16px">{esc(section.body)}</mj-text>'
+        if section.body.strip()
+        else ""
+    )
+    button = (
+        _button(kit, section.button).replace("<mj-button ", '<mj-button align="left" ', 1)
+        if section.button
+        else ""
+    )
+    words = (
+        f'<mj-column width="50%" vertical-align="middle" padding="{pad}">'
+        f"{eyebrow}"
+        f'<mj-text font-size="24px"{italic}{_heading_font(kit)} letter-spacing="-0.6px"'
+        f' line-height="1.2" color="{kit.colors.text}" align="left" padding="0 0 10px">'
+        f"{esc(section.heading)}</mj-text>"
+        f"{body}{button}</mj-column>"
+    )
+    order = (image, words) if section.image_side == "left" else (words, image)
+    return (
+        f'<mj-section background-color="{kit.colors.bg}" padding="28px 30px"'
+        f' css-class="mob-pad">{"".join(order)}</mj-section>'
+    )
+
+
+# What each mark is drawn as. Characters every mail client's own fonts carry.
+_TILE_MARKS = {"check": "\u2713", "star": "\u2605", "heart": "\u2665", "spark": "\u2726"}
+
+
+def feature_tiles(section: FeatureTiles, kit: BrandKit, _: list[Resolved]) -> str:
+    """Facts under marks: across one row, or as cards two by two."""
+    titles = [title for title in section.titles if title.strip()]
+    if len(titles) < 2:
+        return ""
+    details = [*section.details, "", "", "", ""]
+
+    def mark(index: int) -> str:
+        if section.mark == "none":
+            return ""
+        glyph = f"{index + 1:02d}" if section.mark == "number" else _TILE_MARKS[section.mark]
+        return (
+            f'<mj-text align="center" font-size="18px" color="{kit.colors.text}"'
+            f' padding="0 0 8px">{glyph}</mj-text>'
+        )
+
+    def tile(index: int, title: str) -> str:
+        detail = (
+            f'<mj-text align="center" font-size="12px" line-height="1.5"'
+            f' color="{kit.colors.muted}" padding="0 6px">{esc(details[index])}</mj-text>'
+            if details[index].strip()
+            else ""
+        )
+        return (
+            f"{mark(index)}"
+            f'<mj-text align="center" font-size="14px" color="{kit.colors.text}"'
+            f' padding="0 6px 4px"><strong style="font-weight:600">{esc(title)}</strong>'
+            f"</mj-text>{detail}"
+        )
+
+    heading = (
+        f'<mj-section background-color="{kit.colors.bg}" padding="40px 30px 0"'
+        f' css-class="mob-pad"><mj-column>'
+        f"{_heading(kit, section.heading, kit.colors.text, '0 0 6px')}</mj-column></mj-section>"
+        if section.heading.strip()
+        else ""
+    )
+    if section.layout == "grid":
+        rows: list[str] = []
+        for start in range(0, len(titles), 2):
+            cells = "".join(
+                f'<mj-column width="50%" padding="6px"'
+                f' inner-background-color="{kit.colors.tile}" inner-border-radius="10px">'
+                f'<mj-spacer height="18px" />{tile(start + offset, title)}'
+                f'<mj-spacer height="18px" /></mj-column>'
+                for offset, title in enumerate(titles[start : start + 2])
+            )
+            rows.append(
+                f'<mj-section background-color="{kit.colors.bg}" padding="0 24px"'
+                f' css-class="mob-pad"><mj-group>{cells}</mj-group></mj-section>'
+            )
+        pad = f'<mj-section background-color="{kit.colors.bg}" padding="12px 0"></mj-section>'
+        return heading + pad + "".join(rows) + pad
+    width = f"{100 / len(titles):.2f}%"
+    columns = "".join(
+        f'<mj-column width="{width}" padding="0 4px">{tile(index, title)}</mj-column>'
+        for index, title in enumerate(titles)
+    )
+    return (
+        f"{heading}"
+        f'<mj-section background-color="{kit.colors.bg}" padding="28px 20px 32px">'
+        f"<mj-group>{columns}</mj-group></mj-section>"
+    )
+
+
 def lifestyle_image(section: LifestyleImage, kit: BrandKit, _: list[Resolved]) -> str:
     """A photograph on its own, or nothing at all.
 
@@ -825,6 +941,37 @@ def numbered_steps(section: NumberedSteps, kit: BrandKit, _: list[Resolved]) -> 
 <mj-section background-color="{kit.colors.primary}" padding="0 30px 44px">
   <mj-group>{columns}</mj-group>
 </mj-section>"""
+
+    if section.style == "cards":
+        titles = [*section.titles, "", "", "", ""]
+        heading = (
+            f'<mj-section background-color="{kit.colors.bg}" padding="40px 30px 6px"'
+            f' css-class="mob-pad"><mj-column>'
+            f"{_heading(kit, section.heading, kit.colors.text, '0 0 6px')}"
+            f"</mj-column></mj-section>"
+            if section.heading.strip()
+            else ""
+        )
+        cards = "".join(
+            f'<mj-section background-color="{kit.colors.bg}" padding="6px 24px"'
+            f' css-class="mob-pad"><mj-column inner-background-color="{kit.colors.tile}"'
+            f' inner-border-radius="10px" padding="0">'
+            f'<mj-text align="left" color="{kit.colors.text}" padding="22px 26px 6px">'
+            f'<span style="font-size:30px;letter-spacing:-1px">{index + 1:02d}</span>'
+            + (
+                f'&nbsp;&nbsp;<span style="font-size:12px;letter-spacing:1.5px;'
+                f'text-transform:uppercase">{esc(titles[index])}</span>'
+                if titles[index].strip()
+                else ""
+            )
+            + f"</mj-text>"
+            f'<mj-text align="left" color="{kit.colors.body}" font-size="{kit.type.body_size}"'
+            f' line-height="{kit.type.body_line_height}" padding="0 26px 24px">'
+            f"{esc(step)}</mj-text></mj-column></mj-section>"
+            for index, step in enumerate(section.steps)
+        )
+        end = f'<mj-section background-color="{kit.colors.bg}" padding="14px 0"></mj-section>'
+        return heading + cards + end
 
     rows = "".join(
         f'<mj-text align="left" color="{kit.colors.body}"'
@@ -940,7 +1087,13 @@ def grouped_product_grid(
                 f'<mj-text align="center" font-size="12px" color="{kit.colors.text}"'
                 f' padding="0 0 4px">{esc(p.title)}</mj-text>'
                 f'<mj-text align="center" font-size="12px" padding="0 0 10px">'
-                f"{_price(kit, p)}</mj-text></mj-column>"
+                f"{_price(kit, p)}</mj-text>"
+                + (
+                    _button(kit, Button(label=section.button_label, url=p.url), width="100%")
+                    if section.button_label.strip()
+                    else ""
+                )
+                + "</mj-column>"
                 for p in pair
             )
             out.append(
@@ -1043,6 +1196,8 @@ RENDERERS: dict[str, Callable[[Any, BrandKit, list[Resolved]], str]] = {
     "grouped_product_grid": grouped_product_grid,
     "swatch_strip": swatch_strip,
     "lifestyle_image": lifestyle_image,
+    "photo_panel": photo_panel,
+    "feature_tiles": feature_tiles,
     "numbered_steps": numbered_steps,
     "code_box": code_box,
     "closing_cta": closing_cta,

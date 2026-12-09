@@ -96,6 +96,16 @@ def every_block() -> list[Section]:
         m.SwatchStrip(heading="Ten colours", body="Same softness.", product=ref),
         m.LifestyleImage(image_url="https://shop.test/l.jpg", alt="A room"),
         m.HeroText(eyebrow="New", headline="Meet the range", body="Out now", button=button),
+        m.PhotoPanel(
+            image_url="https://shop.test/p.jpg",
+            eyebrow="Some are",
+            heading="Deep grey",
+            body="Calm.",
+            button=button,
+        ),
+        m.FeatureTiles(
+            heading="In the box", titles=["5 pucks", "Cool mint"], details=["Per unit", ""]
+        ),
         m.ImageRow(
             images=[
                 m.Picture(image_url="https://shop.test/a.jpg"),
@@ -628,3 +638,82 @@ def test_words_that_cannot_be_read_on_a_photograph_are_set_beneath_it() -> None:
     assert photo.image_url == "https://shop.test/pale.jpg"  # type: ignore[union-attr]
     assert words.headline == "Every way you sleep"  # type: ignore[union-attr]
     assert words.button is not None and words.surface == "page"  # type: ignore[union-attr]
+
+
+# ------------------------------------------------------------- batch two
+
+
+def test_tiles_say_what_this_email_needs_said_in_a_row_or_two_by_two() -> None:
+    from sendox_api.design import spec as m
+
+    tiles = m.FeatureTiles(
+        titles=["Save 20%", "Your schedule", "Gifts", "Pause any time"],
+        details=["On every order", "", "With your orders"],
+        mark="number",
+    )
+    row = blocks.render_section(tiles, sentinel_kit(), [])
+    grid = blocks.render_section(tiles.model_copy(update={"layout": "grid"}), sentinel_kit(), [])
+
+    for words in ("Save 20%", "Pause any time", "On every order", "01", "04"):
+        assert words in row and words in grid
+    assert row.count("<mj-group>") == 1 and grid.count("<mj-group>") == 2
+    assert f'inner-background-color="{sentinel_kit().colors.tile}"' in grid
+    # No mark asked for, none drawn.
+    bare = blocks.render_section(tiles.model_copy(update={"mark": "none"}), sentinel_kit(), [])
+    assert "01" not in bare
+
+
+def test_a_photo_panel_is_a_message_beside_a_picture_and_nothing_without_one() -> None:
+    from sendox_api.design import spec as m
+
+    panel = m.PhotoPanel(
+        image_url="https://shop.test/grey.jpg",
+        heading="Some are deep grey.",
+        button=m.Button(label="I am grey", url="https://shop.test/grey"),
+        image_side="right",
+    )
+    markup = blocks.render_section(panel, sentinel_kit(), [])
+    assert markup.index("Some are deep grey.") < markup.index("grey.jpg"), "words first on the left"
+    assert "I am grey" in markup and "https://shop.test/grey" in markup
+    assert (
+        blocks.render_section(panel.model_copy(update={"image_url": ""}), sentinel_kit(), []) == ""
+    )
+
+
+def test_steps_as_cards_carry_a_number_and_a_name_each() -> None:
+    from sendox_api.design import spec as m
+
+    steps = m.NumberedSteps(
+        steps=["A nutrient-rich gel.", "Long-lasting protection.", "A fragrance."],
+        titles=["Cleanse", "Deodorize", "Elevate"],
+        style="cards",
+    )
+    markup = blocks.render_section(steps, sentinel_kit(), [])
+    for words in ("01", "03", "Cleanse", "Elevate", "Long-lasting protection."):
+        assert words in markup
+    assert markup.count(f'inner-background-color="{sentinel_kit().colors.tile}"') == 3
+
+
+def test_a_grouped_grid_can_put_a_button_under_every_product() -> None:
+    from sendox_api.design import spec as m
+
+    grid = m.GroupedProductGrid(
+        groups=[m.ProductGroup(heading="For him", products=[m.ProductRef(product_id="p1")])]
+    )
+    plain = blocks.render_section(grid, sentinel_kit(), resolved())
+    asked = blocks.render_section(
+        grid.model_copy(update={"button_label": "Pick me"}), sentinel_kit(), resolved()
+    )
+    assert "<mj-button" not in plain
+    assert asked.count("<mj-button") == 1 and "Pick me" in asked
+
+
+@pytest.mark.parametrize("surface", ["dark", "accent"])
+def test_a_card_on_a_coloured_band_is_never_pale_under_light_type(surface: str) -> None:
+    """The first step cards on a dark surface were light words on a light card."""
+    from sendox_api.design import spec as m
+
+    kit = sentinel_kit()
+    steps = m.NumberedSteps(steps=["One.", "Two."], titles=["A", "B"], style="cards")
+    markup = blocks.render_section(steps.model_copy(update={"surface": surface}), kit, [])
+    assert f'inner-background-color="{kit.colors.tile}"' not in markup

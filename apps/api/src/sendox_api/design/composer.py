@@ -275,6 +275,9 @@ def blocks_block() -> str:
         "A picture in `image_row.images` is named exactly like any other picture:",
         "by its name in the list of pictures, as `image_url`.",
         "",
+        "`feature_tiles.titles` and `.details`, and `numbered_steps.titles`, are",
+        "writing: declare them as copy slots, one line per tile or step, in order.",
+        "",
     ]
     for name, model in sorted(spec_module.BY_BLOCK.items()):
         doc = (model.__doc__ or "").strip().split("\n")[0]

@@ -888,3 +888,27 @@ def test_the_designer_is_told_what_a_surface_is() -> None:
     told = composer.blocks_block()
     assert "`hero_text`" in told and "`image_row`" in told
     assert "`surface` is what a section sits on" in told
+
+
+def test_tiles_and_step_names_are_written_by_the_writer_one_line_each() -> None:
+    design = _plan_with(
+        {
+            "block": "feature_tiles",
+            "purpose": "what you get",
+            "props": {"mark": "star", "layout": "grid"},
+            "copy": [{"name": "titles", "intent": "x"}, {"name": "details", "intent": "y"}],
+        }
+    )
+    spec = composer.to_spec(
+        design,
+        {"s1.titles": ["Save more", "Skip any time"], "s1.details": "On every order\nNo fees"},
+        BrandKit(name="T"),
+        product_ids={},
+    )
+    tiles = spec.sections[0]
+    assert tiles.titles == ["Save more", "Skip any time"]  # type: ignore[union-attr]
+    assert tiles.details == ["On every order", "No fees"]  # type: ignore[union-attr]
+    assert tiles.mark == "star" and tiles.layout == "grid"  # type: ignore[union-attr]
+
+    told = composer.blocks_block()
+    assert "`feature_tiles`" in told and "`photo_panel`" in told and "'cards'" in told

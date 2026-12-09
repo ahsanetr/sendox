@@ -258,3 +258,20 @@ def test_an_imported_row_of_pictures_is_drawn_as_placeholders_and_a_full_footer_
     # And the importer is told how to describe both.
     told = derive.blocks_for_import()
     assert "`surface`" in told and "`image_row`" in told and "`hero_text`" in told
+
+
+def test_an_imported_photo_panel_is_drawn_with_a_placeholder() -> None:
+    from sendox_api.services import library_import
+
+    spec = EmailSpec.model_validate(
+        {
+            "title": "t",
+            "sections": [{"block": "photo_panel", "image_url": "", "heading": "Deep grey"}],
+        }
+    )
+    drawn = block_renderer.to_mjml(
+        library_import.with_placeholders(spec), derive.neutral_kit(), library_import.stand_ins(spec)
+    )
+    assert "data:image/svg+xml" in drawn and "Deep grey" in drawn
+    told = derive.blocks_for_import()
+    assert "`feature_tiles`" in told and "style: cards" in told

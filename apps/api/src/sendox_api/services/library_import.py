@@ -321,6 +321,8 @@ def with_placeholders(spec: Any) -> Any:
             section = section.model_copy(
                 update={"image_url": placeholder("hero image", 600, height, dark=True)}
             )
+        elif kind == "photo_panel" and empty:
+            section = section.model_copy(update={"image_url": placeholder("image", 300, 320)})
         elif kind == "lifestyle_image" and empty:
             section = section.model_copy(
                 update={"image_url": placeholder("lifestyle image", 556, 360)}

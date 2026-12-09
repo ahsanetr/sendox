@@ -251,7 +251,14 @@ def _footer_nav(session: Session, profile: BrandProfile | None) -> list[FooterLi
     The crawl kept the header menu's labels and not their addresses, so each
     label is matched to the collection of the same name, which has one. A
     label with no such collection is left out rather than given a guessed
-    address. A shop whose menu was not read gets its largest collections.
+    address.
+
+    There is no fallback to "its largest collections". That was the first
+    version, and the largest collections in a real shop are the ones nobody
+    is meant to see: Brooklinen's footer offered "Allow Discounts" and
+    "Collection Data - Bath Sheet Bundles". A footer with no menu is what
+    every email had before this; a footer with the shop's plumbing in it is
+    worse.
     """
     from sendox_api.models import Collection
 
@@ -263,9 +270,6 @@ def _footer_nav(session: Session, profile: BrandProfile | None) -> list[FooterLi
         row = by_title.get(str(label).strip().lower())
         if row is not None and row.url not in {link.url for link in links}:
             links.append(FooterLink(label=str(label).strip(), url=str(row.url)))
-    if len(links) < 2:
-        biggest = sorted(rows, key=lambda row: -row.product_count)[:MAX_FOOTER_NAV]
-        links = [FooterLink(label=row.title.strip(), url=str(row.url)) for row in biggest]
     return links[:MAX_FOOTER_NAV] if len(links) >= 2 else []
 
 
