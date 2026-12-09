@@ -345,6 +345,10 @@
  "changelog": [
   {
    "date": "2026-12-09",
+   "note": "A build is shown when it exists. The job used to hold a finished email until its checks were done; it now finishes with the email, and the checks and the design review update the same draft in place. A section that will not assemble is mended or left out instead of sending the whole design back, the review looks twice rather than three times, and the brief is read once. Time to a first view on the nine evaluation emails: median 141s to 108s, ninetieth percentile 226s to 158s. A hero whose words cannot be read over its photograph now sets them beneath it, which took the lowest-scoring email from 9 to 14 of 16; the nine average 14.0. Nothing unfinished can be stored any more: a bracketed placeholder, a token with no fallback or a writer's note is removed before a draft exists, and blocks approval on older drafts. The claim check was tried on a smaller model and kept on the current one: it agreed on 13 of 20 emails where 19 were required."
+  },
+  {
+   "date": "2026-12-09",
    "note": "The claim checker stopped treating \"nobody told us\" as \"false\". A claim the merchant stated always passes; a claim that contradicts the catalogue is blocked; anything else is put to the merchant as Please confirm, with one click to confirm it or remove it. Figures are also stopped before the email exists: both writers are held to the checker's own evidence, asked again once, and an unsourced figure or a bracketed placeholder is then removed. The check now runs on the email that is kept after the design review, not the first build. Six prices blocked as \"not in the catalogue\" were all in it — a Norwegian 1.244 kr had been read as one and a quarter. On the nine evaluation emails that had been blocked: five are sendable as they stand, four wait on five confirmations in total, none is blocked. Four blocks were added — a surface per section, a text-only hero, a row of pictures, a fuller footer — and across the eleven evaluation emails the design score moved from 13.5 to 14.0 of 16, seven reaching the bar against five. A sent email now carries our own copy of every picture in it."
   },
   {
