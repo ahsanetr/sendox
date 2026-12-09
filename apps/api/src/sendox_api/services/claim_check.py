@@ -112,6 +112,9 @@ COMMERCIAL = {"price", "shipping", "guarantee", "count", "from_price", "scope"} 
 # than reading nothing: the checker compares a number it invented against the
 # catalogue and blocks a price the merchant does hold.
 _GROUP = r"[ \u00a0\u202f.,]"
+# Space within a line. `\s` would let a pattern run from one band of an email
+# into the next.
+_GAP = r"[^\S\n]+"
 AMOUNT = rf"\d{{1,3}}(?:{_GROUP}\d{{3}})+(?:[.,]\d{{1,2}})?|\d+(?:[.,]\d{{1,2}})?"
 
 
@@ -216,9 +219,18 @@ def patterns_for(found: locale.Locale | None = None) -> Patterns:
         # common word: a sentence away from a discount it claims nothing
         # about one, and "alle våre produkter er laget i Norge. Vi har salg
         # på sovemasker." is two true sentences and no scope claim.
+        #
+        # Nor a line break, and the scope word must be a whole word. A built
+        # email is read as its bands one under another, and three sale
+        # emails were blocked for sentences nobody wrote: a heading ending
+        # "…on sale" above a paragraph beginning "Alle fire gavesettene", and
+        # "sale is on" above "From 9-pan everyday neutrals" — "every", found
+        # inside "everyday", two bands away from the word it was paired with.
+        # "20% off everything" is still one: the ending is allowed for, by
+        # name, rather than by letting any word that starts "every" count.
         scope=re.compile(
-            rf"\b(?:(?:{_any(vocab.scope)})(?:\s+[^\s.!?]+){{0,5}}?\s+(?:{discount}|{_any(vocab.sale)}|\d+\s?%)"
-            rf"|(?:{discount}|{_any(vocab.sale)}|\d+\s?%)(?:\s+[^\s.!?]+){{0,5}}?\s+(?:{_any(vocab.scope)}))",
+            rf"\b(?:(?:{_any(vocab.scope)})\b(?:{_GAP}[^\s.!?]+){{0,5}}?{_GAP}(?:{discount}|{_any(vocab.sale)}|\d+\s?%)"
+            rf"|(?:{discount}|{_any(vocab.sale)}|\d+\s?%)(?:{_GAP}[^\s.!?]+){{0,5}}?{_GAP}(?:{_any(vocab.scope)})(?:thing|one)?\b)",
             re.IGNORECASE,
         ),
     )
@@ -971,6 +983,7 @@ async def extract(
             agent=AGENT,
             assembled=assembled,
             requested_by=requested_by,
+            readable=parse_claims,
         )
     except generation.GenerationUnavailable as exc:
         return (

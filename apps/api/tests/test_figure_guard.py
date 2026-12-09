@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from sendox_api.design import composer
-from sendox_api.services import claim_check, copywriter, figure_guard
+from sendox_api.services import claim_check, copywriter, figure_guard, locale
 
 
 def a_guard(brief: str = "An email about the new colours") -> figure_guard.Guard:
@@ -15,6 +15,7 @@ def a_guard(brief: str = "An email about the new colours") -> figure_guard.Guard
     guard.evidence.markdown_percents.add(30)
     guard.evidence.add(claim_check.BRIEF, brief)
     guard.patterns = claim_check.patterns_for(None)
+    guard.stated = figure_guard.stated_percents(brief)
     return guard
 
 
@@ -84,3 +85,72 @@ def test_a_gap_left_for_somebody_to_fill_never_ships() -> None:
     assert guard.clean("[RABATT]")[0] == ""
     # A personalisation token is not a placeholder.
     assert guard.unsourced("Hi {first_name|there}, the colours are here.") == []
+
+
+# ------------------------------------------- the merchant's offer is the offer
+
+WEEKEND = "30% off all putetrekk this weekend"
+
+
+def a_shop_with_deeper_markdowns(brief: str = WEEKEND) -> figure_guard.Guard:
+    """The studio case: the merchant says 30%, the catalogue happens to show 64%."""
+    guard = a_guard(brief)
+    guard.evidence.markdown_percents.update({45, 64})
+    # A Norwegian shop, as the one in the studio was: "64% av" is a discount
+    # only to patterns that know "av".
+    guard.patterns = claim_check.patterns_for(locale.Locale(language="nb", currency="NOK"))
+    return guard
+
+
+def test_a_stated_offer_replaces_the_catalogues_reductions_in_the_rule() -> None:
+    rule = a_shop_with_deeper_markdowns().rule()
+
+    assert "30%" in rule and "source of truth" in rule
+    # Not offered as an alternative: this line is what produced "opptil 64%".
+    assert "64%" not in rule and "the most that can be said" not in rule
+
+
+def test_another_percentage_is_not_the_merchants_sale_even_if_the_catalogue_shows_it() -> None:
+    guard = a_shop_with_deeper_markdowns()
+
+    assert guard.unsourced("Putetrekk: 30% off this weekend.") == []
+    assert guard.unsourced("Up to 64% off putetrekk.") != []
+    # With no stated offer, the catalogue's own markdown is a fair thing to say.
+    assert a_shop_with_deeper_markdowns("An email about putetrekk").unsourced("64% off") == []
+
+
+def test_subject_preheader_and_copy_all_carry_the_merchants_figure() -> None:
+    parsed: dict[str, Any] = {
+        "subject_variants": ["Opptil 64% av putetrekk", "Helgens putetrekk: opptil 64% av"],
+        "preheader": "Up to 64% off, this weekend only.",
+        "body": {"hook": "Putetrekk i helgen.", "value": "Spar 30% på alle putetrekk."},
+        "cta": "Se putetrekk",
+    }
+
+    copywriter._without_unsourced_figures(parsed, a_shop_with_deeper_markdowns())
+
+    assert parsed["subject_variants"] == ["30% av putetrekk", "Helgens putetrekk: 30% av"]
+    assert parsed["preheader"] == "30% off, this weekend only."
+    assert parsed["body"]["value"] == "Spar 30% på alle putetrekk."
+    everything = " ".join(
+        [*parsed["subject_variants"], parsed["preheader"], *parsed["body"].values()]
+    )
+    assert "64" not in everything and "pptil" not in everything.lower()
+
+
+def test_design_copy_is_put_back_to_the_merchants_figure_too() -> None:
+    filled: dict[str, str | list[str]] = {
+        "s0.heading": "Up to 64% off putetrekk",
+        "s1.items": ["64% off", "Free returns"],
+    }
+
+    mended = figure_guard.restate_within(filled, a_shop_with_deeper_markdowns())
+
+    assert mended == {"s0.heading": "30% off putetrekk", "s1.items": ["30% off", "Free returns"]}
+
+
+def test_two_stated_offers_are_not_guessed_between() -> None:
+    guard = a_shop_with_deeper_markdowns("20% off sheets and 30% off putetrekk")
+
+    assert guard.restate("Up to 64% off") == "Up to 64% off"
+    assert guard.unsourced("Up to 64% off") != []

@@ -159,7 +159,15 @@ def only_json(text: str) -> dict[str, Any]:
     start, end = cleaned.find("{"), cleaned.rfind("}")
     if start == -1 or end == -1:
         raise ValueError(f"no JSON object in the reply: {text[:200]}")
-    parsed: dict[str, Any] = json.loads(cleaned[start : end + 1])
+    try:
+        parsed: dict[str, Any] = json.loads(cleaned[start : end + 1])
+    except json.JSONDecodeError:
+        # "Extra data": one complete object, then something after it — a
+        # second object, a closing remark with a brace in it. The first
+        # object is the answer; what follows it is not a reason to lose it.
+        parsed, _ = json.JSONDecoder().raw_decode(cleaned[start:])
+        if not isinstance(parsed, dict):
+            raise
     return parsed
 
 
@@ -557,6 +565,7 @@ async def analyse(
         agent=AGENT,
         assembled=assembled,
         requested_by=requested_by,
+        readable=parse_brief,
     )
     return parse_brief(text), row
 
@@ -635,6 +644,7 @@ async def fill(
         agent=AGENT,
         assembled=assembled,
         requested_by=requested_by,
+        readable=only_json,
     )
     raw = only_json(text)
     out: dict[str, str | list[str]] = {}
@@ -1206,6 +1216,7 @@ async def compose(
         )
         # No source means no number. Asked again once, by name; whatever is
         # still there after that has its sentence removed. See `figure_guard`.
+        filled = figure_guard.restate_within(filled, guard)
         invented = _unsourced_in(filled, guard)
         if invented:
             log.info("composer.figures_refused", tenant=str(tenant_id), figures=invented[:8])
@@ -1220,7 +1231,7 @@ async def compose(
                 requested_by=requested_by,
                 correction=figure_guard.correction(invented),
             )
-            filled, removed = _scrubbed(filled, guard)
+            filled, removed = _scrubbed(figure_guard.restate_within(filled, guard), guard)
             figures_refused, figures_removed = len(invented), len(removed)
 
         try:

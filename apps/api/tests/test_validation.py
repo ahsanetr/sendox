@@ -1000,3 +1000,22 @@ def test_a_product_named_in_the_plural_is_still_that_product() -> None:
     assert claim_check.verify([Claim("Bademattene", "product", subject="Bademattene")], shop) == []
     assert claim_check.verify([Claim("x", "product", subject="Den runde matten")], shop) == []
     assert claim_check.verify([Claim("x", "product", subject="Dynetrekket")], shop)
+
+
+def test_a_scope_claim_is_never_made_of_two_bands_of_an_email() -> None:
+    """Three sale emails were blocked for sentences nobody wrote: a heading
+    ending in "sale" above a paragraph beginning "Alle", read as one."""
+    for built in (
+        "BØLGESTEN™ badematte på salg\n\nAlle fire gavesettene har badematte og håndklær.",
+        "The shadow palette sale is on\n\nFrom 9-pan every day neutrals to 30-pan rainbows.",
+        "Shop them all\n\nDuvet covers reduced this week.",
+    ):
+        kinds = [claim.kind for claim in claim_check.claims_by_shape(built)]
+        assert "scope" not in kinds, built
+
+
+def test_a_scope_word_is_a_whole_word() -> None:
+    kinds = [c.kind for c in claim_check.claims_by_shape("Sale on everyday neutrals")]
+    assert "scope" not in kinds
+    # And one line that really says it still does.
+    assert "scope" in [c.kind for c in claim_check.claims_by_shape("Sale on all duvet covers")]

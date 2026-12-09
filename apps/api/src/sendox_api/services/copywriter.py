@@ -268,6 +268,7 @@ async def write(
         assembled=assembled,
         requested_by=requested_by,
         existing_log=existing_log,
+        readable=parse_response,
     )
 
     parsed = parse_response(text)
@@ -358,6 +359,14 @@ def _without_unsourced_figures(parsed: dict[str, Any], guard: figure_guard.Guard
     asks the merchant: an email with no subject is not an improvement.
     """
     removed: list[str] = []
+    # First, the merchant's own offer put back wherever another figure was
+    # written over it. A subject line advertising the catalogue's deepest
+    # markdown instead of the sale the merchant announced is not unsourced,
+    # it is wrong — and mending it keeps the line, where removing it could
+    # leave none.
+    for key in ("subject_variants", "preheader", "body", "cta"):
+        if parsed.get(key):
+            parsed[key] = figure_guard.restate_within(parsed[key], guard)
     subjects = [str(s) for s in parsed.get("subject_variants") or []]
     honest = [s for s in subjects if not guard.unsourced(s)]
     if honest and len(honest) < len(subjects):

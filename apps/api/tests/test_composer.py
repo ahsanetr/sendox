@@ -912,3 +912,9 @@ def test_tiles_and_step_names_are_written_by_the_writer_one_line_each() -> None:
 
     told = composer.blocks_block()
     assert "`feature_tiles`" in told and "`photo_panel`" in told and "'cards'" in told
+
+
+def test_one_object_followed_by_a_stray_line_is_still_read() -> None:
+    """ "Extra data: line 26 column 2" failed a whole email for one brace."""
+    assert composer.only_json('{"goal": "sell"}\n}') == {"goal": "sell"}
+    assert composer.only_json('{"goal": "sell"}\n{"note": "second"}') == {"goal": "sell"}
