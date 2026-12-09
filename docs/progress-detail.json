@@ -15,7 +15,7 @@
   "",
   "Routine: update this after every checkpoint or merged feature."
  ],
- "updated": "2026-12-08",
+ "updated": "2026-12-09",
  "states": {
   "done": "built and covered by tests",
   "partial": "something real runs, but the module is not finished",
@@ -343,6 +343,10 @@
   ]
  },
  "changelog": [
+  {
+   "date": "2026-12-09",
+   "note": "The reference library grew through its own importer, and looking at the results found a fault in the renderer. An operator uploads emails brands actually sent; each is cleaned of trackers and addresses, described as a buildable specification, drawn, compared with the original and held for review. All 35 files of the first batch now have a valid specification, and the library stands at 22 references. Drawing the picture-only imports with labelled placeholders showed that two blocks which name a single product — the split photo-and-words panel and the colour strip — had never been drawn in any email: 23 of 29 stored designs asked for one. Fixed, tested, and 22 existing drafts rebuilt from their saved designs. A sale brief with no figure and no marked-down products is now answered with one question instead of an invented discount; re-running the nine blocked evaluation emails cut blockers from 42 to 31 but cleared none of them, so the claim checker still stops every one. The evaluation was measured with the renderer fault in place and will be run again on the fixed code. The test suite no longer queues real email tasks, and the send task refuses test addresses."
+  },
   {
    "date": "2026-12-08",
    "note": "The design agent was measured across five brands, and the instrument was measured first. The critic's rubric defined 0 and 2 for every criterion and left 1 undefined, so the same email scored 12, 10 and 11 of 14 on three runs — a spread the size of the gap the calibration exists to detect. With every band defined and the measured criteria written in terms of the browser's own measurements, a sent email now scores 6/6 where a broken render of ours scores 4 or 5, repeatably; the totals still overlap and are no longer reported as the answer. Eleven emails were then built, reviewed and audited: two passed everything, nine were blocked for a discount nothing in the catalogue backs up. Put beside the library email each most resembles, four were judged better and seven worse — and the split is by type, not by brand: four of five sale emails won, and every launch and every newsletter lost. The library holds eight sale references and no launch or newsletter at all, which is the same finding from the other end."
