@@ -51,6 +51,9 @@ class ProductRef(BaseModel):
     image_url: str = Field(default="", max_length=600)
     # True when the band's badge is already drawn on that photograph.
     badged: bool = False
+    # True when the product's photograph was asked for and could not be
+    # shown. Its card is then drawn without one, never with an empty box.
+    image_missing: bool = False
 
 
 # What a section sits on. A role, never a colour: the kit decides what

@@ -151,7 +151,9 @@ async def serve_asset(filename: str, settings: SettingsDep) -> FileResponse:
     # Derived images only. QA screenshots are *not* served from here: they are
     # photographs of unapproved drafts and this route is public. They go
     # through `/workspaces/{id}/review-shots/{name}`, behind membership.
-    if not re.fullmatch(r"(logo-)?[a-f0-9]{8,32}-(top|bottom|dark|light)\.(jpg|png)", filename):
+    if not re.fullmatch(
+        r"(logo-)?[a-f0-9]{8,32}-(top|bottom|dark|light|tile|copy|hero)\.(jpg|png)", filename
+    ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
 
     path = Path(settings.assets_dir) / filename

@@ -1127,6 +1127,7 @@ async def compose(
     product_ids: dict[str, str],
     images: dict[str, str] | None = None,
     asset_pool: list[Any] | None = None,
+    image_counts: str = "",
     destinations: dict[str, str] | None = None,
     critique: str = "",
     requested_by: uuid.UUID | None = None,
@@ -1161,6 +1162,8 @@ async def compose(
     # writer sees only the catalogue, because a list of picture names is
     # nothing a sentence is written from.
     design_context = f"{product_context}\n\n{images_block(images or {}, asset_pool)}"
+    if image_counts:
+        design_context += f"\n\n{image_counts}"
 
     # Only library entries that have a picture. An archetype is a
     # description of a goal — "clear outgoing stock" — and belongs to the

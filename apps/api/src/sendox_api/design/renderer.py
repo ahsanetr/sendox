@@ -196,11 +196,12 @@ def _resolved_for(
     out: list[Resolved] = []
     for (ref, product), name in zip(found, names, strict=True):
         prepared = getattr(ref, "image_url", "") or ""
+        missing = bool(getattr(ref, "image_missing", False))
         out.append(
             replace(
                 product,
                 title=name,
-                image_url=prepared or product.image_url,
+                image_url=None if missing else (prepared or product.image_url),
                 badged=bool(prepared and getattr(ref, "badged", False)),
             )
         )

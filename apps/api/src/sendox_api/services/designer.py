@@ -1462,6 +1462,72 @@ def _only_what_draws(spec: Any, kit: Any, resolved: Any) -> list[str]:
     return [f"Left out {name}: there was nothing to show in it." for name in names]
 
 
+async def _only_reachable(
+    images: dict[str, str],
+    pool: list[Any],
+    context: Any,
+    resolved: dict[str, Any],
+    titles: dict[str, str],
+) -> tuple[dict[str, str], list[Any], str]:
+    """The pictures that answer right now, and a count of them for the designer.
+
+    Asked of the pictures the designer would be shown and of the photographs
+    of the products this email is about. A product whose photograph does not
+    answer keeps its place in the catalogue and loses its picture, so its
+    card is drawn without one.
+    """
+    from sendox_api.design import composer
+    from sendox_api.services import image_guard
+
+    facts = {row.name: row for row in pool if getattr(row, "name", "")}
+    order = [row.name for row in pool if getattr(row, "name", "")]
+    shown = composer._worth_showing(images, facts, order)
+    about = [
+        resolved[titles[product.title]]
+        for product in context.products
+        if product.title in titles and titles[product.title] in resolved
+    ]
+    try:
+        answers = await image_guard.reachable(
+            [images[name] for name in shown] + [p.image_url or "" for p in about]
+        )
+    except OSError as exc:  # no network at all: nothing is known, nothing is removed
+        log.info("designer.pictures_not_checked", error=str(exc)[:160])
+        return images, pool, ""
+
+    alive = {name: images[name] for name in shown if answers.get(images[name], False)}
+    gone = [name for name in shown if name not in alive]
+    kept_pool = [row for row in pool if getattr(row, "name", "") in alive]
+    pictured = 0
+    for product in about:
+        if product.image_url and answers.get(product.image_url, False):
+            pictured += 1
+        else:
+            product.image_url = None
+    if gone:
+        log.info("designer.pictures_unreachable", count=len(gone), names=gone[:5])
+    counts = image_guard.counts_block(kept_pool, products=len(about), pictured=pictured)
+    return alive, kept_pool, counts
+
+
+async def _pictures_made_ours(
+    settings: Settings,
+    tenant_id: uuid.UUID,
+    spec: Any,
+    kit: Any,
+    *,
+    pool: list[Any],
+    resolved: dict[str, Any],
+) -> list[str]:
+    """Check, crop and store every picture the email shows. See `image_guard`."""
+    from sendox_api.services import image_guard
+
+    async with image_guard.Preparer(
+        settings, tenant_id, kit, origin=settings.tracking_origin
+    ) as preparer:
+        return await image_guard.prepare(preparer, spec, pool=pool, products=resolved)
+
+
 def _stored_brief(row: EmailRender) -> Any:
     """The brief this render was designed from, if it was kept."""
     from sendox_api.design import composer
@@ -1524,6 +1590,10 @@ async def render_composed(
     pool = context.images.rows
     images = context.images.by_name()
 
+    # Every picture about to be offered is asked for first. One that does
+    # not answer is not offered, and the designer is told what there is.
+    images, pool, image_counts = await _only_reachable(images, pool, context, resolved, titles)
+
     with global_session(settings) as library:
         library_rows = list(templates.catalogue(library))
 
@@ -1546,6 +1616,7 @@ async def render_composed(
         product_ids=titles,
         images=images,
         asset_pool=pool,
+        image_counts=image_counts,
         destinations=destinations,
         requested_by=requested_by,
         title=(message.subject_variants[0] if message.subject_variants else ""),
@@ -1554,6 +1625,10 @@ async def render_composed(
 
     legible = await make_heroes_readable(settings, session, composition.spec, pool, kit)
     legible += _finish(composition.spec)
+    legible += _only_what_draws(composition.spec, kit, resolved)
+    legible += await _pictures_made_ours(
+        settings, tenant_id, composition.spec, kit, pool=pool, resolved=resolved
+    )
     legible += _only_what_draws(composition.spec, kit, resolved)
     result = await block_renderer.render(settings, composition.spec, kit, resolved)
     if not result.html:
