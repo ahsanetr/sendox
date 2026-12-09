@@ -352,6 +352,8 @@ MIN_WORD = 4
 # true sentence in a good email gets flagged. Not 0.5 either: half a sentence
 # in common is two sentences about the same topic.
 SUPPORT_RATIO = 0.7
+# When the claim carries a number and the sentence carries the same one.
+NUMBERED_SUPPORT_RATIO = 0.5
 
 # Negation words, checked for parity between claim and sentence. Crude, and
 # deliberately so — see `Evidence.supports`.
@@ -627,9 +629,32 @@ class Evidence:
             if negated != sentence.negated:
                 continue
             hits = sum(1 for word in words if word in sentence.flat or _stem(word) in sentence.flat)
-            if hits / len(words) >= SUPPORT_RATIO:
+            # A figure is the strong half of a match. "Du har 30 dagers
+            # returrett" and the shop's own "Vi har 30 dagers
+            # returbetingelser" share the number and half the words, and the
+            # other half is one compound noun inflected differently — a
+            # paraphrase, in a language this has no stemmer for.
+            needed = NUMBERED_SUPPORT_RATIO if numbers else SUPPORT_RATIO
+            if hits / len(words) >= needed:
                 return sentence.label
         return None
+
+    def sells(self, subject: str) -> bool:
+        """Is this a way of naming something in the catalogue?
+
+        "Bademattene" is the shop's "BØLGESTEN™ badematte" in the plural, and
+        "den runde matten" is its round one. A product claim is about whether
+        the thing exists, and each of its words being most of a word in some
+        title is enough to say it does.
+        """
+        words = content_words(subject)
+        if not words:
+            return False
+        for title in self.product_titles:
+            flat = normalise(title)
+            if all(word[: max(4, len(word) - 2)] in flat for word in words):
+                return True
+        return False
 
     def counts(self, kind: str) -> set[int]:
         return self.colour_counts if kind == "colour" else self.product_counts
@@ -1073,6 +1098,19 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
     if claim.kind in UNHOLDABLE:
         if claim.kind == "discount" and evidence.marked_down_by(claim.text):
             return None
+        # A sale stated without a figure — "the gift sets are reduced" — is
+        # true when the catalogue shows things reduced, and says no more
+        # than that.
+        if claim.kind == "discount" and not numbers_in(claim.text) and evidence.on_sale > 0:
+            return None
+        # The brand's own pages are a source too: its returns deadline, its
+        # "limited edition", its "we do not run sales". These kinds were held
+        # to the brief alone, so a sentence copied from the shop's own policy
+        # page was put to the merchant as if a model had made it up. A
+        # promotion read off the site is still only believed while fresh —
+        # `gather` leaves a stale one out.
+        if evidence.supports(claim.text) or (claim.subject and evidence.supports(claim.subject)):
+            return None
         return Finding(
             check="claim",
             severity=Severity.CONFIRM,
@@ -1180,6 +1218,8 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
     if claim.kind == "product":
         subject = claim.subject or claim.text
         if subject in evidence.product_titles or evidence.supports(subject):
+            return None
+        if evidence.sells(subject):
             return None
         return Finding(
             check="claim",

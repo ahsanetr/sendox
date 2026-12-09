@@ -960,3 +960,43 @@ def test_a_point_that_groups_thousands_is_not_a_decimal_point() -> None:
     # A real decimal is still a decimal.
     assert claim_check.verify([Claim("19.90 kr", "price")], shop) == []
     assert claim_check.verify([Claim("19,90 kr", "price")], shop) == []
+
+
+# ----------------------------------- true sentences from the brand's own site
+
+
+def test_the_brands_own_pages_back_a_deadline_a_stock_word_and_a_policy() -> None:
+    """Copied from the shop's policy page, then put to the merchant as invented."""
+    shop = evidence(
+        pages={
+            "Bytte og retur": "Alle julegaver kjøpt hos oss kan byttes frem til og med 10. januar. "
+            "Vi har 30 dagers returbetingelser, noe som betyr at du har 30 dager. "
+            "Lagerførte varer leveres innen 1-4 virkedager.",
+            "About": "We do not run sales.",
+        }
+    )
+    passed = [
+        Claim("Julegaver kjøpt hos oss kan byttes frem til og med 10. januar", "deadline"),
+        Claim("Du har 30 dagers returrett.", "guarantee"),
+        # An en dash, as the model writes a range; the page has a hyphen.
+        Claim("levert på 1–4 virkedager", "shipping"),  # noqa: RUF001
+        Claim("We do not run sales.", "discount"),
+    ]
+    assert claim_check.verify(passed, shop) == []
+    # The number still has to be theirs.
+    assert claim_check.verify([Claim("Du har 60 dagers returrett.", "guarantee")], shop)
+
+
+def test_a_sale_with_no_figure_is_true_when_the_catalogue_shows_one() -> None:
+    reduced = evidence()
+    reduced.on_sale, reduced.stocked = 4, 7
+    assert claim_check.verify([Claim("Gavesettene er på tilbud nå.", "discount")], reduced) == []
+    # With nothing reduced, it is still a question for the merchant.
+    assert claim_check.verify([Claim("Gavesettene er på tilbud nå.", "discount")], evidence())
+
+
+def test_a_product_named_in_the_plural_is_still_that_product() -> None:
+    shop = evidence(titles={"BØLGESTEN™ rund badematte", "Ultramyke håndklær"})
+    assert claim_check.verify([Claim("Bademattene", "product", subject="Bademattene")], shop) == []
+    assert claim_check.verify([Claim("x", "product", subject="Den runde matten")], shop) == []
+    assert claim_check.verify([Claim("x", "product", subject="Dynetrekket")], shop)
