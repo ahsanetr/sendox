@@ -290,6 +290,32 @@ def stand_ins(spec: Any) -> dict[str, Any]:
     return out
 
 
+def settle_brand(session: Session, brand: str) -> str:
+    """One spelling per brand, chosen by whoever got there first.
+
+    The first batch produced `Beechtree` and `BEECHTREE` from two emails by
+    the same shop, which is two brands to the over-representation flag and two
+    rows in the library's own counts. Matching case-insensitively and reusing
+    the established spelling fixes that without mangling the brands whose
+    capitals are real — COCUNAT and HOPR are not typing errors, and
+    title-casing them would be.
+    """
+    wanted = (brand or "").strip()
+    if not wanted:
+        return ""
+    known = {
+        (row.source_brand or "").strip().lower(): (row.source_brand or "").strip()
+        for row in session.scalars(select(LibraryImport))
+        if (row.source_brand or "").strip()
+    }
+    for row in session.scalars(
+        select(EmailTemplate).where(EmailTemplate.kind == "reference")
+    ):
+        if (row.source_brand or "").strip():
+            known.setdefault(row.source_brand.strip().lower(), row.source_brand.strip())
+    return known.get(wanted.lower(), wanted)
+
+
 def library_shapes(session: Session) -> dict[str, list[str]]:
     """Slug to block sequence, for the duplicate check.
 
@@ -504,7 +530,7 @@ async def _run(settings: Settings, session: Session, row: LibraryImport) -> None
         row.industry = derived.industry
         row.layout_pattern = derived.layout_pattern
         row.why_it_works = derived.why_it_works
-        row.source_brand = derived.source_brand
+        row.source_brand = settle_brand(session, derived.source_brand)
         if not row.subject:
             row.subject = str((derived.spec or {}).get("title") or "")[:300]
 

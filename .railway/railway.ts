@@ -342,10 +342,16 @@ export default defineRailway((ctx) => {
    *  image.
    *
    *  `library` is here rather than in a service of its own because the work is
-   *  the same shape — open a browser, photograph an email, ask a model — and
-   *  one worker at concurrency one is what both want. A batch of thirty-three
-   *  imports will queue behind each other and behind any review, which is
-   *  correct: neither is urgent and both are expensive.
+   *  the same shape: open a browser, photograph an email, ask a model.
+   *
+   *  Three at a time rather than one. A file takes about two minutes, so a
+   *  batch of thirty-five was an hour of the operator watching a queue, and
+   *  almost all of that time is spent waiting — on the model, on a CDN, on a
+   *  browser painting. Three is a judgement rather than a measurement: enough
+   *  to cut the wait to twenty minutes, few enough that three Chromiums and
+   *  three vision calls do not exhaust the service's memory or the account's
+   *  rate limit. If either turns out to bite, this is the one number to
+   *  change.
    *
    *  It needs the model key — a review is a vision call, and a round that
    *  cannot reach a model is a round that records why — and the asset
@@ -355,7 +361,7 @@ export default defineRailway((ctx) => {
     build: { builder: "DOCKERFILE", dockerfilePath: "Dockerfile.qa" },
     start:
       "celery -A sendox_api.worker.celery_app worker --loglevel=INFO " +
-      "--pool=threads --concurrency=1 -Q qa,library",
+      "--pool=threads --concurrency=3 -Q qa,library",
     deploy: RESTART,
     replicas: 1,
     env: {
