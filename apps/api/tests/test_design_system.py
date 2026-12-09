@@ -95,6 +95,13 @@ def every_block() -> list[Section]:
         ),
         m.SwatchStrip(heading="Ten colours", body="Same softness.", product=ref),
         m.LifestyleImage(image_url="https://shop.test/l.jpg", alt="A room"),
+        m.HeroText(eyebrow="New", headline="Meet the range", body="Out now", button=button),
+        m.ImageRow(
+            images=[
+                m.Picture(image_url="https://shop.test/a.jpg"),
+                m.Picture(image_url="https://shop.test/b.jpg"),
+            ]
+        ),
         m.NumberedSteps(heading="How", steps=["One", "Two", "Three"], style="list"),
         m.NumberedSteps(heading="How", steps=["One", "Two", "Three"], style="band"),
         m.CodeBox(label="Your code", code="SAVE10"),
@@ -484,3 +491,100 @@ def test_the_quiet_surface_is_the_tint_used_most_not_the_palest() -> None:
     colours = ["#1a1a1a", "#f5ede0", "#fee7e7"]
 
     assert derive._tile(colours, "#1a1a1a") == "#f5ede0"
+
+
+# ----------------------------------------------------------------- surfaces
+
+
+@pytest.mark.parametrize("surface", ["soft", "dark", "accent"])
+def test_every_block_on_every_surface_still_takes_its_colours_from_the_kit(surface: str) -> None:
+    """A band of colour is a role the kit answers, never a hex a block holds."""
+    kit = sentinel_kit()
+    allowed = {c.lower() for c in kit.colors.model_dump().values()} | {"#ffffff"}
+
+    for section in every_block():
+        if "surface" not in type(section).model_fields:
+            continue
+        placed = section.model_copy(update={"surface": surface})
+        markup = blocks.render_section(placed, kit, resolved())
+        stray = {m.group(0).lower() for m in HEX.finditer(markup)} - allowed
+        assert not stray, f"{section.block} on {surface} hard-codes {sorted(stray)}"
+
+
+def test_a_surface_changes_the_band_and_the_type_on_it() -> None:
+    from sendox_api.design import spec as m
+
+    kit = sentinel_kit()
+    intro = m.SectionIntro(heading="Golden hour", body="For her.")
+
+    page = blocks.render_section(intro, kit, [])
+    soft = blocks.render_section(intro.model_copy(update={"surface": "soft"}), kit, [])
+    dark = blocks.render_section(intro.model_copy(update={"surface": "dark"}), kit, [])
+
+    assert f'background-color="{kit.colors.bg}"' in page
+    assert f'background-color="{kit.colors.tile}"' in soft
+    assert f'background-color="{kit.colors.primary}"' in dark
+    # Light type on the dark band, or the heading is invisible.
+    assert f'color="{kit.colors.on_primary}"' in dark
+    assert f'color="{kit.colors.text}"' not in dark
+
+
+def test_a_hero_with_no_photograph_keeps_its_button() -> None:
+    """It used to fall back to a heading and a paragraph, and lose the ask."""
+    from sendox_api.design import spec as m
+
+    hero = m.HeroOverlay(
+        image_url="",
+        eyebrow="Black week",
+        headline="Two colours.",
+        button=m.Button(label="Find yours", url="https://shop.test/c"),
+    )
+    markup = blocks.render_section(hero, sentinel_kit(), [])
+
+    assert "mj-hero" not in markup
+    assert "Two colours." in markup and "Black week" in markup
+    assert "Find yours" in markup and "https://shop.test/c" in markup
+
+
+def test_four_pictures_are_a_two_by_two_and_stay_side_by_side() -> None:
+    from sendox_api.design import spec as m
+
+    row = m.ImageRow(images=[m.Picture(image_url=f"https://shop.test/{n}.jpg") for n in "abcd"])
+    markup = blocks.render_section(row, sentinel_kit(), [])
+
+    assert markup.count("<mj-section") == 2
+    assert markup.count("<mj-group>") == 2, "ungrouped columns stack on a phone"
+    assert markup.count("<mj-image") == 4
+
+    # A picture with no address is left out, not drawn as a hole.
+    holed = m.ImageRow(
+        images=[m.Picture(image_url="https://shop.test/a.jpg"), m.Picture(image_url="")]
+    )
+    assert blocks.render_section(holed, sentinel_kit(), []).count("<mj-image") == 1
+
+
+def test_a_full_footer_carries_the_shops_menu_socials_and_contact() -> None:
+    from sendox_api.design import spec as m
+    from sendox_api.design.kit import FooterLink
+
+    kit = sentinel_kit().model_copy(
+        update={
+            "footer_nav": [
+                FooterLink(label="Men", url="https://shop.test/men"),
+                FooterLink(label="Women", url="https://shop.test/women"),
+            ],
+            "socials": [FooterLink(label="Instagram", url="https://instagram.com/shop")],
+            "contact": "hello@shop.test",
+        }
+    )
+    full = blocks.render_section(m.Footer(), kit, [])
+    simple = blocks.render_section(m.Footer(style="simple"), kit, [])
+
+    for words in ("Men", "Women", "Instagram", "hello@shop.test"):
+        assert words in full
+        assert words not in simple
+    # And a brand whose site gave us none of it renders as it always did.
+    bare = sentinel_kit()
+    assert blocks.render_section(m.Footer(), bare, []) == blocks.render_section(
+        m.Footer(style="simple"), bare, []
+    )

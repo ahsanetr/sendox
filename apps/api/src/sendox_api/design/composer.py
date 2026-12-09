@@ -257,6 +257,17 @@ def blocks_block() -> str:
         "Text fields are filled by the copy slots you declare. Everything else —",
         "a style, a list of steps, a discount code — goes in `props`.",
         "",
+        "`surface` is what a section sits on: `page` (the email's background),",
+        "`soft` (the brand's quiet tint), `dark` (its dark colour, light type) or",
+        "`accent` (its one loud colour). The colours are the brand's; you choose",
+        "the role. An email that is one white column from top to bottom has no",
+        "rhythm — set a group apart with `soft`, give one band weight with `dark`",
+        "— and one where every band is a different colour has no calm. Use",
+        "`accent` at most once.",
+        "",
+        "A picture in `image_row.images` is named exactly like any other picture:",
+        "by its name in the list of pictures, as `image_url`.",
+        "",
     ]
     for name, model in sorted(spec_module.BY_BLOCK.items()):
         doc = (model.__doc__ or "").strip().split("\n")[0]
@@ -869,6 +880,32 @@ def to_spec(
                     f"Name one of the pictures listed, or use a block that "
                     f"needs no photograph."
                 )
+
+        # A row of pictures names each one the same way, inside `images`.
+        # Anything the brand does not have is left out, and a row that ends
+        # up with fewer than two is not a row: said plainly, so the next
+        # attempt names real pictures or uses another block.
+        if "images" in fields and isinstance(props.get("images"), list):
+            found_all: list[dict[str, str]] = []
+            for item in props["images"]:
+                source = (
+                    item
+                    if isinstance(item, str)
+                    else str(item.get("image_url") or item.get("source") or "")
+                    if isinstance(item, dict)
+                    else ""
+                )
+                url = _resolve_image(source, images or {})
+                if url and url not in [one["image_url"] for one in found_all]:
+                    alt = str(item.get("alt") or "") if isinstance(item, dict) else ""
+                    found_all.append({"image_url": url, "alt": alt[:160]})
+            if len(found_all) < 2:
+                raise ValueError(
+                    f"section s{index} ({planned.block}) needs at least two pictures this "
+                    f"brand has, named from the list. Name two to four of them in "
+                    f"`props.images`, or use a block that needs fewer."
+                )
+            props["images"] = found_all[:4]
 
         named = [t for t in planned.products if t in product_ids]
         for field_name, model_field in fields.items():

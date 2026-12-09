@@ -214,6 +214,61 @@ def _footer_links(profile: BrandProfile | None) -> list[FooterLink]:
     return links
 
 
+# How each platform is written in a footer. The crawl files them under a
+# lower-case key; a reader expects the name.
+_SOCIAL_NAMES = {
+    "instagram": "Instagram",
+    "facebook": "Facebook",
+    "tiktok": "TikTok",
+    "youtube": "YouTube",
+    "pinterest": "Pinterest",
+    "x": "X",
+    "linkedin": "LinkedIn",
+    "snapchat": "Snapchat",
+}
+MAX_FOOTER_NAV = 5
+
+
+def _socials(profile: BrandProfile | None) -> list[FooterLink]:
+    """The brand's own accounts, as the crawl found them linked from its site."""
+    found = (profile.site_facts or {}).get("socials", {}) if profile else {}
+    return [
+        FooterLink(label=_SOCIAL_NAMES[key], url=str(url))
+        for key, url in (found or {}).items()
+        if key in _SOCIAL_NAMES and isinstance(url, str) and url.startswith("https://")
+    ]
+
+
+def _contact(profile: BrandProfile | None) -> str:
+    found = (profile.site_facts or {}).get("contact", {}) if profile else {}
+    parts = [str(found.get(key) or "").strip() for key in ("email", "phone")]
+    return " · ".join(part for part in parts if part)
+
+
+def _footer_nav(session: Session, profile: BrandProfile | None) -> list[FooterLink]:
+    """The shop's categories, in its own order, each linked to its own page.
+
+    The crawl kept the header menu's labels and not their addresses, so each
+    label is matched to the collection of the same name, which has one. A
+    label with no such collection is left out rather than given a guessed
+    address. A shop whose menu was not read gets its largest collections.
+    """
+    from sendox_api.models import Collection
+
+    rows = [row for row in session.scalars(select(Collection)) if row.url and row.title]
+    by_title = {row.title.strip().lower(): row for row in rows}
+    labels = (profile.site_facts or {}).get("navigation", []) if profile else []
+    links: list[FooterLink] = []
+    for label in labels or []:
+        row = by_title.get(str(label).strip().lower())
+        if row is not None and row.url not in {link.url for link in links}:
+            links.append(FooterLink(label=str(label).strip(), url=str(row.url)))
+    if len(links) < 2:
+        biggest = sorted(rows, key=lambda row: -row.product_count)[:MAX_FOOTER_NAV]
+        links = [FooterLink(label=row.title.strip(), url=str(row.url)) for row in biggest]
+    return links[:MAX_FOOTER_NAV] if len(links) >= 2 else []
+
+
 def _typography(profile: BrandProfile | None) -> Typography:
     """The brand's own typefaces, where the crawl read them.
 
@@ -319,6 +374,9 @@ def derive(session: Session, tenant_id: uuid.UUID) -> BrandKit:
         type=_typography(profile),
         voice=_voice(session, profile),
         footer_links=_footer_links(profile),
+        footer_nav=_footer_nav(session, profile),
+        socials=_socials(profile),
+        contact=_contact(profile),
         footer_note=f"You are receiving this because you subscribed to {name}.",
         legal=name,
     )

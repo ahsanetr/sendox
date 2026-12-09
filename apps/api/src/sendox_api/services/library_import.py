@@ -325,6 +325,17 @@ def with_placeholders(spec: Any) -> Any:
             section = section.model_copy(
                 update={"image_url": placeholder("lifestyle image", 556, 360)}
             )
+        elif kind == "image_row":
+            section = section.model_copy(
+                update={
+                    "images": [
+                        one
+                        if one.image_url.strip()
+                        else one.model_copy(update={"image_url": placeholder("image", 300, 300)})
+                        for one in section.images
+                    ]
+                }
+            )
         sections.append(section)
     return spec.model_copy(update={"sections": sections})
 

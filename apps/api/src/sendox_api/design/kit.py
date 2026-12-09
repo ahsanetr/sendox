@@ -197,6 +197,14 @@ class BrandKit(BaseModel):
 
     usps: list[Usp] = Field(default_factory=list)
     footer_links: list[FooterLink] = Field(default_factory=list)
+    # What a shop's own footer carries beyond its help pages, each read off
+    # the brand's site and none of them written by a model: the categories it
+    # sells, its social accounts by name, and one line on how to reach it.
+    # All empty for a brand whose site gave us none, and then the footer is
+    # what it always was.
+    footer_nav: list[FooterLink] = Field(default_factory=list)
+    socials: list[FooterLink] = Field(default_factory=list)
+    contact: str = ""
     footer_note: str = ""
     legal: str = ""
 

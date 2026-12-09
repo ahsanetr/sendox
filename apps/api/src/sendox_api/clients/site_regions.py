@@ -108,6 +108,10 @@ class SiteFacts:
     promotions: list[str] = field(default_factory=list)
     navigation: list[str] = field(default_factory=list)
     socials: dict[str, str] = field(default_factory=dict)
+    # How the shop says to reach it, from its own structured data: an email
+    # address, a phone number, or both. Never scraped from page text, where
+    # the first address found is as likely to be a supplier's.
+    contact: dict[str, str] = field(default_factory=dict)
     logo_url: str = ""
     sources: dict[str, str] = field(default_factory=dict)
 
@@ -120,6 +124,7 @@ class SiteFacts:
             "promotions": self.promotions,
             "navigation": self.navigation,
             "socials": self.socials,
+            "contact": self.contact,
             "logo_url": self.logo_url,
             "sources": self.sources,
         }
@@ -452,6 +457,15 @@ def read_home(html: str, origin: str) -> SiteFacts:
         if isinstance(logo, str) and logo.strip() and not facts.logo_url:
             facts.logo_url = urljoin(origin + "/", logo.strip())
             facts.sources["logo_url"] = "structured data"
+        points = item.get("contactPoint")
+        for holder in [item, *(points if isinstance(points, list) else [points])]:
+            if not isinstance(holder, dict):
+                continue
+            for key, name in (("email", "email"), ("telephone", "phone")):
+                value = holder.get(key)
+                if isinstance(value, str) and value.strip() and name not in facts.contact:
+                    facts.contact[name] = _clean(value.removeprefix("mailto:"))[:120]
+                    facts.sources.setdefault("contact", "structured data")
         same_as = item.get("sameAs")
         for url in same_as if isinstance(same_as, list) else [same_as]:
             if isinstance(url, str) and (social := _social(url)):

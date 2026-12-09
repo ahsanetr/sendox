@@ -235,7 +235,7 @@ def plain_text(spec: EmailSpec, kit: BrandKit) -> str:
             value = getattr(section, name, "")
             if isinstance(value, str) and value.strip():
                 lines.append(value.strip())
-        for name in ("steps", "items"):
+        for name in ("paragraphs", "bullets", "steps", "items"):
             value = getattr(section, name, None)
             if isinstance(value, list):
                 lines += [f"- {item}" for item in value if isinstance(item, str)]

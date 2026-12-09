@@ -29,7 +29,9 @@ from sendox_api.design.spec import (
     Footer,
     GroupedProductGrid,
     HeroOverlay,
+    HeroText,
     IconUspRow,
+    ImageRow,
     LetterText,
     LifestyleImage,
     LogoHeader,
@@ -44,6 +46,7 @@ from sendox_api.design.spec import (
     SwatchStrip,
     UspRow,
 )
+from sendox_api.services.email_styling import contrast_ratio
 
 
 class Resolved(Protocol):
@@ -116,6 +119,66 @@ def _heading(kit: BrandKit, text: str, colour: str, padding: str = "0 0 16px") -
     )
 
 
+def on_surface(kit: BrandKit, surface: str) -> BrandKit:
+    """The kit as a block should read it when it sits on this surface.
+
+    A block asks for roles — the background, the text, the button — and never
+    for a colour, so putting a section on a dark band is a matter of changing
+    what those roles answer with, not of teaching twenty blocks a second
+    palette. The block renders exactly as it always did; the kit it is handed
+    is the one for where it stands.
+
+    Light type is chosen by contrast against the band, not assumed: a brand
+    whose accent is a pale yellow needs dark words on it.
+    """
+    colors = kit.colors
+    if surface == "soft":
+        # The tint and the page swap, so a product tile still stands apart
+        # from the band it is on.
+        swapped = colors.model_copy(update={"bg": colors.tile, "tile": colors.bg})
+    elif surface == "dark":
+        swapped = colors.model_copy(
+            update={
+                "bg": colors.primary,
+                "text": colors.on_primary,
+                "body": colors.on_primary_muted,
+                "muted": colors.on_primary_faint,
+                "faint": colors.on_primary_faint,
+                "was": colors.on_primary_faint,
+                "sale": colors.on_primary,
+                "swatch_border": colors.on_primary_faint,
+                # Inverted, as on a hero: the brand's button is usually dark,
+                # and dark on a dark band is a button nobody finds.
+                "button_bg": colors.on_primary,
+                "button_text": colors.primary,
+            }
+        )
+    elif surface == "accent":
+        # Whichever of the kit's own two inks reads better on it. Not a
+        # literal white: no block holds a colour, and that includes this.
+        light = contrast_ratio(colors.on_primary, colors.sale) >= contrast_ratio(
+            colors.text, colors.sale
+        )
+        ink = colors.on_primary if light else colors.text
+        swapped = colors.model_copy(
+            update={
+                "bg": colors.sale,
+                "text": ink,
+                "body": ink,
+                "muted": ink,
+                "faint": ink,
+                "was": ink,
+                "sale": ink,
+                "swatch_border": ink,
+                "button_bg": ink,
+                "button_text": colors.sale,
+            }
+        )
+    else:
+        return kit
+    return kit.model_copy(update={"colors": swapped})
+
+
 # ------------------------------------------------------------------ blocks
 
 
@@ -169,7 +232,17 @@ def hero_overlay(section: HeroOverlay, kit: BrandKit, _: list[Resolved]) -> str:
     # down for. The words are worth more in a band that admits it has no
     # picture than in one pretending to.
     if not section.image_url.strip():
-        return section_intro(SectionIntro(heading=section.headline, body=section.body), kit, [])
+        return hero_text(
+            HeroText(
+                eyebrow=section.eyebrow,
+                headline=section.headline,
+                body=section.body,
+                button=section.button,
+                surface="page",
+            ),
+            kit,
+            [],
+        )
     backdrop = section.backdrop or kit.colors.primary
     padding = "40px 40px 40px" if section.align == "top" else "400px 40px 0 40px"
     body = (
@@ -203,6 +276,76 @@ def hero_overlay(section: HeroOverlay, kit: BrandKit, _: list[Resolved]) -> str:
   {body}
   {button}
 </mj-hero>"""
+
+
+def hero_text(section: HeroText, kit: BrandKit, _: list[Resolved]) -> str:
+    """The opening message in type, on whatever surface it was given.
+
+    Reads the kit's ordinary roles, so the band's colour and the colour of the
+    words on it are decided by `on_surface` before this is called.
+    """
+    align = section.align
+    eyebrow = _eyebrow(kit, section.eyebrow, kit.colors.muted).replace(
+        'align="center"', f'align="{align}"'
+    )
+    body = (
+        f'<mj-text color="{kit.colors.body}" font-size="{kit.type.body_size}"'
+        f' line-height="1.5" align="{align}" padding="0 0 26px">'
+        f"{esc(section.body)}</mj-text>"
+        if section.body.strip()
+        else ""
+    )
+    button = (
+        _button(kit, section.button).replace("<mj-button ", f'<mj-button align="{align}" ', 1)
+        if section.button
+        else ""
+    )
+    return f"""<mj-section background-color="{kit.colors.bg}" padding="64px 40px 60px"
+             css-class="mob-pad">
+  <mj-column>
+    {eyebrow}
+    <mj-text css-class="hero-h1" color="{kit.colors.text}"{_heading_font(kit)}
+             font-size="{kit.type.hero_size}" line-height="{kit.type.hero_line_height}"
+             letter-spacing="{kit.type.hero_tracking}" align="{align}" padding="0 0 16px">
+      {esc(section.headline)}
+    </mj-text>
+    {body}
+    {button}
+  </mj-column>
+</mj-section>"""
+
+
+def image_row(section: ImageRow, kit: BrandKit, _: list[Resolved]) -> str:
+    """Photographs side by side, kept side by side on a phone.
+
+    `mj-group` is what stops the columns stacking: two pictures that stack
+    are two full-width pictures, which is the slideshow this block exists not
+    to be. Four make a 2x2 — two rows of two — because four across on a phone
+    is four postage stamps.
+
+    A picture with no address is left out rather than drawn as a hole, and a
+    row left with one picture is that picture at full width.
+    """
+    shown = [one for one in section.images if one.image_url.strip()]
+    if not shown:
+        return ""
+    rows = [shown[:2], shown[2:]] if len(shown) == 4 else [shown]
+    out: list[str] = []
+    for index, row in enumerate(rows):
+        width = f"{100 / len(row):.2f}%"
+        columns = "".join(
+            f'<mj-column width="{width}" padding="0 4px">'
+            f'<mj-image src="{esc(one.image_url)}" alt="{esc(one.alt)}" padding="0" />'
+            f"</mj-column>"
+            for one in row
+        )
+        top = "40px" if index == 0 else "8px"
+        bottom = "8px" if index < len(rows) - 1 else "40px"
+        out.append(
+            f'<mj-section background-color="{kit.colors.bg}" padding="{top} 18px {bottom}">'
+            f"<mj-group>{columns}</mj-group></mj-section>"
+        )
+    return "\n".join(out)
 
 
 def letter_text(section: LetterText, kit: BrandKit, _: list[Resolved]) -> str:
@@ -402,7 +545,42 @@ def usp_row(_: UspRow, kit: BrandKit, __: list[Resolved]) -> str:
 </mj-section>"""
 
 
-def footer(_: Footer, kit: BrandKit, __: list[Resolved]) -> str:
+def _footer_extras(kit: BrandKit) -> str:
+    """The categories, the social accounts and the contact line, when known.
+
+    Set as type, like everything else here: an icon set is one more thing to
+    host, and a row of five logos nobody can tell apart at 16px is worse than
+    the word "Instagram".
+    """
+
+    def row(links: list[Any], *, size: str, gap: str, padding: str) -> str:
+        joined = gap.join(
+            f'<a href="{esc(link.url)}" style="color:{kit.colors.on_primary};'
+            f'text-decoration:none">{esc(link.label)}</a>'
+            for link in links
+        )
+        return (
+            f'<mj-text align="center" color="{kit.colors.on_primary}" font-size="{size}"'
+            f' line-height="2" padding="{padding}">{joined}</mj-text>'
+        )
+
+    parts: list[str] = []
+    if kit.footer_nav:
+        parts.append(
+            row(kit.footer_nav, size="13px", gap=" &nbsp;&nbsp;·&nbsp;&nbsp; ", padding="0 0 12px")
+        )
+    if kit.socials:
+        parts.append(row(kit.socials, size="12px", gap=" &nbsp;·&nbsp; ", padding="0 0 12px"))
+    if kit.contact.strip():
+        parts.append(
+            f'<mj-text align="center" color="{kit.colors.on_primary_muted}" font-size="12px"'
+            f' padding="0 0 14px">{esc(kit.contact)}</mj-text>'
+        )
+    return "".join(parts)
+
+
+def footer(section: Footer, kit: BrandKit, __: list[Resolved]) -> str:
+    extras = _footer_extras(kit) if section.style == "full" else ""
     links = ""
     if kit.footer_links:
         joined = " &nbsp;·&nbsp; ".join(
@@ -443,6 +621,7 @@ def footer(_: Footer, kit: BrandKit, __: list[Resolved]) -> str:
     return f"""<mj-section background-color="{kit.colors.primary}" padding="34px 40px">
   <mj-column>
     {mark}
+    {extras}
     {links}
     <mj-text align="center" color="{kit.colors.on_primary_faint}" font-size="11px"
              line-height="1.6">
@@ -844,6 +1023,8 @@ RENDERERS: dict[str, Callable[[Any, BrandKit, list[Resolved]], str]] = {
     "announcement_bar": announcement_bar,
     "logo_header": logo_header,
     "hero_overlay": hero_overlay,
+    "hero_text": hero_text,
+    "image_row": image_row,
     "letter_text": letter_text,
     "product_grid_2": product_grid_2,
     "dark_banner_cta": dark_banner_cta,
@@ -869,4 +1050,4 @@ def render_section(section: Section, kit: BrandKit, products: list[Resolved]) ->
     renderer = RENDERERS.get(section.block)
     if renderer is None:
         raise KeyError(f"no renderer for block {section.block!r}")
-    return renderer(section, kit, products)
+    return renderer(section, on_surface(kit, getattr(section, "surface", "page")), products)

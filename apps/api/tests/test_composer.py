@@ -736,3 +736,83 @@ def test_the_home_page_is_a_destination_a_plan_can_name() -> None:
     chosen = composer._coerce(_button_field(), "Om oss", {"url": "home"}, kit, where)
 
     assert chosen["url"] == "https://shop.example"
+
+
+# ------------------------------------------------------- batch-one blocks
+
+
+def _plan_with(section: dict[str, object]) -> DesignPlan:
+    return DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            section,
+            {"block": "footer", "purpose": "legal"},
+            {"block": "logo_header", "purpose": "mark"},
+        ],
+    )
+
+
+def test_pictures_in_a_row_are_named_and_resolved_like_any_other() -> None:
+    """A model asked for a picture invents a plausible URL; a name cannot be invented."""
+    pool = {
+        "Grey bedding close-up": "https://cdn.test/grey.jpg",
+        "Green bedding": "https://cdn.test/green.jpg",
+    }
+    design = _plan_with(
+        {
+            "block": "image_row",
+            "purpose": "two moods",
+            "props": {
+                "surface": "soft",
+                "images": [
+                    {"image_url": "grey bedding close-up"},
+                    {"image_url": "Green bedding", "alt": "Green"},
+                    {"image_url": "a picture nobody has"},
+                ],
+            },
+        }
+    )
+    spec = composer.to_spec(design, {}, BrandKit(name="T"), product_ids={}, images=pool)
+
+    row = spec.sections[0]
+    assert [one.image_url for one in row.images] == list(pool.values())  # type: ignore[union-attr]
+    assert row.surface == "soft"  # type: ignore[union-attr]
+
+
+def test_a_row_of_pictures_the_brand_does_not_have_is_said_plainly() -> None:
+    design = _plan_with(
+        {
+            "block": "image_row",
+            "purpose": "collage",
+            "props": {"images": [{"image_url": "invented one"}, {"image_url": "invented two"}]},
+        }
+    )
+    with pytest.raises(ValueError, match="at least two pictures"):
+        composer.to_spec(design, {}, BrandKit(name="T"), product_ids={}, images={})
+
+
+def test_a_text_hero_takes_its_words_from_the_writer_and_its_surface_from_the_design() -> None:
+    design = _plan_with(
+        {
+            "block": "hero_text",
+            "purpose": "announce",
+            "props": {"surface": "accent"},
+            "copy": [{"name": "headline", "intent": "x"}, {"name": "button", "intent": "y"}],
+        }
+    )
+    spec = composer.to_spec(
+        design,
+        {"s1.headline": "Meet the pouches", "s1.button": "Shop now"},
+        BrandKit(name="T", site_url="https://shop.test"),
+        product_ids={},
+    )
+    hero = spec.sections[0]
+    assert hero.headline == "Meet the pouches"  # type: ignore[union-attr]
+    assert hero.surface == "accent"  # type: ignore[union-attr]
+    assert hero.button.url == "https://shop.test"  # type: ignore[union-attr]
+
+
+def test_the_designer_is_told_what_a_surface_is() -> None:
+    told = composer.blocks_block()
+    assert "`hero_text`" in told and "`image_row`" in told
+    assert "`surface` is what a section sits on" in told

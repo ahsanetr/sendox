@@ -46,6 +46,30 @@ class ProductRef(BaseModel):
     show_swatches: bool = True
 
 
+# What a section sits on. A role, never a colour: the kit decides what
+# `soft` or `accent` looks like for this brand, so the same spec is a pale
+# sand band for one shop and a pale pink one for another.
+#
+# It exists because the references are not white pages with one dark band at
+# the bottom. They alternate — a grey band behind the men's watches, a dark
+# one behind the three steps — and a description that could not say so was
+# drawn as one long white column, which is most of why a faithful spec still
+# compared as "different".
+#
+#   page    the email's own background (the default)
+#   soft    the brand's quiet tint, for setting one group apart from the next
+#   dark    the brand's dark colour, with light type
+#   accent  the brand's one loud colour, for the band that must be seen
+Surface = Literal["page", "soft", "dark", "accent"]
+
+
+class Picture(BaseModel):
+    """One photograph in a row of them."""
+
+    image_url: str = Field(default="", max_length=600)
+    alt: str = Field(default="", max_length=160)
+
+
 # --------------------------------------------------------------- the blocks
 
 
@@ -81,6 +105,25 @@ class HeroOverlay(BaseModel):
     backdrop: str | None = None
 
 
+class HeroText(BaseModel):
+    """The opening message set in type on a band of colour, with no photograph.
+
+    For the email whose first screen is words: a launch announced on a
+    gradient, a sale announced on the brand's dark colour. Before this the
+    only hero was a photograph, so an email with no picture worth a headline
+    opened with a small centred paragraph and no button — and a reference
+    that opened with type on colour had nothing to be described as.
+    """
+
+    block: Literal["hero_text"] = "hero_text"
+    eyebrow: str = Field(default="", max_length=60)
+    headline: str = Field(..., max_length=120)
+    body: str = Field(default="", max_length=240)
+    button: Button | None = None
+    align: Literal["left", "center"] = "center"
+    surface: Surface = "dark"
+
+
 class LetterText(BaseModel):
     """A letter: greeting, a few lines, an optional list, a sign-off.
 
@@ -96,6 +139,7 @@ class LetterText(BaseModel):
     bullets: list[str] = Field(default_factory=list, max_length=8)
     button: Button | None = None
     align: Literal["left", "center"] = "center"
+    surface: Surface = "page"
 
 
 class ProductGrid2(BaseModel):
@@ -109,6 +153,7 @@ class ProductGrid2(BaseModel):
     products: list[ProductRef] = Field(..., min_length=1, max_length=2)
     joiner: str = Field(default="", max_length=3)
     button_label: str = Field(default="Shop now", max_length=40)
+    surface: Surface = "page"
 
 
 class DarkBannerCta(BaseModel):
@@ -129,10 +174,21 @@ class DarkBannerCta(BaseModel):
 
 class UspRow(BaseModel):
     block: Literal["usp_row"] = "usp_row"
+    surface: Surface = "page"
 
 
 class Footer(BaseModel):
+    """The brand's sign-off: its mark, its links, and the legal lines.
+
+    `full` adds what a shop's own footer has — the categories it sells, its
+    social accounts, how to reach it — read from the brand's site, never
+    written by a model. `simple` is the mark, the help links and the
+    unsubscribe line. A brand whose site gave us none of the extras renders
+    the same either way.
+    """
+
     block: Literal["footer"] = "footer"
+    style: Literal["full", "simple"] = "full"
 
 
 class OfferRecap(BaseModel):
@@ -146,6 +202,7 @@ class OfferRecap(BaseModel):
     block: Literal["offer_recap"] = "offer_recap"
     eyebrow: str = Field(default="", max_length=60)
     detail: str = Field(default="", max_length=120)
+    surface: Surface = "page"
 
 
 class SectionIntro(BaseModel):
@@ -161,6 +218,7 @@ class SectionIntro(BaseModel):
     eyebrow: str = Field(default="", max_length=60)
     heading: str = Field(default="", max_length=120)
     body: str = Field(default="", max_length=400)
+    surface: Surface = "page"
 
 
 class ProductGrid3(BaseModel):
@@ -169,6 +227,7 @@ class ProductGrid3(BaseModel):
     block: Literal["product_grid_3"] = "product_grid_3"
     products: list[ProductRef] = Field(..., min_length=2, max_length=3)
     button_label: str = Field(default="Shop now", max_length=40)
+    surface: Surface = "page"
 
 
 class ProductFeature(BaseModel):
@@ -184,6 +243,7 @@ class ProductFeature(BaseModel):
     body: str = Field(default="", max_length=300)
     image_side: Literal["left", "right"] = "left"
     button_label: str = Field(default="Shop now", max_length=40)
+    surface: Surface = "page"
 
 
 class LifestyleImage(BaseModel):
@@ -193,6 +253,20 @@ class LifestyleImage(BaseModel):
     image_url: str = Field(..., max_length=600)
     alt: str = Field(default="", max_length=160)
     url: str = Field(default="", max_length=600)
+    surface: Surface = "page"
+
+
+class ImageRow(BaseModel):
+    """Two to four photographs side by side: a pair, a row of three, or a 2x2.
+
+    The collage between two sections of a lookbook email, and the pair of
+    details under a product. One full-width photograph after another is a
+    slideshow; two side by side is a layout.
+    """
+
+    block: Literal["image_row"] = "image_row"
+    images: list[Picture] = Field(..., min_length=2, max_length=4)
+    surface: Surface = "page"
 
 
 class ClosingCta(BaseModel):
@@ -204,6 +278,7 @@ class ClosingCta(BaseModel):
     button: Button | None = None
     code: str = Field(default="", max_length=32)
     pill: bool = True
+    surface: Surface = "page"
 
 
 class CodeBox(BaseModel):
@@ -230,6 +305,7 @@ class NumberedSteps(BaseModel):
     heading: str = Field(default="", max_length=120)
     steps: list[str] = Field(..., min_length=2, max_length=4)
     style: Literal["list", "band"] = "list"
+    surface: Surface = "page"
 
 
 class SwatchStrip(BaseModel):
@@ -239,6 +315,7 @@ class SwatchStrip(BaseModel):
     heading: str = Field(default="", max_length=120)
     body: str = Field(default="", max_length=200)
     product: ProductRef
+    surface: Surface = "page"
 
 
 class ProductCardStack(BaseModel):
@@ -253,6 +330,7 @@ class ProductCardStack(BaseModel):
     products: list[ProductRef] = Field(..., min_length=1, max_length=6)
     badge: str = Field(default="", max_length=12)
     link_label: str = Field(default="Shop", max_length=40)
+    surface: Surface = "page"
 
 
 class ProductGroup(BaseModel):
@@ -269,6 +347,7 @@ class GroupedProductGrid(BaseModel):
 
     block: Literal["grouped_product_grid"] = "grouped_product_grid"
     groups: list[ProductGroup] = Field(..., min_length=1, max_length=6)
+    surface: Surface = "page"
 
 
 class IconUspRow(BaseModel):
@@ -287,12 +366,14 @@ class FinePrint(BaseModel):
 
     block: Literal["fine_print"] = "fine_print"
     text: str = Field(..., max_length=400)
+    surface: Surface = "page"
 
 
 Section = Annotated[
     AnnouncementBar
     | LogoHeader
     | HeroOverlay
+    | HeroText
     | OfferRecap
     | SectionIntro
     | LetterText
@@ -303,6 +384,7 @@ Section = Annotated[
     | GroupedProductGrid
     | SwatchStrip
     | LifestyleImage
+    | ImageRow
     | NumberedSteps
     | CodeBox
     | ClosingCta

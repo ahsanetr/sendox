@@ -151,6 +151,16 @@ def blocks_for_import() -> str:
         lines.extend(fields or ["      no fields"])
     lines += [
         "",
+        "**`surface`** is what a section sits on: `page` (the email's own",
+        "background), `soft` (a pale tint that sets a group apart), `dark` (a dark",
+        "band with light type) or `accent` (the one loud colour). Describe what",
+        "the original does band by band — a grey band behind a product group is",
+        "`soft`, a black one is `dark` — and leave it `page` where the band is",
+        "simply the background. Never a colour value.",
+        "",
+        "**Footer.** `full` when the original's footer has a menu, social links or",
+        "contact details; `simple` when it is a logo and an unsubscribe line.",
+        "",
         "**Every required field must be present**, even when you have nothing to",
         "put in it: use an empty string rather than leaving the key out.",
         "",
@@ -456,7 +466,18 @@ def neutral_kit() -> BrandKit:
     better-looking comparison and a worse test: it would hide a spec that
     depends on a palette we do not have.
     """
-    return BrandKit(name="Reference")
+    from sendox_api.design.kit import FooterLink
+
+    # Stand-ins for what a real brand's footer is filled with from its site.
+    # A reference whose footer had a menu and social links is described as
+    # `full`, and with nothing to draw it would be compared as a footer that
+    # lost them.
+    return BrandKit(
+        name="Reference",
+        footer_nav=[FooterLink(label=f"Category {n}", url="#") for n in ("one", "two", "three")],
+        socials=[FooterLink(label=name, url="#") for name in ("Instagram", "Facebook")],
+        contact="contact details",
+    )
 
 
 async def _ask(

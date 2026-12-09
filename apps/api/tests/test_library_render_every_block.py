@@ -234,3 +234,27 @@ def test_a_picture_import_draws_its_image_slots_as_labelled_placeholders() -> No
         assert label in drawn
     # The stored spec is what reaches the library; a placeholder must not.
     assert all(not getattr(s, "image_url", "") for s in spec.sections)
+
+
+def test_an_imported_row_of_pictures_is_drawn_as_placeholders_and_a_full_footer_shows() -> None:
+    from sendox_api.services import library_import
+
+    spec = EmailSpec.model_validate(
+        {
+            "title": "t",
+            "sections": [
+                {"block": "hero_text", "headline": "Meet the pouches", "surface": "accent"},
+                {"block": "image_row", "images": [{"image_url": ""}, {"image_url": ""}]},
+                {"block": "footer", "style": "full"},
+            ],
+        }
+    )
+    drawn = block_renderer.to_mjml(
+        library_import.with_placeholders(spec), derive.neutral_kit(), library_import.stand_ins(spec)
+    )
+    assert drawn.count("data:image/svg+xml") == 2
+    assert "Meet the pouches" in drawn
+    assert "Instagram" in drawn and "Category one" in drawn
+    # And the importer is told how to describe both.
+    told = derive.blocks_for_import()
+    assert "`surface`" in told and "`image_row`" in told and "`hero_text`" in told

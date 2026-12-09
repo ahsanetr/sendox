@@ -212,6 +212,7 @@ def test_a_shop_that_says_nothing_about_itself_yields_nothing() -> None:
         "promotions": [],
         "navigation": [],
         "socials": {},
+        "contact": {},
         "logo_url": "",
         "sources": {},
     }
