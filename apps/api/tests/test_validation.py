@@ -1019,3 +1019,19 @@ def test_a_scope_word_is_a_whole_word() -> None:
     assert "scope" not in kinds
     # And one line that really says it still does.
     assert "scope" in [c.kind for c in claim_check.claims_by_shape("Sale on all duvet covers")]
+
+
+def test_a_certificate_written_in_capitals_is_not_shouting() -> None:
+    """OEKO-TEX is how its owner writes it, and a bedding brand says it in
+    every email."""
+    assert spam_check.check("Sertifisert etter OEKO-TEX Standard 100.") == []
+    assert spam_check.check("Certified OEKO TEX and GOTS cotton.") == []
+    # Half of a hyphenated name is a name, whichever half.
+    assert spam_check.check("The GORE-TEX shell is back.") == []
+
+
+def test_the_brands_own_capitals_are_its_name_not_its_volume() -> None:
+    copy = "Welcome to NORDLYS. The AURA collection is made in Norway."
+    assert spam_check.check("The AURA collection from NORDLYS.", brand_copy=copy) == []
+    # A word the brand never capitalises is still shouting.
+    assert spam_check.check("The AURA collection is HERE.", brand_copy=copy) != []

@@ -21,6 +21,7 @@ on it is chosen by contrast — the same arithmetic M11 already uses to decide
 whether a button's label can be white.
 """
 
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -303,6 +304,54 @@ def _typography(profile: BrandProfile | None) -> Typography:
     return type_
 
 
+# A note on the end of a workspace's label: "(real)", "(staging)", "[test]".
+_LABEL_NOTE = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]\s*$")
+
+
+def brand_name(session: Session, tenant_id: uuid.UUID, tenant: Tenant | None = None) -> str:
+    """What the brand calls itself, to its customers.
+
+    What the merchant said, then what the shop's own pages say, then the
+    workspace's label with any note taken off the end of it. The label is an
+    internal thing — "Bosant (real)", "Acme [staging]" — and a customer was
+    sent an email footed "You are receiving this because you subscribed to
+    Bosant (real)".
+    """
+    from sendox_api.services import brand_profile
+
+    stated = (brand_profile.resolve_locale(session, tenant_id).display_name or "").strip()
+    if stated:
+        return stated
+    tenant = tenant or session.get(Tenant, tenant_id)
+    label = _LABEL_NOTE.sub("", tenant.name if tenant else "").strip()
+    return label or "Your brand"
+
+
+def _who(session: Session, tenant_id: uuid.UUID, kit: BrandKit) -> BrandKit:
+    """A stored kit, with who the brand is read fresh.
+
+    The look is kept as it was derived, on purpose: a campaign must not
+    change colour between the preview and the send because a crawl landed.
+    The name and the logo are not a look. A kit derived before the brand's
+    name was known, or before its light logo was found, went on signing
+    emails with the workspace's label and plating a dark logo in white long
+    after both were on the profile.
+    """
+    profile = session.scalars(select(BrandProfile)).one_or_none()
+    name = brand_name(session, tenant_id)
+    update: dict[str, Any] = {
+        "logo_url": (profile.logo_url if profile else None) or kit.logo_url,
+        "logo_on_dark_url": (profile.logo_on_dark_url if profile else None) or kit.logo_on_dark_url,
+    }
+    if name != kit.name and name != "Your brand":
+        update["name"] = name
+        # The lines that were written around the old name follow it; ones a
+        # person has reworded do not contain it and are left alone.
+        update["footer_note"] = kit.footer_note.replace(kit.name, name)
+        update["legal"] = kit.legal.replace(kit.name, name)
+    return kit.model_copy(update=update)
+
+
 def derive(session: Session, tenant_id: uuid.UUID) -> BrandKit:
     """Build this workspace's kit from its own brand knowledge."""
     tenant = session.get(Tenant, tenant_id)
@@ -363,10 +412,7 @@ def derive(session: Session, tenant_id: uuid.UUID) -> BrandKit:
     # What the brand calls itself, then what the workspace is called, then a
     # placeholder. The workspace name is an internal label — "Bosant (real)",
     # "Acme staging" — and it used to be what every email signed itself with.
-    from sendox_api.services import brand_profile
-
-    stated = brand_profile.resolve_locale(session, tenant_id).display_name
-    name = (stated or "").strip() or (tenant.name if tenant else "") or "Your brand"
+    name = brand_name(session, tenant_id, tenant)
     site = (tenant.source_url if tenant else "") or ""
 
     return BrandKit(
@@ -495,7 +541,7 @@ def load(session: Session, tenant_id: uuid.UUID, *, refresh: bool = False) -> Br
         row.derived_at = datetime.now(UTC)
         session.flush()
 
-    base = BrandKit.model_validate(row.derived)
+    base = _who(session, tenant_id, BrandKit.model_validate(row.derived))
     return apply_overrides(base, row.overrides)
 
 

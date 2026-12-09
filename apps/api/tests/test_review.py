@@ -417,3 +417,62 @@ def test_the_hero_block_hands_over_the_ratio_rather_than_asking_for_a_judgement(
     assert "3.5:1" in block and "10.1:1" in block
     assert f"{review.HERO_PASS}:1" in block
     assert "hero_overlay" in block
+
+
+# ------------------------------------------- the plan says what the email has
+
+
+def test_the_plan_lists_only_the_bands_the_email_kept() -> None:
+    """Nine sections designed, seven built: the sidebar listed nine."""
+    from sendox_api.design.spec import EmailSpec
+    from sendox_api.services import designer
+
+    plan = {
+        "idea": "a weekend sale",
+        "sections": [
+            {"block": "logo_header", "purpose": "mark"},
+            {"block": "hero_overlay", "purpose": "the offer"},
+            {"block": "grouped_product_grid", "purpose": "six colours"},
+            {"block": "icon_usp_row", "purpose": "reassure"},
+            {"block": "footer", "purpose": "legal"},
+        ],
+        "brief": {"goal": "kept as it was"},
+    }
+    spec = EmailSpec.model_validate(
+        {
+            "title": "t",
+            "sections": [
+                {"block": "logo_header"},
+                # The hero's words could not be read on its photograph, so it
+                # was built as text on the brand's colour instead.
+                {"block": "hero_text", "headline": "30% av"},
+                {"block": "footer"},
+            ],
+        }
+    )
+
+    as_built = designer._plan_as_built(plan, spec)
+
+    assert as_built is not None
+    assert [s["block"] for s in as_built["sections"]] == ["logo_header", "hero_text", "footer"]
+    # What the hero was for is still said; only its name follows the email.
+    assert as_built["sections"][1]["purpose"] == "the offer"
+    assert as_built["brief"] == {"goal": "kept as it was"}
+
+
+def test_only_the_safe_repairs_are_made_on_an_email_that_passed() -> None:
+    """A band is not removed from an email nobody will look at again."""
+    from types import SimpleNamespace
+
+    from sendox_api.design import review
+
+    spec = SimpleNamespace(sections=[SimpleNamespace(block=name, image_url="") for name in "abcd"])
+    findings = [
+        review.Finding(criterion="spacing", score=1, note="a mistake", repair="drop_section:2"),
+        review.Finding(criterion="hero", score=1, note="cannot be read", repair="darken_hero:1"),
+    ]
+
+    done, darken = review.repair(spec, findings, [], only=review.SAFE)
+
+    assert len(spec.sections) == 4 and done == []
+    assert darken == [0]

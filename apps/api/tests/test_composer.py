@@ -155,6 +155,12 @@ def kit() -> BrandKit:
     return BrandKit(name="Test", site_url="https://shop.test")
 
 
+def kit_with_reassurances() -> BrandKit:
+    from sendox_api.design.kit import Usp
+
+    return kit().model_copy(update={"usps": [Usp(lead="Norsk lager"), Usp(lead="Åpent kjøp")]})
+
+
 def test_a_written_button_label_becomes_a_button() -> None:
     """The writer returns words; a Button needs words and a destination.
 
@@ -445,7 +451,10 @@ def test_prose_cannot_be_written_into_a_structural_field() -> None:
         ],
     )
     spec = composer.to_spec(
-        design, {"s1.on_dark": "Norsk merkevare med lager i Norge"}, kit(), product_ids={}
+        design,
+        {"s1.on_dark": "Norsk merkevare med lager i Norge"},
+        kit_with_reassurances(),
+        product_ids={},
     )
     assert spec.sections[0].on_dark is False  # type: ignore[union-attr]
 
@@ -459,7 +468,7 @@ def test_a_structural_choice_still_arrives_through_props() -> None:
             {"block": "logo_header", "purpose": "mark"},
         ],
     )
-    spec = composer.to_spec(design, {}, kit(), product_ids={})
+    spec = composer.to_spec(design, {}, kit_with_reassurances(), product_ids={})
     assert spec.sections[0].on_dark is True  # type: ignore[union-attr]
 
 
@@ -918,3 +927,108 @@ def test_one_object_followed_by_a_stray_line_is_still_read() -> None:
     """ "Extra data: line 26 column 2" failed a whole email for one brace."""
     assert composer.only_json('{"goal": "sell"}\n}') == {"goal": "sell"}
     assert composer.only_json('{"goal": "sell"}\n{"note": "second"}') == {"goal": "sell"}
+
+
+# ------------------------------------------ every designed section is in the email
+
+PILLOWCASES = [
+    "Putetrekk beige",
+    "Putetrekk hvit",
+    "Putetrekk skogsgrønn",
+    "Putetrekk dyp grå",
+    "Putetrekk grå",
+    "Putetrekk myk rosa",
+]
+
+
+def _the_studio_design() -> DesignPlan:
+    """The design from the studio test, as the model wrote it: a grid naming
+    six products beside the section rather than in groups, and a reassurance
+    row for a brand whose kit may have nothing to put in it."""
+    return DesignPlan(
+        idea="A weekend sale on pillowcases",
+        sections=[  # type: ignore[arg-type]
+            {"block": "logo_header", "purpose": "mark"},
+            {
+                "block": "hero_text",
+                "purpose": "the offer",
+                "copy": [{"name": "headline", "intent": "the offer"}],
+            },
+            {
+                "block": "grouped_product_grid",
+                "purpose": "the six colours",
+                "products": PILLOWCASES,
+                "copy": [
+                    {"name": "heading", "intent": "choose a colour"},
+                    {"name": "button_label", "intent": "see it"},
+                ],
+            },
+            {"block": "icon_usp_row", "purpose": "reassure before the close"},
+            {"block": "footer", "purpose": "legal"},
+        ],
+    )
+
+
+def planned(design: DesignPlan) -> list[str]:
+    return [section.block for section in design.sections]
+
+
+def _filled() -> dict[str, str | list[str]]:
+    return {
+        "s2.headline": "30% av alle putetrekk",
+        "s3.heading": "Velg din farge",
+        "s3.button_label": "Se putetrekket",
+    }
+
+
+def _products() -> dict[str, object]:
+    from sendox_api.design.renderer import Product
+
+    return {
+        str(n): Product(
+            title=title,
+            url=f"https://shop.test/products/{n}",
+            image_url=f"https://cdn.test/{n}.jpg",
+            price="199 kr",
+        )
+        for n, title in enumerate(PILLOWCASES)
+    }
+
+
+def test_a_grid_designed_as_a_list_of_products_is_built_with_all_of_them() -> None:
+    ids = {title: str(n) for n, title in enumerate(PILLOWCASES)}
+
+    spec = composer.to_spec(
+        _the_studio_design(), _filled(), kit_with_reassurances(), product_ids=ids
+    )
+
+    grid = next(s for s in spec.sections if s.block == "grouped_product_grid")
+    shown = [ref.product_id for group in grid.groups for ref in group.products]  # type: ignore[union-attr]
+    assert shown == ["0", "1", "2", "3", "4", "5"]
+    assert grid.groups[0].heading == "Velg din farge"  # type: ignore[union-attr]
+    assert grid.button_label == "Se putetrekket"  # type: ignore[union-attr]
+
+
+def test_every_designed_section_is_in_the_rendered_email() -> None:
+    """The plan a merchant is shown and the email beside it are the same
+    email: nothing listed that is not there."""
+    from sendox_api.design import renderer
+
+    ids = {title: str(n) for n, title in enumerate(PILLOWCASES)}
+    for brand in (kit_with_reassurances(), kit()):
+        design, built = _the_studio_design(), []
+        spec = composer.to_spec(design, _filled(), brand, product_ids=ids, built=built)
+        design.sections = [design.sections[i] for i in built]
+
+        # Same sections, same order, in the plan and in the spec…
+        assert planned(design) == [section.block for section in spec.sections]
+        # …and every one of them draws something.
+        assert renderer.silent(spec, brand, _products()) == []  # type: ignore[arg-type]
+        mjml = renderer.to_mjml(spec, brand, _products())  # type: ignore[arg-type]
+        for title in PILLOWCASES:
+            assert title in mjml
+
+    # The brand with nothing to reassure with has no reassurance row, in
+    # either place, rather than a row listed and missing.
+    assert "icon_usp_row" not in planned(design)
+    assert len(planned(design)) == 4

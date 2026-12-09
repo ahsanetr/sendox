@@ -155,6 +155,13 @@ MAX_ROUNDS = 2
 # for the next composition round.
 MECHANICAL = ("drop_section", "darken_hero", "swap_image")
 
+# The ones that cannot make an email worse, and so are made even on a round
+# that passed. An email that scores fourteen with a hero nobody can quite
+# read used to keep the hero: the round passed, so nothing was repaired, and
+# the finding sat beside the draft as a comment. Removing a band is not one
+# of these — on an email that passed, that is a redesign nobody looked at.
+SAFE = ("darken_hero", "swap_image")
+
 
 @dataclass(frozen=True)
 class Shot:
@@ -583,8 +590,15 @@ async def compare(
 # ------------------------------------------------------------- the repairs
 
 
-def repair(spec: Any, findings: list[Finding], pool: list[Any]) -> tuple[list[str], list[int]]:
+def repair(
+    spec: Any,
+    findings: list[Finding],
+    pool: list[Any],
+    only: tuple[str, ...] = MECHANICAL,
+) -> tuple[list[str], list[int]]:
     """Make the mechanical repairs the critic asked for, in place.
+
+    `only` narrows which kinds are made — see `SAFE`.
 
     Returns what was done in words, and the sections that need a darkened
     photograph — which the caller performs, because darkening fetches the
@@ -614,6 +628,8 @@ def repair(spec: Any, findings: list[Finding], pool: list[Any]) -> tuple[list[st
         if not finding.repair:
             continue
         kind, _, raw = finding.repair.partition(":")
+        if kind not in only:
+            continue
         try:
             index = int(raw) - 1
         except ValueError:

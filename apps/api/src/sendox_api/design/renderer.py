@@ -151,6 +151,29 @@ def _refs(section: object) -> list[Any]:
     return []
 
 
+# Public: the composer asks the same question before a section is kept.
+refs = _refs
+
+
+def _resolved_for(section: object, products: dict[str, Product]) -> list[Resolved]:
+    return [products[ref.product_id] for ref in _refs(section) if ref.product_id in products]
+
+
+def silent(spec: EmailSpec, kit: BrandKit, products: dict[str, Product]) -> list[int]:
+    """The positions of the sections that would render as nothing at all.
+
+    A block that has nothing to draw returns no markup rather than raising —
+    an email missing one band is recoverable and an exception at send time is
+    not. The cost of that kindness is that a design can list a band the
+    email does not have, and nobody is told. This is the telling.
+    """
+    return [
+        index
+        for index, section in enumerate(spec.sections)
+        if not render_section(section, kit, _resolved_for(section, products)).strip()
+    ]
+
+
 def to_mjml(spec: EmailSpec, kit: BrandKit, products: dict[str, Product]) -> str:
     """Assemble the document. One section at a time, in order.
 
@@ -171,6 +194,8 @@ def to_mjml(spec: EmailSpec, kit: BrandKit, products: dict[str, Product]) -> str
         markup = render_section(section, kit, resolved)
         if markup.strip():
             body.append(markup)
+        else:
+            log.warning("render.section_rendered_nothing", block=section.block)
 
     return f"""<mjml>
   {head(spec, kit)}

@@ -717,3 +717,116 @@ def test_a_card_on_a_coloured_band_is_never_pale_under_light_type(surface: str) 
     steps = m.NumberedSteps(steps=["One.", "Two."], titles=["A", "B"], style="cards")
     markup = blocks.render_section(steps.model_copy(update={"surface": surface}), kit, [])
     assert f'inner-background-color="{kit.colors.tile}"' not in markup
+
+
+# ------------------------------------------------- the footer suits its logo
+
+
+def _footer_of(**changes: object) -> str:
+    from sendox_api.design import blocks
+    from sendox_api.design.kit import BrandKit
+    from sendox_api.design.spec import Footer
+
+    brand = BrandKit(name="Bosant", site_url="https://shop.test").model_copy(update=changes)
+    return blocks.render_section(Footer(), brand, [])
+
+
+def test_a_logo_made_for_a_white_page_gets_a_pale_footer_not_a_white_box() -> None:
+    """The dark band with the logo on a white plate in the middle of it read
+    as a sticker. The footer changes colour; the logo is left alone."""
+    from sendox_api.design.kit import BrandKit
+
+    plain = BrandKit(name="Bosant", site_url="https://shop.test")
+    footer = _footer_of(logo_url="https://cdn.test/logo.png")
+
+    assert "container-background-color" not in footer
+    assert f'background-color="{plain.colors.tile}"' in footer
+    assert f'background-color="{plain.colors.primary}"' not in footer
+    # And the small print is the colour that reads on a pale band.
+    assert plain.colors.on_primary_faint not in footer
+
+
+def test_a_logo_drawn_for_dark_keeps_the_dark_footer() -> None:
+    from sendox_api.design.kit import BrandKit
+
+    plain = BrandKit(name="Bosant", site_url="https://shop.test")
+    footer = _footer_of(
+        logo_url="https://cdn.test/logo.png", logo_on_dark_url="https://cdn.test/light.png"
+    )
+
+    assert "https://cdn.test/light.png" in footer and "https://cdn.test/logo.png" not in footer
+    assert f'background-color="{plain.colors.primary}"' in footer
+
+
+def test_a_workspaces_label_is_not_what_the_brand_is_called() -> None:
+    from sendox_api.design import derive
+
+    for label, name in (
+        ("Bosant (real)", "Bosant"),
+        ("Acme [staging]", "Acme"),
+        ("Bosant", "Bosant"),
+        ("Marks (and) Spencer", "Marks (and) Spencer"),
+    ):
+        assert derive._LABEL_NOTE.sub("", label).strip() == name
+
+
+# --------------------------------------------- a button beside a photograph
+
+
+def test_a_button_beside_a_photograph_stays_on_one_line() -> None:
+    """ "SE ALLE PUTETREKK" in 13px capitals at 2px tracking is wider than
+    half an email, and it wrapped."""
+    from sendox_api.design import blocks
+    from sendox_api.design.kit import BrandKit
+    from sendox_api.design.spec import Button, PhotoPanel
+
+    brand = BrandKit(name="Bosant", site_url="https://shop.test")
+    label = "Se alle putetrekk"
+    panel = PhotoPanel(
+        image_url="https://cdn.test/bed.jpg",
+        heading="Et nytt putetrekk",
+        button=Button(label=label, url="https://shop.test/putetrekk"),
+    )
+
+    markup = blocks.render_section(panel, brand, [])
+
+    assert "white-space:nowrap" in markup
+    # Fitted: whatever it was set in, it is no wider than the column.
+    padding, size, tracking, fits = blocks._fitted(brand.button, label, blocks.PANEL_BUTTON_ROOM)
+    assert fits
+    assert (
+        blocks._label_width(
+            label,
+            size=blocks._px(size),
+            spacing=blocks._px(tracking),
+            side=blocks._px(padding.split()[-1]),
+            upper=brand.button.uppercase,
+        )
+        <= blocks.PANEL_BUTTON_ROOM
+    )
+    assert 'padding="6px 0 0"' in markup
+
+
+def test_a_widely_tracked_button_is_set_tighter_rather_than_wrapped() -> None:
+    from sendox_api.design import blocks
+    from sendox_api.design.kit import ButtonStyle
+
+    loud = ButtonStyle(letter_spacing="4px", inner_padding="16px 32px")
+    label = "Se alle putetrekk"
+    assert blocks._label_width(label, size=13, spacing=4, side=32, upper=True) > 244
+
+    padding, _size, tracking, fits = blocks._fitted(loud, label, 244)
+
+    assert fits
+    assert blocks._px(tracking) < 4
+    # The height of the button is the brand's; only its width was the problem.
+    assert padding.startswith("16px ")
+
+
+def test_a_label_too_long_for_any_setting_is_left_to_wrap() -> None:
+    from sendox_api.design import blocks
+    from sendox_api.design.kit import BrandKit
+
+    brand = BrandKit(name="Bosant", site_url="https://shop.test")
+    *_, fits = blocks._fitted(brand.button, "Se alle putetrekkene i hele høstkolleksjonen", 244)
+    assert not fits

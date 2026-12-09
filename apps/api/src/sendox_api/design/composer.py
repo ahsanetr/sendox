@@ -46,6 +46,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from sendox_api.config import Settings
+from sendox_api.design import blocks, renderer
 from sendox_api.design import plan as plan_module
 from sendox_api.design.inspiration import Candidate, Inspiration, gather
 from sendox_api.design.kit import BrandKit
@@ -888,8 +889,13 @@ def to_spec(
     destinations: dict[str, str] | None = None,
     title: str = "",
     preview: str = "",
+    built: list[int] | None = None,
 ) -> EmailSpec:
     """Assemble the spec the renderer takes.
+
+    `built`, when given, is filled with the positions in the plan of the
+    sections that made it into the spec, so the caller can make the plan say
+    what was built rather than what was hoped for.
 
     Three kinds of value meet here. Structural `props` go in as the design
     gave them. Copy slots fill the text fields they are named after. Products
@@ -997,16 +1003,48 @@ def to_spec(
             refs = [{"product_id": product_ids[t]} for t in named[:capacity]]
             props[field_name] = refs[0] if capacity == 1 else refs
 
+        # A grid of groups, designed as a plain list of products. The design
+        # for the studio's putetrekk sale named six pillowcases beside the
+        # section and no `groups` inside it — a reasonable way to say "these
+        # six" — and the whole band was dropped for a missing field while
+        # the sidebar still listed it. The products are the content; they
+        # are put in groups of four under the heading the section was given.
+        if "groups" in fields and not props.get("groups") and named:
+            heading = _slot(filled, index, "heading")
+            label = str(heading[0] if isinstance(heading, list) and heading else heading or "")
+            per_group = 4
+            props["groups"] = [
+                {
+                    "heading": (label if start == 0 else "")[:60],
+                    "products": [
+                        {"product_id": product_ids[t]} for t in named[start : start + per_group]
+                    ],
+                }
+                for start in range(0, len(named), per_group)
+            ][:6]
+
         # `BY_BLOCK` is built from the union itself, so whatever comes back
         # is a member of it — but it is typed as its base class, and casting
         # here is honest about where the knowledge lives.
-        return cast(Section, _validated(model, props))
+        section = cast(Section, _validated(model, props))
+
+        # A band that draws itself from the brand kit, for a brand whose kit
+        # has nothing for it: a reassurance row with no reassurances renders
+        # as no markup at all, silently. Better left out here, by name, than
+        # listed as designed and absent from the email.
+        if not renderer.refs(section) and not blocks.render_section(section, kit, []).strip():
+            raise ValueError(
+                f"section s{index} ({planned.block}) has nothing to show for this brand"
+            )
+        return section
 
     sections: list[Section] = []
     left_out: list[str] = []
     for index, planned in enumerate(design_plan.sections, start=1):
         try:
             sections.append(build(index, planned))
+            if built is not None:
+                built.append(index - 1)
         except (ValueError, ValidationError) as exc:
             # One band that cannot be built is one band, not the email. It
             # used to send the whole design back to be drawn again — another
@@ -1235,6 +1273,7 @@ async def compose(
             figures_refused, figures_removed = len(invented), len(removed)
 
         try:
+            built: list[int] = []
             spec = to_spec(
                 design_plan,
                 filled,
@@ -1244,7 +1283,12 @@ async def compose(
                 destinations=destinations,
                 title=(title or brief.goal)[:200],
                 preview=(preview or brief.offer or brief.goal)[:200],
+                built=built,
             )
+            # The plan says what was built. A band left out above is left
+            # out of the plan too, or the merchant is shown a design with
+            # nine sections beside an email with seven.
+            design_plan.sections = [design_plan.sections[i] for i in built]
             break
         except (ValueError, ValidationError) as exc:
             rejected.append(f"did not assemble: {exc}")

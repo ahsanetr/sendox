@@ -72,20 +72,83 @@ def esc(value: str | None) -> str:
     return escape(value or "", quote=True)
 
 
-def _button(kit: BrandKit, button: Button, *, pill: bool = False, width: str = "") -> str:
-    """One call to action, styled entirely by the kit."""
+def _px(value: str, default: float = 0.0) -> float:
+    try:
+        return float(str(value).strip().removesuffix("px"))
+    except ValueError:
+        return default
+
+
+def _label_width(label: str, *, size: float, spacing: float, side: float, upper: bool) -> float:
+    """About how wide a button is, in pixels. Generous on purpose.
+
+    No font metrics in an email renderer, so this is an average glyph: a
+    little over half the font size, more for capitals. It errs wide, because
+    the cost of being wrong is asymmetric — a button judged too wide is set a
+    little tighter than it needed, one judged to fit wraps onto two lines.
+    """
+    glyph = size * (0.72 if upper else 0.6)
+    return len(label) * (glyph + spacing) + 2 * side
+
+
+def _fitted(style: Any, label: str, room: int) -> tuple[str, str, str, bool]:
+    """The brand's button, set as tightly as it needs to be to stay one line.
+
+    Returns padding, font size, letter-spacing, and whether it fits at all.
+    A label in a half-width column has about 240px. "SE ALLE PUTETREKK" in a
+    brand's 13px capitals at 2px tracking with 20px either side is wider
+    than that, and it wrapped — the one thing that makes a button look like
+    a mistake. Tracking goes first, then the padding, then a point of size:
+    the order in which nobody notices.
+    """
+    vertical, _, horizontal = style.inner_padding.partition(" ")
+    size, spacing, side = (
+        _px(style.font_size, 13),
+        _px(style.letter_spacing),
+        _px(horizontal or vertical, 20),
+    )
+    steps = (
+        (size, spacing, side),
+        (size, min(spacing, 0.5), side),
+        (size, min(spacing, 0.5), min(side, 14)),
+        (min(size, 12), min(spacing, 0.5), min(side, 12)),
+        (min(size, 11), 0.0, min(side, 10)),
+    )
+    for font, track, pad in steps:
+        if _label_width(label, size=font, spacing=track, side=pad, upper=style.uppercase) <= room:
+            return f"{vertical} {pad:g}px", f"{font:g}px", f"{track:g}px", True
+    return style.inner_padding, style.font_size, style.letter_spacing, False
+
+
+def _button(
+    kit: BrandKit, button: Button, *, pill: bool = False, width: str = "", room: int = 0
+) -> str:
+    """One call to action, styled entirely by the kit.
+
+    `room` is how many pixels the button has on one line, where that is less
+    than the whole email — a column beside a photograph. Given, the button
+    is fitted to it and held on one line.
+    """
     style = kit.button
     radius = style.closing_radius if pill else style.radius
     padding = style.closing_inner_padding if pill else style.inner_padding
+    size, tracking = style.font_size, style.letter_spacing
     transform = "uppercase" if style.uppercase else "none"
     sizing = f' width="{width}"' if width else ""
+    label = esc(button.label)
+    if room:
+        padding, size, tracking, fits = _fitted(style, button.label, room)
+        if fits:
+            # Held on one line only where it is known to fit: a label too
+            # long for any setting is better wrapped than cut off.
+            label = f'<span style="white-space:nowrap">{label}</span>'
     return (
         f'<mj-button href="{esc(button.url)}" css-class="mob-btn"'
         f' background-color="{kit.colors.button_bg}"'
         f' color="{kit.colors.button_text}" border-radius="{radius}"'
-        f' inner-padding="{padding}" font-size="{style.font_size}"'
-        f' font-weight="{style.font_weight}" letter-spacing="{style.letter_spacing}"'
-        f' text-transform="{transform}"{sizing}>{esc(button.label)}</mj-button>'
+        f' inner-padding="{padding}" font-size="{size}"'
+        f' font-weight="{style.font_weight}" letter-spacing="{tracking}"'
+        f' text-transform="{transform}"{sizing}>{label}</mj-button>'
     )
 
 
@@ -586,7 +649,34 @@ def _footer_extras(kit: BrandKit) -> str:
     return "".join(parts)
 
 
+def _footer_palette(kit: BrandKit) -> BrandKit:
+    """The kit the footer is drawn with: the band that suits the brand's logo.
+
+    A brand with a mark drawn for dark surfaces gets the dark band and that
+    mark. A brand with only its ordinary logo — dark, usually, made for a
+    white page — used to get the dark band anyway and the logo on a white
+    plate in the middle of it, which read as a sticker. It gets a pale band
+    instead, and its logo straight on it: the footer changes colour, not the
+    logo.
+
+    Done by handing the block different roles rather than by branching on
+    colours inside it, like every other surface.
+    """
+    if kit.logo_on_dark_url or not kit.logo_url:
+        return kit
+    colours = kit.colors.model_copy(
+        update={
+            "primary": kit.colors.tile,
+            "on_primary": kit.colors.text,
+            "on_primary_muted": kit.colors.muted,
+            "on_primary_faint": kit.colors.faint,
+        }
+    )
+    return kit.model_copy(update={"colors": colours})
+
+
 def footer(section: Footer, kit: BrandKit, __: list[Resolved]) -> str:
+    kit = _footer_palette(kit)
     extras = _footer_extras(kit) if section.style == "full" else ""
     links = ""
     if kit.footer_links:
@@ -600,9 +690,8 @@ def footer(section: Footer, kit: BrandKit, __: list[Resolved]) -> str:
             f' font-size="12px" padding="0 0 14px">{joined}</mj-text>'
         )
     # The brand's own mark when it has one drawn for a dark surface. Failing
-    # that, the light mark on a plate pale enough to read it on — a logo a
-    # reader recognises is worth more than the name in letter-spaced capitals,
-    # and the light mark on the dark band directly would disappear.
+    # that, its ordinary mark on a band pale enough to read it on — see
+    # `_footer_palette`, which has already chosen that band by this point.
     #
     # The name as type is the last resort rather than the second, which is a
     # change: it was the fallback for every brand without a monochrome mark,
@@ -617,8 +706,7 @@ def footer(section: Footer, kit: BrandKit, __: list[Resolved]) -> str:
         mark = (
             f'<mj-image src="{esc(kit.logo_url)}" alt="{esc(kit.name)}"'
             f' width="{kit.logo_width}" href="{esc(kit.site_url)}"'
-            f' container-background-color="#ffffff" border-radius="6px"'
-            f' padding="14px 18px" />'
+            f' padding="0 0 14px" />'
         )
     else:
         mark = (
@@ -776,7 +864,12 @@ def photo_panel(section: PhotoPanel, kit: BrandKit, _: list[Resolved]) -> str:
         else ""
     )
     button = (
-        _button(kit, section.button).replace("<mj-button ", '<mj-button align="left" ', 1)
+        # No side padding: `mj-button` brings 25px of its own, which both
+        # took fifty pixels from a narrow column and set the button in from
+        # the left edge of the words above it.
+        _button(kit, section.button, room=PANEL_BUTTON_ROOM).replace(
+            "<mj-button ", '<mj-button align="left" padding="6px 0 0" ', 1
+        )
         if section.button
         else ""
     )
@@ -794,6 +887,10 @@ def photo_panel(section: PhotoPanel, kit: BrandKit, _: list[Resolved]) -> str:
         f' css-class="mob-pad">{"".join(order)}</mj-section>'
     )
 
+
+# The words' half of a photo panel: 600 wide, 30 either side, two columns,
+# 26 between the picture and the words.
+PANEL_BUTTON_ROOM = 244
 
 # What each mark is drawn as. Characters every mail client's own fonts carry.
 _TILE_MARKS = {"check": "\u2713", "star": "\u2605", "heart": "\u2665", "spark": "\u2726"}
@@ -1073,12 +1170,15 @@ def grouped_product_grid(
         cursor += len(group.products)
         if not taken:
             continue
-        out.append(
-            f'<mj-section background-color="{kit.colors.bg}" padding="40px 30px 14px"'
-            f' css-class="mob-pad"><mj-column>'
-            f"{_heading(kit, group.heading, kit.colors.text, '0 0 4px')}"
-            f"</mj-column></mj-section>"
-        )
+        # A group with no heading is a continuation of the one above it —
+        # the fifth and sixth of six — and gets no empty band over it.
+        if group.heading.strip():
+            out.append(
+                f'<mj-section background-color="{kit.colors.bg}" padding="40px 30px 14px"'
+                f' css-class="mob-pad"><mj-column>'
+                f"{_heading(kit, group.heading, kit.colors.text, '0 0 4px')}"
+                f"</mj-column></mj-section>"
+            )
         for start in range(0, len(taken), 2):
             pair = taken[start : start + 2]
             cells = "".join(

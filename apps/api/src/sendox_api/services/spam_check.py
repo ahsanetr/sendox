@@ -121,8 +121,17 @@ REGULATED: tuple[tuple[str, str, str], ...] = (
     ),
 )
 
-# A word is shouting if it is all caps and longer than an acronym.
-SHOUTING = re.compile(r"\b[A-Z]{4,}\b")
+# A word is shouting if it is all caps and longer than an acronym — and not
+# half of a hyphenated name. "OEKO-TEX" is a certificate, written the way its
+# owner writes it, and it was flagged as shouting on every email that
+# mentioned the one thing a bedding brand most wants to mention.
+SHOUTING = re.compile(r"(?<![\w-])[A-Z]{4,}(?![\w-])")
+
+# Names that are capitals because that is their name. Standards and
+# certificates a shop states as fact; none of them is emphasis.
+PROPER_CAPITALS = frozenset(
+    {"OEKO", "GOTS", "REACH", "HEPA", "BSCI", "LEED", "OCS", "GRS", "FSC", "ISO"}
+)
 EXCLAMATIONS = re.compile(r"!")
 MONEY_PILE = re.compile(r"[$£€]{2,}")
 
@@ -149,7 +158,7 @@ def check(text: str, *, brand_copy: str = "", where: str = "body") -> list[Findi
     findings: list[Finding] = []
     findings.extend(_compliance(text, where))
     findings.extend(_lexicon(text, brand_copy, where))
-    findings.extend(_structure(text, where))
+    findings.extend(_structure(text, where, brand_copy))
     return findings
 
 
@@ -222,10 +231,16 @@ def _lexicon(text: str, brand_copy: str, where: str) -> list[Finding]:
     return findings
 
 
-def _structure(text: str, where: str) -> list[Finding]:
+def _structure(text: str, where: str, brand_copy: str = "") -> list[Finding]:
     findings: list[Finding] = []
 
-    shouted = SHOUTING.findall(text)
+    # Not shouting: a known standard, or a word the brand's own pages write
+    # in capitals. A brand called NORRØNA or a range called AURA is not
+    # raising its voice by being named.
+    own = set(SHOUTING.findall(brand_copy))
+    shouted = [
+        word for word in SHOUTING.findall(text) if word not in PROPER_CAPITALS and word not in own
+    ]
     if len(shouted) > MAX_SHOUTED_WORDS:
         findings.append(
             Finding(

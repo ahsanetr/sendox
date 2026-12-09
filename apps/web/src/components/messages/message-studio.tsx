@@ -1110,7 +1110,10 @@ function LayoutPanel({
         )}
       </div>
       <p className="mt-2 text-xs text-muted-foreground">{chose}</p>
-      {render.reason && (
+      {/* A composed email's reason *is* its design idea, and the list below
+          opens with that idea: shown here as well it was the same paragraph
+          twice, one above the other. */}
+      {render.reason && !(composed && render.design_plan?.idea) && (
         <p className="mt-1 text-[0.8125rem] leading-relaxed text-subtle-foreground">
           {render.reason}
         </p>

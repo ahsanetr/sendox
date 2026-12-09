@@ -996,6 +996,7 @@ async def repair_in_place(
     *,
     spec: Any,
     pool: list[Any],
+    only: tuple[str, ...] | None = None,
 ) -> list[str]:
     """The repairs that need no model: drop a band, darken a hero, swap a shot.
 
@@ -1005,7 +1006,7 @@ async def repair_in_place(
     """
     from sendox_api.design import review
 
-    done, darken = review.repair(spec, this_round.findings, pool)
+    done, darken = review.repair(spec, this_round.findings, pool, only or review.MECHANICAL)
     for index in darken:
         section = spec.sections[index]
         asset = next((item for item in pool if item.url == getattr(section, "image_url", "")), None)
@@ -1190,6 +1191,25 @@ async def review_render(
         if best is None or this_round.total > best[0]:
             best = (this_round.total, html, row.mjml, row.text, design_now())
 
+        if this_round.passed and spec is not None:
+            # Good enough to stop looking, and still told about something
+            # that can be put right without a model or a second look. Put
+            # right, then: QA that only comments on what it could fix is a
+            # reviewer, and this is supposed to be a repair.
+            fixed = await repair_in_place(
+                settings, session, this_round, spec=spec, pool=pool, only=review.SAFE
+            )
+            if fixed:
+                mended = await block_renderer.render(settings, spec, kit, resolved)
+                if mended.html:
+                    html, row.mjml, row.text = (
+                        mended.html,
+                        mended.mjml,
+                        block_renderer.plain_text(spec, kit),
+                    )
+                    best = (this_round.total, html, row.mjml, row.text, design_now())
+                    this_round.repairs = fixed
+
         if this_round.passed or not this_round.scores or attempt == review.MAX_ROUNDS:
             break
 
@@ -1242,6 +1262,7 @@ async def review_render(
 
         await make_heroes_readable(settings, session, composition.spec, pool, kit)
         _finish(composition.spec)
+        _only_what_draws(composition.spec, kit, resolved)
         built = await block_renderer.render(settings, composition.spec, kit, resolved)
         if not built.html:
             this_round.repairs = done
@@ -1266,6 +1287,10 @@ async def review_render(
             row.spec = kept
     elif spec is not None:
         row.spec = spec.model_dump(mode="json")
+    # Whatever the rounds dropped, repaired or redesigned, the plan beside
+    # the email says what the kept email has in it.
+    if row.spec:
+        row.design_plan = _plan_as_built(row.design_plan, EmailSpec.model_validate(row.spec)) or {}
     session.flush()
 
     # The claim check ran on the email as it was first built. If looking at
@@ -1367,6 +1392,58 @@ def _finish(spec: Any) -> list[str]:
 
 BRIEF_KEY = "brief"
 
+# A band the plan called one thing and the email shows as another, on
+# purpose: a hero whose words could not be read on its photograph is the
+# photograph with the words set beneath it.
+_BUILT_AS = {"hero_overlay": ("hero_text", "lifestyle_image")}
+
+
+def _plan_as_built(plan: dict[str, Any] | None, spec: Any) -> dict[str, Any] | None:
+    """The design plan, saying only what is in the email.
+
+    The plan is what a merchant reads beside their email: "nine sections,
+    this one after that reference". It was written before the email was
+    built, and things happen on the way — a band that could not be built is
+    left out, one that drew nothing is dropped, the review removes another.
+    The studio test that found this listed a product grid and a reassurance
+    row that the email did not have.
+
+    Matched in order, by block. A planned band with no counterpart in the
+    spec is not listed; one that was built as something else is listed as
+    what it became.
+    """
+    if not plan or spec is None:
+        return plan
+    blocks = [section.block for section in spec.sections]
+    kept: list[dict[str, Any]] = []
+    cursor = 0
+    for planned in plan.get("sections") or []:
+        wanted = (planned.get("block"), *_BUILT_AS.get(str(planned.get("block")), ()))
+        found = next((i for i in range(cursor, len(blocks)) if blocks[i] in wanted), None)
+        if found is None:
+            continue
+        kept.append({**planned, "block": blocks[found]})
+        cursor = found + 1
+    return {**plan, "sections": kept}
+
+
+def _only_what_draws(spec: Any, kit: Any, resolved: Any) -> list[str]:
+    """Take out of the spec any band that would render as nothing.
+
+    The composer already refuses a band the brand kit cannot fill. This is
+    for what it cannot see: a product that has left the catalogue since the
+    design named it, whose card and whose whole band would be blank.
+    """
+    from sendox_api.design import renderer as block_renderer
+
+    gone = block_renderer.silent(spec, kit, resolved)
+    if not gone:
+        return []
+    names = [spec.sections[i].block for i in gone]
+    spec.sections = [s for i, s in enumerate(spec.sections) if i not in gone]
+    log.info("designer.sections_drew_nothing", blocks=names)
+    return [f"Left out {name}: there was nothing to show in it." for name in names]
+
 
 def _stored_brief(row: EmailRender) -> Any:
     """The brief this render was designed from, if it was kept."""
@@ -1460,6 +1537,7 @@ async def render_composed(
 
     legible = await make_heroes_readable(settings, session, composition.spec, pool, kit)
     legible += _finish(composition.spec)
+    legible += _only_what_draws(composition.spec, kit, resolved)
     result = await block_renderer.render(settings, composition.spec, kit, resolved)
     if not result.html:
         raise composer.CannotCompose(
@@ -1498,10 +1576,14 @@ async def render_composed(
         warnings=_composed_warnings(result, text) + legible,
         # The brief is kept beside the plan it produced, so a redesign after
         # the review starts from it instead of reading the request again.
-        design_plan={
-            **composition.plan.model_dump(by_alias=True),
-            BRIEF_KEY: dataclasses.asdict(composition.brief),
-        },
+        design_plan=_plan_as_built(
+            {
+                **composition.plan.model_dump(by_alias=True),
+                BRIEF_KEY: dataclasses.asdict(composition.brief),
+            },
+            composition.spec,
+        )
+        or {},
         spec=composition.spec.model_dump(mode="json"),
         inspirations=composition.inspirations,
         rendered_by=requested_by,
