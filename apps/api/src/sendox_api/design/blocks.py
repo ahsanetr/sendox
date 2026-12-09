@@ -286,6 +286,30 @@ def logo_header(_: LogoHeader, kit: BrandKit, __: list[Resolved]) -> str:
 </mj-section>"""
 
 
+def _hero_art(section: HeroOverlay | HeroText, kit: BrandKit) -> str:
+    """A hero that was drawn as one picture, shown as that picture.
+
+    The picture is linked to where its button goes and its alt text is the
+    hero's own words in reading order, so a client that blocks images shows
+    the headline and a link in the brand's colours instead of a hole, and a
+    screen reader says what a reader sees. The band behind it is the brand's
+    dark colour for the same reason.
+    """
+    art = section.art
+    assert art is not None
+    said = [section.eyebrow, section.headline, section.body]
+    if section.button:
+        said.append(section.button.label)
+    alt = " — ".join(part.strip() for part in said if part and part.strip())
+    href = f' href="{esc(section.button.url)}"' if section.button else ""
+    return f"""<mj-section background-color="{kit.colors.primary}" padding="0" css-class="hero-art">
+  <mj-column>
+    <mj-image src="{esc(art.url)}" alt="{esc(alt)}"{href} width="{art.width}px"
+              padding="0" fluid-on-mobile="true" font-size="20px" />
+  </mj-column>
+</mj-section>"""
+
+
 def hero_overlay(section: HeroOverlay, kit: BrandKit, _: list[Resolved]) -> str:
     """Photograph with the message over it.
 
@@ -301,6 +325,8 @@ def hero_overlay(section: HeroOverlay, kit: BrandKit, _: list[Resolved]) -> str:
     # exactly the "large empty black block" the first laken email was marked
     # down for. The words are worth more in a band that admits it has no
     # picture than in one pretending to.
+    if section.art is not None and section.art.url:
+        return _hero_art(section, kit)
     if not section.image_url.strip():
         return hero_text(
             HeroText(
@@ -354,6 +380,8 @@ def hero_text(section: HeroText, kit: BrandKit, _: list[Resolved]) -> str:
     Reads the kit's ordinary roles, so the band's colour and the colour of the
     words on it are decided by `on_surface` before this is called.
     """
+    if section.art is not None and section.art.url:
+        return _hero_art(section, kit)
     align = section.align
     eyebrow = _eyebrow(kit, section.eyebrow, kit.colors.muted).replace(
         'align="center"', f'align="{align}"'
@@ -495,15 +523,42 @@ def _swatches(kit: BrandKit, product: Resolved) -> str:
     return f'<mj-text align="center" css-class="swatches" padding="0 0 10px">{dots}</mj-text>'
 
 
-def _tile_image(kit: BrandKit, product: Resolved, padding: str = "0 0 14px") -> str:
-    """The product photograph on the brand's tile colour.
+def _badge_pill(kit: BrandKit, text: str, align: str = "left", padding: str = "0 0 6px") -> str:
+    """The badge as a small label, where it could not be drawn on the picture."""
+    if not text.strip():
+        return ""
+    return (
+        f'<mj-text align="{align}" padding="{padding}">'
+        f'<span style="display:inline-block;background:{kit.colors.sale};'
+        f"color:{kit.colors.button_text};padding:3px 8px;font-size:11px;"
+        f'font-weight:600;letter-spacing:0.3px">{esc(text)}</span></mj-text>'
+    )
+
+
+def _tile_image(
+    kit: BrandKit, product: Resolved, padding: str = "0 0 14px", badge: str = ""
+) -> str:
+    """The product photograph on the brand's tile colour, or nothing.
 
     `container-background-color` rather than a background on the column: the
     tile has to stop at the photograph, and the column now carries the card's
     words too.
+
+    Nothing when the product has no photograph we could load. An image tag
+    with no source is a grey box with a broken-picture mark in it; a card
+    that is a name, a price and a button is still a card.
+
+    The badge is normally drawn on the photograph itself when the email is
+    built (see `services/image_guard.py`), because no mail client will
+    position one thing over another. Where that did not happen it is a small
+    label above the picture instead.
     """
+    if not (product.image_url or "").strip():
+        return _badge_pill(kit, badge, "center")
+    pill = "" if getattr(product, "badged", False) else _badge_pill(kit, badge)
     return (
-        f'<mj-image container-background-color="{kit.colors.tile}"'
+        f"{pill}"
+        f'<mj-image css-class="product-img" container-background-color="{kit.colors.tile}"'
         f' src="{esc(product.image_url or "")}" alt="{esc(product.title)}"'
         f' href="{esc(product.url)}" padding="{padding}" />'
     )
@@ -541,7 +596,7 @@ def product_grid_2(section: ProductGrid2, kit: BrandKit, products: list[Resolved
             )
         cells.append(
             f'<mj-column width="{width}" padding="0 8px">'
-            f"{_tile_image(kit, p)}"
+            f"{_tile_image(kit, p, badge=section.badge)}"
             f'<mj-text font-size="18px" line-height="1.3" letter-spacing="-0.3px"'
             f' color="{kit.colors.text}" align="center" padding="0 0 10px"'
             f' css-class="card-name" height="47px">{esc(p.title)}</mj-text>'
@@ -791,7 +846,7 @@ def product_grid_3(section: ProductGrid3, kit: BrandKit, products: list[Resolved
     width = f"{100 / len(products):.2f}%"
     cells = "".join(
         f'<mj-column width="{width}" padding="0 6px">'
-        f"{_tile_image(kit, p, '0 0 12px')}"
+        f"{_tile_image(kit, p, '0 0 12px', section.badge)}"
         f"{_card(kit, p, section.button_label, compact=True)}</mj-column>"
         for p in products
     )
@@ -810,11 +865,18 @@ def product_feature(section: ProductFeature, kit: BrandKit, products: list[Resol
     if not products:
         return ""
     product = products[0]
+    if not (product.image_url or "").strip():
+        # Half a band of nothing beside the words is the grey box by another
+        # name. Without its photograph this is a card, so it is drawn as one.
+        return f"""<mj-section background-color="{kit.colors.bg}" padding="24px 40px 0"
+             css-class="mob-pad">
+  <mj-column>{_card(kit, product, section.button_label)}</mj-column>
+</mj-section>"""
     image = (
         f'<mj-column width="52%" vertical-align="middle"'
         f' background-color="{kit.colors.tile}">'
-        f'<mj-image src="{esc(product.image_url or "")}" alt="{esc(product.title)}"'
-        f' href="{esc(product.url)}" /></mj-column>'
+        f'<mj-image css-class="product-img" src="{esc(product.image_url or "")}"'
+        f' alt="{esc(product.title)}" href="{esc(product.url)}" /></mj-column>'
     )
     pad = "0 0 0 24px" if section.image_side == "left" else "0 24px 0 0"
     italic = ' font-style="italic"' if kit.type.heading_italic else ""
@@ -1114,57 +1176,103 @@ def swatch_strip(section: SwatchStrip, kit: BrandKit, products: list[Resolved]) 
 
 
 def product_card_stack(section: ProductCardStack, kit: BrandKit, products: list[Resolved]) -> str:
-    """One product per row, full width.
+    """One product per row: photograph one side, name, price and link the other.
 
     A sale needs every price legible, and three columns of struck-through
-    numbers is not legible.
+    numbers is not legible. It does not need a screen per product either,
+    which is what a full-width photograph over its caption cost on a phone:
+    the picture and the words share the row, kept side by side at any width.
     """
     out: list[str] = []
     for product in products:
-        badge = ""
-        if section.badge.strip():
-            badge = (
-                f'<mj-text align="left" padding="12px 0 0">'
-                f'<span style="display:inline-block;background:{kit.colors.sale};'
-                f"color:{kit.colors.button_text};padding:3px 8px;font-size:11px;"
-                f'font-weight:600">{esc(section.badge)}</span></mj-text>'
-            )
-        out.append(
-            f'<mj-section background-color="{kit.colors.bg}" padding="18px 30px 0"'
-            f' css-class="mob-pad"><mj-column background-color="{kit.colors.tile}">'
-            f"{badge}"
-            f'<mj-image src="{esc(product.image_url or "")}" alt="{esc(product.title)}"'
-            f' href="{esc(product.url)}" /></mj-column></mj-section>'
-            f'<mj-section background-color="{kit.colors.bg}" padding="12px 30px 0"'
-            f' css-class="mob-pad"><mj-column>'
-            f'<mj-text align="center" font-size="15px" letter-spacing="0.4px"'
-            f' text-transform="uppercase" color="{kit.colors.text}" padding="0 0 8px">'
-            f"{esc(product.title)}</mj-text>"
-            f"{_swatches(kit, product)}"
-            f'<mj-text align="center" font-size="14px" padding="0 0 10px">'
-            f"{_price(kit, product)}</mj-text>"
-            f'<mj-text align="center" font-size="12px" letter-spacing="1.5px"'
-            f' text-transform="uppercase" padding="0 0 6px">'
+        words = (
+            f"{_badge_pill(kit, section.badge, 'left', '0 0 8px')}"
+            f'<mj-text align="left" font-size="16px" line-height="1.3" letter-spacing="-0.2px"'
+            f' color="{kit.colors.text}" padding="0 0 6px">{esc(product.title)}</mj-text>'
+            f"{_swatches(kit, product).replace('align="center"', 'align="left"')}"
+            f'<mj-text align="left" font-size="14px" color="{kit.colors.text}"'
+            f' padding="0 0 10px">{_price(kit, product)}</mj-text>'
+            f'<mj-text align="left" font-size="12px" letter-spacing="1.2px"'
+            f' text-transform="uppercase" padding="0">'
             f'<a href="{esc(product.url)}" style="color:{kit.colors.text}">'
             f"{esc(section.link_label)} &#8594;</a></mj-text>"
-            f"</mj-column></mj-section>"
         )
+        if (product.image_url or "").strip():
+            cells = (
+                f'<mj-column width="42%" vertical-align="middle">'
+                f'<mj-image css-class="product-img"'
+                f' container-background-color="{kit.colors.tile}"'
+                f' src="{esc(product.image_url)}" alt="{esc(product.title)}"'
+                f' href="{esc(product.url)}" padding="0" /></mj-column>'
+                f'<mj-column width="58%" vertical-align="middle" padding="0 0 0 18px">'
+                f"{words}</mj-column>"
+            )
+            body = f"<mj-group>{cells}</mj-group>"
+        else:
+            body = f"<mj-column>{words}</mj-column>"
+        out.append(
+            f'<mj-section background-color="{kit.colors.bg}" padding="14px 30px 0"'
+            f' css-class="mob-pad">{body}</mj-section>'
+        )
+    if out:
+        out.append(f'<mj-section background-color="{kit.colors.bg}" padding="10px 0"></mj-section>')
     return "\n".join(out)
+
+
+# A card in a two-across grid on a phone: 375 wide, 20 either side, two
+# columns, 6 either side of each card.
+GRID_BUTTON_ROOM = 150
 
 
 def grouped_product_grid(
     section: GroupedProductGrid, kit: BrandKit, products: list[Resolved]
 ) -> str:
-    """A heading over a 2x2 of small cards, repeated per group.
+    """Small cards two across, on a phone as well, under a heading per group.
 
     Turns a wall of near-identical products into a few short decisions,
     which is the only thing that makes a sixty-SKU clearance readable.
 
+    `mj-group` holds the pair together at 375px. Without it six products were
+    six screens: each card took the full width of the phone and its
+    photograph with it. A card is half a screen wide and says three things —
+    what, how much, and where to press.
+
     Products arrive flat in group order and are sliced back out here, so a
     block that takes groups needs no second resolution path.
     """
+    label = section.button_label.strip()
     out: list[str] = []
     cursor = 0
+
+    def action(product: Resolved) -> str:
+        if not label:
+            return ""
+        button = Button(label=label, url=product.url)
+        *_, fits = _fitted(kit.button, label, GRID_BUTTON_ROOM)
+        if fits:
+            return _button(kit, button, width="100%", room=GRID_BUTTON_ROOM).replace(
+                "<mj-button ", '<mj-button padding="0" ', 1
+            )
+        # Too long for half a phone at any setting: a link reads, where a
+        # button would break across two lines.
+        return (
+            f'<mj-text align="center" font-size="12px" letter-spacing="1px"'
+            f' text-transform="uppercase" padding="0">'
+            f'<a href="{esc(product.url)}" style="color:{kit.colors.text}">'
+            f"{esc(label)} &#8594;</a></mj-text>"
+        )
+
+    def card(product: Resolved) -> str:
+        return (
+            f'<mj-column width="50%" padding="0 6px 18px" vertical-align="top">'
+            f"{_tile_image(kit, product, '0 0 8px', section.badge)}"
+            f'<mj-text align="center" font-size="13px" line-height="1.3"'
+            f' color="{kit.colors.text}" padding="0 2px 3px">{esc(product.title)}</mj-text>'
+            f'<mj-text align="center" font-size="13px" padding="0 0 8px">'
+            f"{_price(kit, product)}</mj-text>"
+            f"{action(product)}</mj-column>"
+        )
+
     for group in section.groups:
         taken = products[cursor : cursor + len(group.products)]
         cursor += len(group.products)
@@ -1174,31 +1282,21 @@ def grouped_product_grid(
         # the fifth and sixth of six — and gets no empty band over it.
         if group.heading.strip():
             out.append(
-                f'<mj-section background-color="{kit.colors.bg}" padding="40px 30px 14px"'
+                f'<mj-section background-color="{kit.colors.bg}" padding="36px 30px 14px"'
                 f' css-class="mob-pad"><mj-column>'
                 f"{_heading(kit, group.heading, kit.colors.text, '0 0 4px')}"
                 f"</mj-column></mj-section>"
             )
         for start in range(0, len(taken), 2):
             pair = taken[start : start + 2]
-            cells = "".join(
-                f'<mj-column width="50%" padding="0 8px">'
-                f"{_tile_image(kit, p, '0 0 8px')}"
-                f'<mj-text align="center" font-size="12px" color="{kit.colors.text}"'
-                f' padding="0 0 4px">{esc(p.title)}</mj-text>'
-                f'<mj-text align="center" font-size="12px" padding="0 0 10px">'
-                f"{_price(kit, p)}</mj-text>"
-                + (
-                    _button(kit, Button(label=section.button_label, url=p.url), width="100%")
-                    if section.button_label.strip()
-                    else ""
-                )
-                + "</mj-column>"
-                for p in pair
-            )
+            cells = "".join(card(product) for product in pair)
+            if len(pair) == 1:
+                # Half a row, held at half width: on its own it would be one
+                # card the size of two.
+                cells += '<mj-column width="50%"><mj-spacer height="1px" /></mj-column>'
             out.append(
-                f'<mj-section background-color="{kit.colors.bg}" padding="0 26px 10px"'
-                f' css-class="mob-pad">{cells}</mj-section>'
+                f'<mj-section background-color="{kit.colors.bg}" padding="0 24px"'
+                f' css-class="mob-grid"><mj-group>{cells}</mj-group></mj-section>'
             )
     return "\n".join(out)
 

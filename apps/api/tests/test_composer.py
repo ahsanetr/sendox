@@ -239,16 +239,17 @@ def test_a_list_field_written_as_one_string_is_split() -> None:
 
 
 def test_more_products_than_a_block_holds_are_trimmed_not_rejected() -> None:
-    """A design naming four products for a two-up grid has made a judgement
-    about which four matter, in order. Keeping the first two keeps that
-    judgement; failing the email throws it away over an off-by-two."""
+    """A design naming three products for a two-up grid has made a judgement
+    about which matter, in order. Keeping the first two keeps that
+    judgement; failing the email throws it away over an off-by-one. (Four or
+    more become a grid: see `test_design_look`.)"""
     design = DesignPlan(
         idea="idea",
         sections=[  # type: ignore[arg-type]
             {
                 "block": "product_grid_2",
                 "purpose": "show",
-                "products": ["One", "Two", "Three", "Four"],
+                "products": ["One", "Two", "Three"],
             },
             {"block": "footer", "purpose": "legal"},
             {"block": "logo_header", "purpose": "mark"},
@@ -1025,8 +1026,10 @@ def test_every_designed_section_is_in_the_rendered_email() -> None:
         # …and every one of them draws something.
         assert renderer.silent(spec, brand, _products()) == []  # type: ignore[arg-type]
         mjml = renderer.to_mjml(spec, brand, _products())  # type: ignore[arg-type]
+        # Each one is there, by the part of its name the others do not share:
+        # under a heading, six cards do not each say "Putetrekk".
         for title in PILLOWCASES:
-            assert title in mjml
+            assert f'alt="{title.removeprefix("Putetrekk ").capitalize()}"' in mjml
 
     # The brand with nothing to reassure with has no reassurance row, in
     # either place, rather than a row listed and missing.

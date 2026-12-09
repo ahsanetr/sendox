@@ -266,7 +266,9 @@ def test_every_product_a_spec_names_reaches_its_block() -> None:
         }
         markup = renderer.to_mjml(spec, reference_kits.LOUVERA, products)
         for pid in named:
-            assert f"Product {pid}" in markup, f"{slug} dropped {pid}"
+            # By its link: the name on a card may be shortened to the part
+            # its neighbours do not share.
+            assert f"https://shop.test/{pid}" in markup, f"{slug} dropped {pid}"
 
 
 # ------------------------------------------------------------ the kit

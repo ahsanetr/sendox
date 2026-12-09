@@ -396,6 +396,10 @@ def coerce_sections(spec: dict[str, Any]) -> dict[str, Any]:
             continue
         out: dict[str, Any] = {"block": section.get("block")}
         for named, value in section.items():
+            if named in spec_module.SYSTEM_FIELDS:
+                # Written by this system when the email is built. A model
+                # that fills one in is describing something it cannot know.
+                continue
             if named == "block":
                 continue
             info = model.model_fields.get(named)

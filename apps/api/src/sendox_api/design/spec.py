@@ -44,6 +44,13 @@ class ProductRef(BaseModel):
     # Shown under the name: "40x60, 50x80, 60x110 cm".
     meta: str = Field(default="", max_length=120)
     show_swatches: bool = True
+    # The photograph as this email shows it: checked, cropped to the email's
+    # tile shape, set on a light panel if it was cut out, and stored where we
+    # serve it. Written by the image guard when the email is built, never by
+    # a model. Empty means the catalogue's own picture.
+    image_url: str = Field(default="", max_length=600)
+    # True when the band's badge is already drawn on that photograph.
+    badged: bool = False
 
 
 # What a section sits on. A role, never a colour: the kit decides what
@@ -68,6 +75,30 @@ class Picture(BaseModel):
 
     image_url: str = Field(default="", max_length=600)
     alt: str = Field(default="", max_length=160)
+
+
+class HeroArt(BaseModel):
+    """A hero drawn as one picture, and what was measured in it.
+
+    Composed in HTML and CSS from the brand's own fonts, colours and
+    photograph, photographed at twice its size, and stored. The words are
+    still the section's: this is how they were set, not a second copy of
+    them, and the email carries them as the picture's alt text and its link.
+    """
+
+    url: str = Field(default="", max_length=600)
+    width: int = 600
+    height: int = 0
+    layout: str = Field(default="", max_length=20)
+    # The lowest contrast between any line of type and what is behind it.
+    contrast: float = 0.0
+    # The smallest type in it, in pixels as a 375px phone shows it.
+    smallest_on_phone: float = 0.0
+
+
+# Fields this system writes when an email is built — a stored picture, a
+# measurement. Never offered to a model and never taken from one.
+SYSTEM_FIELDS = frozenset({"art"})
 
 
 # --------------------------------------------------------------- the blocks
@@ -103,6 +134,13 @@ class HeroOverlay(BaseModel):
     height: str = Field(default="701px")
     # Behind the photograph while it loads, and in clients that block images.
     backdrop: str | None = None
+    # How the hero is composed when it is drawn as a picture: the photograph
+    # full-bleed with the words over it, the words on a band of the brand's
+    # colour beside or above the photograph, or the photograph in a frame.
+    composition: Literal["overlay", "split", "framed"] = "overlay"
+    # A few characters set in a roundel: the offer, in the merchant's words.
+    badge: str = Field(default="", max_length=14)
+    art: HeroArt | None = None
 
 
 class HeroText(BaseModel):
@@ -122,6 +160,8 @@ class HeroText(BaseModel):
     button: Button | None = None
     align: Literal["left", "center"] = "center"
     surface: Surface = "dark"
+    badge: str = Field(default="", max_length=14)
+    art: HeroArt | None = None
 
 
 class LetterText(BaseModel):
@@ -153,6 +193,7 @@ class ProductGrid2(BaseModel):
     products: list[ProductRef] = Field(..., min_length=1, max_length=2)
     joiner: str = Field(default="", max_length=3)
     button_label: str = Field(default="Shop now", max_length=40)
+    badge: str = Field(default="", max_length=12)
     surface: Surface = "page"
 
 
@@ -227,6 +268,7 @@ class ProductGrid3(BaseModel):
     block: Literal["product_grid_3"] = "product_grid_3"
     products: list[ProductRef] = Field(..., min_length=2, max_length=3)
     button_label: str = Field(default="Shop now", max_length=40)
+    badge: str = Field(default="", max_length=12)
     surface: Surface = "page"
 
 
@@ -368,13 +410,14 @@ class SwatchStrip(BaseModel):
 class ProductCardStack(BaseModel):
     """One product per row, full width, with a discount badge.
 
-    What a long sale email is made of. Stacked rather than gridded because a
-    sale needs each price legible, and three columns of struck-through
-    numbers is not legible.
+    For one, two or three products that each deserve a row. Four or more are
+    a grid: six of these in a row was six screens of scrolling on a phone,
+    one photograph each, and the email is assembled as a two-column grid
+    instead whenever a stack is given that many.
     """
 
     block: Literal["product_card_stack"] = "product_card_stack"
-    products: list[ProductRef] = Field(..., min_length=1, max_length=6)
+    products: list[ProductRef] = Field(..., min_length=1, max_length=3)
     badge: str = Field(default="", max_length=12)
     link_label: str = Field(default="Shop", max_length=40)
     surface: Surface = "page"
@@ -386,10 +429,11 @@ class ProductGroup(BaseModel):
 
 
 class GroupedProductGrid(BaseModel):
-    """A heading over a 2x2 of small cards, repeated per group.
+    """Small cards two across — on a phone as well — under a heading per group.
 
-    Turns a wall of near-identical products into a few short decisions,
-    which is the only thing that makes a sixty-SKU clearance readable.
+    The default for four products or more. Turns a wall of near-identical
+    products into a few short decisions, which is the only thing that makes
+    a sixty-SKU clearance readable.
     """
 
     block: Literal["grouped_product_grid"] = "grouped_product_grid"
@@ -398,6 +442,8 @@ class GroupedProductGrid(BaseModel):
     # a name and a price, which is right for a clearance of sixty and wrong
     # for eight watches each of which is its own decision.
     button_label: str = Field(default="", max_length=40)
+    # A few characters on every photograph in the grid: "-30 %", "Nyhet".
+    badge: str = Field(default="", max_length=12)
     surface: Surface = "page"
 
 
@@ -450,6 +496,25 @@ Section = Annotated[
 ]
 
 
+class Look(BaseModel):
+    """The choices a design may make about the whole email, each within limits.
+
+    A design is allowed to be tighter or airier, to set its type a step up
+    or down, and to choose the shape of its product photographs. It is not
+    allowed a number: every value here is a named step, and what a step
+    means in pixels is decided in `design/look.py`, where the limits that
+    keep an email working in Gmail and Outlook live.
+    """
+
+    density: Literal["compact", "regular", "airy"] = "regular"
+    type_scale: Literal["small", "regular", "large"] = "regular"
+    # The shape every product photograph is cropped to.
+    tile_ratio: Literal["square", "portrait", "landscape"] = "square"
+    # Set by QA, never by a design: buttons drawn a step tighter because one
+    # was measured wrapping onto two lines.
+    tight_buttons: bool = False
+
+
 class EmailSpec(BaseModel):
     """One email, as a list of sections.
 
@@ -462,6 +527,7 @@ class EmailSpec(BaseModel):
     title: str = Field(..., max_length=200)
     preview: str = Field(default="", max_length=200)
     sections: list[Section] = Field(..., min_length=1, max_length=20)
+    look: Look = Field(default_factory=Look)
 
     @property
     def block_names(self) -> list[str]:

@@ -292,7 +292,7 @@ def blocks_block() -> str:
         doc = (model.__doc__ or "").strip().split("\n")[0]
         lines.append(f"- `{name}` — {doc}")
         for field_name, model_field in model.model_fields.items():
-            if field_name == "block":
+            if field_name == "block" or field_name in spec_module.SYSTEM_FIELDS:
                 continue
             lines.append(_field_note(field_name, model_field))
     return "\n".join(lines)
@@ -841,6 +841,11 @@ def _scrubbed(
     return out, list(dict.fromkeys(removed))
 
 
+# Product blocks that hold a few, and the number from which a set of
+# products is a grid whatever block the design reached for.
+ROWS_OF_PRODUCTS = ("product_card_stack", "product_grid_2", "product_grid_3")
+GRID_FROM = 4
+
 # Bands that frame an email without being what it says.
 FURNITURE = ("logo_header", "footer", "announcement_bar", "fine_print", "usp_row", "icon_usp_row")
 MIN_SECTIONS_AFTER_REPAIR = 4
@@ -925,7 +930,7 @@ def to_spec(
         # `block`, because both are places it reasonably puts them.
         structural = {**(planned.model_extra or {}), **planned.props}
         for key, value in structural.items():
-            if key in fields and key != "block":
+            if key in fields and key != "block" and key not in spec_module.SYSTEM_FIELDS:
                 props[key] = _resolve_products_within(value, product_ids)
 
         for slot in planned.copy_slots:
@@ -996,6 +1001,21 @@ def to_spec(
             props["images"] = found_all[:4]
 
         named = [t for t in planned.products if t in product_ids]
+
+        # Four or more is a grid. A row each for six products was six screens
+        # on a phone, and a two-up block given six showed two of them. What
+        # the design said about the band — its surface, its badge, the words
+        # on its button — goes with it.
+        if len(named) >= GRID_FROM and planned.block in ROWS_OF_PRODUCTS:
+            model = spec_module.BY_BLOCK["grouped_product_grid"]
+            fields = model.model_fields
+            props = {
+                "block": "grouped_product_grid",
+                "surface": props.get("surface", "page"),
+                "badge": props.get("badge", ""),
+                "button_label": props.get("button_label") or props.get("link_label") or "",
+            }
+
         for field_name, model_field in fields.items():
             capacity = _product_capacity(model_field)
             if capacity is None or not named:

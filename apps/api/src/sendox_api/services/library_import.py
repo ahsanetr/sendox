@@ -273,6 +273,7 @@ class StandIn:
     compare_at: str = ""
     swatches: tuple[tuple[str, str], ...] = ()
     colour_names: tuple[str, ...] = ()
+    badged: bool = False
 
 
 def placeholder(label: str, width: int, height: int, *, dark: bool = False) -> str:

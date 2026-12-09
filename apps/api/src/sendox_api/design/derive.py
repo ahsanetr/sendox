@@ -343,6 +343,11 @@ def _who(session: Session, tenant_id: uuid.UUID, kit: BrandKit) -> BrandKit:
         "logo_url": (profile.logo_url if profile else None) or kit.logo_url,
         "logo_on_dark_url": (profile.logo_on_dark_url if profile else None) or kit.logo_on_dark_url,
     }
+    from sendox_api.services import brand_profile
+
+    language = (brand_profile.resolve_locale(session, tenant_id).language or "").strip()
+    if language:
+        update["language"] = language
     if name != kit.name and name != "Your brand":
         update["name"] = name
         # The lines that were written around the old name follow it; ones a

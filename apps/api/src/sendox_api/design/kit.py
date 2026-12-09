@@ -212,6 +212,10 @@ class BrandKit(BaseModel):
     # name and no hex, so this is the only place the mapping can live.
     swatch_map: dict[str, str] = Field(default_factory=dict)
 
+    # The language the brand writes in, as a code: decides how a product
+    # title typed in capitals is set, and nothing else here.
+    language: str = "en"
+
     # Steers the copy agent, not the renderer. Kept here so one object is the
     # whole answer to "what is this brand".
     voice: str = ""

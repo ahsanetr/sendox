@@ -17,6 +17,8 @@ import structlog
 
 from sendox_api.clients import mjml
 from sendox_api.config import Settings
+from sendox_api.design import look as look_module
+from sendox_api.design import titles
 from sendox_api.design.blocks import Resolved, esc, render_section
 from sendox_api.design.kit import BrandKit
 from sendox_api.design.spec import EmailSpec
@@ -44,6 +46,8 @@ class Product:
     # sure of still has a name worth saying: a dot in the wrong colour tells
     # a customer something false, a name tells them the truth.
     colour_names: list[str] = field(default_factory=list)
+    # The band's badge is already drawn on `image_url`.
+    badged: bool = False
 
 
 @dataclass(frozen=True)
@@ -116,6 +120,13 @@ def head(spec: EmailSpec, kit: BrandKit) -> str:
            is just a gap under every one-line name. */
         .card-name {{ height: auto !important; }}
 
+        /* Two cards across stay two across, so the band's own side padding
+           is what there is to give back. */
+        .mob-grid > table > tbody > tr > td {{
+          padding-left: 14px !important;
+          padding-right: 14px !important;
+        }}
+
         .mob-btn table {{ width: 100% !important; }}
         .mob-btn a {{
           display: block !important;
@@ -155,8 +166,66 @@ def _refs(section: object) -> list[Any]:
 refs = _refs
 
 
-def _resolved_for(section: object, products: dict[str, Product]) -> list[Resolved]:
-    return [products[ref.product_id] for ref in _refs(section) if ref.product_id in products]
+def _heading_over(section: object) -> str:
+    """What the band has already called its cards, if anything."""
+    groups = getattr(section, "groups", None)
+    if groups:
+        return str(next((g.heading for g in groups if g.heading.strip()), ""))
+    return str(getattr(section, "heading", "") or "")
+
+
+def _resolved_for(
+    section: object, products: dict[str, Product], *, english: bool = True
+) -> list[Resolved]:
+    """The products a band shows, as that band shows them.
+
+    The catalogue's row, with two things decided per band: the photograph the
+    image guard prepared for it, where there is one, and the name without
+    what every card beside it also says.
+    """
+    from dataclasses import replace
+
+    found = [
+        (ref, products[ref.product_id]) for ref in _refs(section) if ref.product_id in products
+    ]
+    names = titles.for_cards(
+        [product.title for _, product in found],
+        heading=_heading_over(section),
+        english=english,
+    )
+    out: list[Resolved] = []
+    for (ref, product), name in zip(found, names, strict=True):
+        prepared = getattr(ref, "image_url", "") or ""
+        out.append(
+            replace(
+                product,
+                title=name,
+                image_url=prepared or product.image_url,
+                badged=bool(prepared and getattr(ref, "badged", False)),
+            )
+        )
+    return out
+
+
+def _marked(markup: str, index: int) -> str:
+    """This band's markup, with its position written on every stripe of it.
+
+    A band renders as one stripe or as six, and the browser that measures the
+    finished email has to be able to say which band a gap, a picture or a
+    button belongs to — otherwise a repair is aimed at a number counted off a
+    photograph. MJML carries `css-class` through to the HTML.
+    """
+    import re
+
+    tag = f"sx-{index}"
+
+    def add(match: "re.Match[str]") -> str:
+        opening = match.group(0)
+        if 'css-class="' in opening:
+            return opening.replace('css-class="', f'css-class="{tag} ', 1)
+        return opening[:-1] + f' css-class="{tag}">'
+
+    return re.sub(r"<mj-(?:section|hero)\b[^>]*>", add, markup)
 
 
 def silent(spec: EmailSpec, kit: BrandKit, products: dict[str, Product]) -> list[int]:
@@ -174,6 +243,11 @@ def silent(spec: EmailSpec, kit: BrandKit, products: dict[str, Product]) -> list
     ]
 
 
+def is_english(kit: BrandKit) -> bool:
+    """Whether titles are cased the English way. Read off the kit's own words."""
+    return (getattr(kit, "language", "") or "en").lower().startswith("en")
+
+
 def to_mjml(spec: EmailSpec, kit: BrandKit, products: dict[str, Product]) -> str:
     """Assemble the document. One section at a time, in order.
 
@@ -182,18 +256,16 @@ def to_mjml(spec: EmailSpec, kit: BrandKit, products: dict[str, Product]) -> str
     email missing one card is recoverable, an exception at send time is not.
     """
     body: list[str] = []
-    for section in spec.sections:
-        refs = _refs(section)
-        resolved: list[Resolved] = []
-        for ref in refs:
-            product = products.get(ref.product_id)
-            if product is None:
+    kit = look_module.kit_for(kit, spec.look)
+    english = is_english(kit)
+    for index, section in enumerate(spec.sections, start=1):
+        for ref in _refs(section):
+            if ref.product_id not in products:
                 log.warning("render.product_missing", product=ref.product_id)
-                continue
-            resolved.append(product)
+        resolved = _resolved_for(section, products, english=english)
         markup = render_section(section, kit, resolved)
         if markup.strip():
-            body.append(markup)
+            body.append(_marked(look_module.respaced(markup, spec.look), index))
         else:
             log.warning("render.section_rendered_nothing", block=section.block)
 

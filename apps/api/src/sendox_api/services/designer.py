@@ -1395,7 +1395,13 @@ BRIEF_KEY = "brief"
 # A band the plan called one thing and the email shows as another, on
 # purpose: a hero whose words could not be read on its photograph is the
 # photograph with the words set beneath it.
-_BUILT_AS = {"hero_overlay": ("hero_text", "lifestyle_image")}
+_BUILT_AS = {
+    "hero_overlay": ("hero_text", "lifestyle_image"),
+    # Four or more products are assembled as a grid, whatever held them.
+    "product_card_stack": ("grouped_product_grid",),
+    "product_grid_2": ("grouped_product_grid",),
+    "product_grid_3": ("grouped_product_grid",),
+}
 
 
 def _plan_as_built(plan: dict[str, Any] | None, spec: Any) -> dict[str, Any] | None:
