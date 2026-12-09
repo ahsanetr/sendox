@@ -856,9 +856,16 @@ def swatch_strip(section: SwatchStrip, kit: BrandKit, products: list[Resolved]) 
         if section.heading.strip()
         else ""
     )
+    # The colours are the block. With none to show — a product in one colour,
+    # or colours nobody could read off a photograph or name — what is left is
+    # a heading promising a range over an empty band, which the design critic
+    # read, correctly, as content that failed to load.
+    colours = _swatches(kit, products[0])
+    if not colours:
+        return ""
     return f"""<mj-section background-color="{kit.colors.tile}" padding="34px 40px"
              css-class="mob-pad">
-  <mj-column>{heading}{body}{_swatches(kit, products[0])}</mj-column>
+  <mj-column>{heading}{body}{colours}</mj-column>
 </mj-section>"""
 
 

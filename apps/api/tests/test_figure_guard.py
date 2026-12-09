@@ -70,3 +70,17 @@ def test_design_copy_is_scrubbed_slot_by_slot() -> None:
     assert cleaned["s1.body"] == "Two new shades."
     assert cleaned["s2.steps"] == ["Pick a colour", "Then relax."]
     assert removed and not composer._unsourced_in(cleaned, guard)
+
+
+def test_a_gap_left_for_somebody_to_fill_never_ships() -> None:
+    """Told not to invent, a model writes "[RABATT]" instead. Three were built."""
+    guard = a_guard()
+    assert guard.unsourced("Salget er i gang. [Rabatt og sluttdato settes inn her]") == [
+        "[Rabatt og sluttdato settes inn her]"
+    ]
+    assert guard.clean("Salget er i gang. [Rabatt og sluttdato settes inn her]")[0] == (
+        "Salget er i gang."
+    )
+    assert guard.clean("[RABATT]")[0] == ""
+    # A personalisation token is not a placeholder.
+    assert guard.unsourced("Hi {first_name|there}, the colours are here.") == []

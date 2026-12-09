@@ -24,6 +24,7 @@ asked about.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import structlog
@@ -40,8 +41,16 @@ RULE = (
     "facts. **No source means no number.** If the sentence you want needs a figure "
     'you were not given, write the sentence without it: "the sale is on", not '
     '"up to 40% off"; "while it lasts", not "only 3 left"; no end date unless '
-    "one was given. Do not calculate a percentage yourself."
+    "one was given. Do not calculate a percentage yourself. **Never write a "
+    'placeholder** — no "[discount]", no "[date to be confirmed]", no brackets '
+    "for somebody to fill in later. Nobody fills them in; they are sent as written."
 )
+
+# A gap left for somebody else: "[RABATT]", "[Vilkår for salget … fylles inn]".
+# Told not to invent a figure, a model reaches for one of these instead, and
+# three reached a built email. A personalisation token is `{first_name}`, in
+# braces, and is not this.
+_PLACEHOLDER = re.compile(r"\[[^\[\]{}]{2,120}\]")
 
 
 class Guard:
@@ -73,7 +82,7 @@ class Guard:
             finding.quote
             for finding in claim_check.verify(claim_check.dedupe(claims), self.evidence)
             if finding.quote
-        ]
+        ] + _PLACEHOLDER.findall(text)
 
     def clean(self, text: str) -> tuple[str, list[str]]:
         """`text` without the sentences that state an unsourced figure.
@@ -91,7 +100,9 @@ class Guard:
         for quote in found:
             out = strike(out, quote)
         if not out.strip():
-            return text, []
+            # Unless what would be kept is itself a gap for somebody to fill:
+            # "[RABATT]" as a whole eyebrow is better as no eyebrow.
+            return ("", found) if _PLACEHOLDER.fullmatch(text.strip()) else (text, [])
         return out, found
 
 

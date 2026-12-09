@@ -588,3 +588,17 @@ def test_a_full_footer_carries_the_shops_menu_socials_and_contact() -> None:
     assert blocks.render_section(m.Footer(), bare, []) == blocks.render_section(
         m.Footer(style="simple"), bare, []
     )
+
+
+def test_a_colour_strip_with_no_colours_is_not_drawn() -> None:
+    """A heading promising a range over an empty band reads as a failed load."""
+    from sendox_api.design import spec as m
+
+    class OneColour:
+        title, url, image_url, price, compare_at = "Mat", "", None, "979 kr", ""
+        swatches: list[tuple[str, str]] = []  # noqa: RUF012
+        colour_names: list[str] = []  # noqa: RUF012
+
+    strip = m.SwatchStrip(heading="Every colour", product=m.ProductRef(product_id="p1"))
+    assert blocks.render_section(strip, sentinel_kit(), [OneColour()]) == ""  # type: ignore[list-item]
+    assert "Every colour" in blocks.render_section(strip, sentinel_kit(), resolved())

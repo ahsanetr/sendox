@@ -353,7 +353,11 @@ def stand_ins(spec: Any) -> dict[str, Any]:
             # the id is a slug of it, so it reads tolerably either way.
             name = (getattr(ref, "meta", "") or ref.product_id.replace("-", " ")).strip()
             out[ref.product_id] = StandIn(
-                title=name[:120], image_url=placeholder("product image", 400, 400)
+                title=name[:120],
+                image_url=placeholder("product image", 400, 400),
+                # So a reference's colour strip is drawn as one: with no
+                # colours at all the block, rightly, draws nothing.
+                colour_names=("colour", "colour", "colour"),
             )
     return out
 
