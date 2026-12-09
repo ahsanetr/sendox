@@ -18,9 +18,11 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from sendox_api.db import global_session, owner_session
 from sendox_api.dependencies import PlatformAdmin, SettingsDep
+from sendox_api.models import EmailTemplate
 from sendox_api.services import admin, asset_store, templates
 
 router = APIRouter(prefix="/admin", tags=["admin"], include_in_schema=False)
@@ -272,61 +274,11 @@ def _media_type(suffix: str) -> str:
     }.get(suffix, "application/octet-stream")
 
 
-@router.post(
-    "/templates",
-    status_code=status.HTTP_201_CREATED,
-    summary="Upload a design and let the model catalogue it",
-)
-async def add_design(
-    file: Annotated[UploadFile, File()],
-    operator: PlatformAdmin,
-    settings: SettingsDep,
-) -> dict[str, Any]:
-    """Upload a design with no slug, no name and no form to fill in.
-
-    The library is only useful if it is easy to grow, and making somebody
-    invent a slug and write six fields before they can add one picture is how
-    a library stays at twelve entries forever. So the model looks at the
-    design and drafts the entry; the operator edits it afterwards.
-
-    The image is stored even when the model cannot read it. A design in the
-    library with a thin description is recoverable by editing; a failed upload
-    that threw the file away is not.
-    """
-    del operator
-    suffix = IMAGE_TYPES.get(file.content_type or "")
-    if suffix is None:
-        raise HTTPException(
-            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=f"upload a PNG, JPEG, WebP or GIF — not {file.content_type!r}",
-        )
-
-    body = await file.read(MAX_IMAGE_BYTES + 1)
-    if len(body) > MAX_IMAGE_BYTES:
-        raise HTTPException(
-            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"images must be under {MAX_IMAGE_BYTES // (1024 * 1024)}MB",
-        )
-    if not body:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="the file was empty")
-
-    try:
-        fields = await templates.analyse(settings, body, file.content_type or "image/png")
-        note = ""
-    except templates.CannotAnalyse as exc:
-        # Keep the design, say plainly that the description is missing. The
-        # operator can write it; they cannot recover a file we discarded.
-        fields = {"name": Path(file.filename or "design").stem[:120], "kind": "reference"}
-        note = f"The model could not read this design: {exc}. Describe it by hand."
-
-    with owner_session(settings) as owner:
-        slug = templates.slug_for(owner, str(fields["name"]))
-        fields["image_url"] = _store_design(settings, slug, body, suffix)
-        row = templates.upsert(owner, slug, fields)
-        body_out = _as_dict(row)
-        owner.commit()
-
-    return {"template": body_out, "note": note}
+# There is no "add a design" route here any more. A reference enters the
+# library one way: through the importer in `routers/library.py`, which strips
+# trackers and addresses, derives a spec, and waits for an operator to approve
+# it. The upload that used to live here stored the picture as it arrived and
+# published the entry at once, so it was a way round every one of those.
 
 
 @router.post("/templates/{slug}/image", summary="Upload the design for one entry")
@@ -363,8 +315,17 @@ async def upload_image(
     if not body:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="the file was empty")
 
-    url = _store_design(settings, slug, body, suffix)
     with owner_session(settings) as owner:
+        existing = owner.scalar(select(EmailTemplate).where(EmailTemplate.slug == slug))
+        if existing is not None and existing.kind == "reference":
+            # A reference's picture is somebody's real email. It came through
+            # the importer, which cropped and cleaned it; a replacement dropped
+            # in here would be neither.
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail="a reference's design comes from the importer — upload it in Library",
+            )
+        url = _store_design(settings, slug, body, suffix)
         templates.upsert(owner, slug, {"image_url": url})
         owner.commit()
 

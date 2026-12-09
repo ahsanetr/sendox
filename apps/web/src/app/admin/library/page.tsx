@@ -265,6 +265,14 @@ export default function LibraryImporterPage() {
       <PageHeader
         title="Reference library"
         description="Upload emails brands sent. The model reads each one, writes it as a specification we can build, and tags it; you check and approve."
+        action={
+          <a
+            href="/admin"
+            className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg border border-input bg-card px-4 font-medium text-foreground transition-colors duration-200 hover:bg-surface-sunken"
+          >
+            See the library
+          </a>
+        }
       />
 
       <Section

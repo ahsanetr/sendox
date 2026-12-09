@@ -12,7 +12,6 @@ import type { LucideIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import {
-  addTemplateDesign,
   deleteAdminTemplate,
   deleteAdminTenant,
   rereadTemplate,
@@ -60,6 +59,8 @@ export default function AdminPage() {
 
   const tenants = data?.tenants ?? null;
   const templates = data?.templates ?? [];
+  const references = templates.filter((t) => t.kind === "reference");
+  const archetypes = templates.filter((t) => t.kind !== "reference");
   const totals = data?.totals ?? null;
 
   if (denied) {
@@ -136,19 +137,80 @@ export default function AdminPage() {
           it picks one of. Edits here survive a deploy — seeding only inserts
           entries that are missing.
         </p>
-        <AddDesigns onAdded={refresh} />
+        {/* One way in. The drop zone that used to sit here stored a picture as
+            it arrived and published it at once; the importer cleans it,
+            derives a spec and waits for a review. */}
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-input p-4">
+          <a
+            href="/admin/library"
+            className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg bg-primary px-4 font-semibold text-primary-foreground transition-colors duration-200 hover:bg-primary-strong"
+          >
+            <Upload className="mr-1.5 size-4" aria-hidden />
+            Add references
+          </a>
+          <p className="text-[0.8125rem] text-muted-foreground text-pretty">
+            New designs are added in Library, where each one is cleaned,
+            described and reviewed before it joins this list.
+          </p>
+        </div>
 
-        <ul className="mt-4 grid gap-3 lg:grid-cols-2">
+        <LibraryGroup
+          title="References"
+          about="Real emails from real brands, imported and approved. The Design Agent is shown these as pictures to take ideas from."
+          templates={references}
+          onChanged={refresh}
+        />
+        <LibraryGroup
+          title="Archetypes"
+          about="Written by us, not taken from a brand: what a kind of email is for and how it usually goes wrong. No brand's design is behind these."
+          templates={archetypes}
+          onChanged={refresh}
+        />
+      </Section>
+    </>
+  );
+}
+
+/** One kind of library entry, under its own heading. References and
+ *  archetypes sat in one undifferentiated grid, told apart by a pill — which
+ *  is the difference between "a real brand's email" and "our own note" carried
+ *  by eleven pixels of colour. */
+function LibraryGroup({
+  title,
+  about,
+  templates,
+  onChanged,
+}: {
+  title: string;
+  about: string;
+  templates: AdminTemplate[];
+  onChanged: () => void;
+}) {
+  return (
+    <div className="mt-6">
+      <h3 className="flex items-baseline gap-2 text-sm font-semibold">
+        {title}
+        <span className="tabular text-xs font-normal text-muted-foreground">
+          {templates.length}
+        </span>
+      </h3>
+      <p className="mt-0.5 mb-3 text-[0.8125rem] text-muted-foreground text-pretty">
+        {about}
+      </p>
+      {templates.length === 0 ? (
+        <p className="text-[0.8125rem] text-muted-foreground">None yet.</p>
+      ) : (
+        <ul className="grid gap-3 lg:grid-cols-2">
           {templates.map((template) => (
             <TemplateRow
               key={template.slug}
               template={template}
-              onChanged={refresh}
+              onChanged={onChanged}
             />
           ))}
         </ul>
-      </Section>
-    </>
+      )}
+    </div>
   );
 }
 
@@ -345,13 +407,17 @@ function TemplateRow({
               </div>
             ) : (
               <div className="mt-auto flex flex-wrap gap-1">
-                <Action
-                  icon={Upload}
-                  label={template.image_url ? "Replace" : "Upload"}
-                  busy={busy === "replace"}
-                  disabled={busy !== null}
-                  onClick={() => input.current?.click()}
-                />
+                {/* A reference's picture came through the importer, cropped
+                    and cleaned. Only our own archetypes take one by hand. */}
+                {template.kind !== "reference" && (
+                  <Action
+                    icon={Upload}
+                    label={template.image_url ? "Replace" : "Upload"}
+                    busy={busy === "replace"}
+                    disabled={busy !== null}
+                    onClick={() => input.current?.click()}
+                  />
+                )}
                 {template.image_url && (
                   <Action
                     icon={Sparkles}
@@ -420,80 +486,6 @@ function Action({
       <Icon className="size-3.5" aria-hidden />
       {busy ? "…" : label}
     </button>
-  );
-}
-
-/** Drop in any number of designs; the model names and describes each one.
- *
- *  No slug, no name, no form before the picture. A library is only useful if
- *  it is easy to grow, and making somebody invent an identifier and write six
- *  fields per upload is how one stays at twelve entries forever.
- *
- *  Uploaded one at a time rather than in parallel. These cross a tunnel that
- *  has been dropping connections, and each one also costs a model call —
- *  nine at once is nine chances to fail together and a bill for the ones that
- *  did not.
- */
-function AddDesigns({ onAdded }: { onAdded: () => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  const [progress, setProgress] = useState<string | null>(null);
-  const [problems, setProblems] = useState<string[]>([]);
-
-  async function upload(files: FileList | null) {
-    if (!files?.length) return;
-    const list = Array.from(files);
-    const failed: string[] = [];
-
-    for (const [index, file] of list.entries()) {
-      setProgress(`Reading ${file.name} (${index + 1} of ${list.length})…`);
-      try {
-        await addTemplateDesign(file);
-      } catch (cause) {
-        failed.push(
-          `${file.name}: ${cause instanceof Error ? cause.message : String(cause)}`,
-        );
-      }
-    }
-
-    setProgress(null);
-    setProblems(failed);
-    onAdded();
-    if (input.current) input.current.value = "";
-  }
-
-  return (
-    <div className="rounded-xl border border-dashed border-input p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <input
-          ref={input}
-          type="file"
-          multiple
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          className="hidden"
-          onChange={(event) => void upload(event.target.files)}
-        />
-        <Button
-          onClick={() => input.current?.click()}
-          disabled={progress !== null}
-        >
-          <Upload className="mr-1.5 size-4" aria-hidden />
-          {progress ? "Working…" : "Add designs"}
-        </Button>
-        <p className="text-[0.8125rem] text-muted-foreground text-pretty">
-          {progress ??
-            "Drop in any email screenshots. The model reads each one and writes the entry — you can correct it below."}
-        </p>
-      </div>
-      {problems.length > 0 && (
-        <ul className="mt-2 flex flex-col gap-1">
-          {problems.map((line) => (
-            <li key={line} className="text-xs text-destructive-soft-foreground">
-              {line}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
   );
 }
 

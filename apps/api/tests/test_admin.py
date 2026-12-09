@@ -273,22 +273,37 @@ def test_unreadable_model_output_is_refused_rather_than_half_stored(
         asyncio.run(templates.analyse(Settings(env="test"), b"x", "image/png"))
 
 
-def test_a_merchant_cannot_upload_a_design(client: TestClient) -> None:
-    user = register_and_verify(client, prefix="not-operator")
-    refused = client.post(
+def test_there_is_no_way_to_add_a_design_except_the_importer(client: TestClient) -> None:
+    """The old drop zone published a picture uncleaned and unreviewed."""
+    operator = register_and_verify(client, prefix="uploader")
+    allowed = app_for(operator.email)
+    refused = allowed.post(
         "/admin/templates",
         files={"file": ("x.png", b"\x89PNG\r\n\x1a\n", "image/png")},
-        headers=user.auth,
+        headers=operator.auth,
     )
-    assert refused.status_code == 404
+    assert refused.status_code == 405
 
 
 def test_a_non_image_is_refused_by_type(client: TestClient) -> None:
     operator = register_and_verify(client, prefix="uploader")
     allowed = app_for(operator.email)
     refused = allowed.post(
-        "/admin/templates",
+        "/admin/templates/some-archetype/image",
         files={"file": ("payload.svg", b"<svg/>", "image/svg+xml")},
         headers=operator.auth,
     )
     assert refused.status_code == 415
+
+
+def test_a_reference_cannot_have_its_design_swapped_by_hand(client: TestClient) -> None:
+    operator = register_and_verify(client, prefix="uploader")
+    allowed = app_for(operator.email)
+    listed = allowed.get("/admin/templates", headers=operator.auth).json()["templates"]
+    reference = next(row for row in listed if row["kind"] == "reference")
+    refused = allowed.post(
+        f"/admin/templates/{reference['slug']}/image",
+        files={"file": ("x.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+        headers=operator.auth,
+    )
+    assert refused.status_code == 409

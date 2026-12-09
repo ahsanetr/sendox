@@ -1984,27 +1984,6 @@ export const resendVerification = (email: string) =>
     { method: "POST", body: JSON.stringify({ email, password: "" }) },
   );
 
-/** Upload a design with no entry yet: the model names and describes it.
- *
- *  Shrunk in the browser first — see `shrinkForUpload` for why that is about
- *  reliability as much as bandwidth.
- */
-export async function addTemplateDesign(file: File) {
-  const form = new FormData();
-  form.append("file", await shrinkForUpload(file));
-  const response = await fetch(`${API_BASE}/admin/templates`, {
-    method: "POST",
-    body: form,
-    credentials: "include",
-    cache: "no-store",
-  });
-  const body = (await response.json().catch(() => null)) as unknown;
-  if (!response.ok) {
-    throw new ApiError(readDetail(body, response.statusText), response.status);
-  }
-  return body as { template: AdminTemplate; note: string };
-}
-
 /** Re-run the model over an entry's stored design and rewrite its fields. */
 export const rereadTemplate = (slug: string) =>
   request<AdminTemplate>(`/admin/templates/${slug}/reread`, { method: "POST" });
