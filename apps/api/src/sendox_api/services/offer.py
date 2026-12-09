@@ -168,6 +168,29 @@ def question_for(
     )
 
 
+# Said in the brief rather than left to the prompt. The copy prompt has
+# always carried "do not invent a discount", and twenty-seven of the
+# December evaluation's thirty-nine blockers were invented discounts: asked
+# for a sale email and told not to invent, the model reconciles the two by
+# inventing. The brief is the task, and this is where a constraint on the
+# task is actually read.
+NO_FIGURE_NOTE = (
+    "No discount figure has been confirmed for this sale, so do not state any "
+    "percentage, any amount off, any former price or any discount code. Say that "
+    "the sale is on and let the products carry it."
+)
+
+
+def without_figures(brief: str) -> str:
+    """The brief, with the merchant's "write it without a number" in it.
+
+    Suppressing the question is not the same as answering it: the brief still
+    asks for a sale email, and a sale email with nothing to quote is exactly
+    the case where a figure gets invented.
+    """
+    return f"{brief.rstrip().rstrip('.')}. {NO_FIGURE_NOTE}"
+
+
 def with_answer(brief: str, answer: str) -> str:
     """The brief, with what the merchant answered folded into it.
 

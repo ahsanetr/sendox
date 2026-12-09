@@ -45,7 +45,14 @@ from sendox_api.models import (
     Product,
     Validation,
 )
-from sendox_api.services import brand_profile, copywriter, designer, templates, validation
+from sendox_api.services import (
+    brand_profile,
+    copywriter,
+    designer,
+    offer,
+    templates,
+    validation,
+)
 
 # The same limit the build task gives its checks.
 from sendox_api.tasks import VALIDATION_SECONDS
@@ -97,6 +104,11 @@ class Run:
     pairwise: str = ""
     pairwise_against: str = ""
     pairwise_why: str = ""
+    # How the offer question was answered for this run, if it was asked.
+    # The script has no merchant to ask, so it takes the second honest
+    # answer — write the sale email, name no figure — and records that it
+    # did, because the brief it wrote from is then not the brief here.
+    offer_answer: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -123,6 +135,7 @@ class Run:
             "pairwise": self.pairwise,
             "pairwise_against": self.pairwise_against,
             "pairwise_why": self.pairwise_why,
+            "offer_answer": self.offer_answer,
         }
 
 
@@ -240,8 +253,18 @@ async def generate(settings: Settings, brand: str, tenant: uuid.UUID, run: Run) 
     started = time.monotonic()
     try:
         with tenant_session(settings, tenant) as session:
+            brief_text = run.brief
+            asked = offer.question_for(
+                session, run.brief, brand_profile.resolve_locale(session, tenant)
+            )
+            if asked is not None:
+                # No merchant on the end of a script. The other honest
+                # answer is the one that can be given without inventing a
+                # figure on a real brand's behalf.
+                brief_text = offer.without_figures(run.brief)
+                run.offer_answer = "without_figures"
             message = await copywriter.write(
-                settings, session, tenant, copywriter.Brief(goal=run.brief)
+                settings, session, tenant, copywriter.Brief(goal=brief_text)
             )
             run.message_id = str(message.id)
             session.commit()
@@ -326,10 +349,40 @@ def load(name: str = "runs.json") -> list[Run]:
     return [Run(**item) for item in json.loads(path.read_text(encoding="utf-8"))]
 
 
-async def run_all(settings: Settings, limit: int | None = None) -> None:
-    runs = plan(settings)
+def not_clean(runs: list[Run]) -> list[Run]:
+    """The runs that did not come through clean: blocked, or below the bar.
+
+    Read off the stored results rather than re-derived, so "the nine" means
+    the same nine the report meant.
+    """
+    bar = spec()["pass_bar"]["design_total"]
+    return [
+        run
+        for run in runs
+        if run.blockers
+        or not run.total
+        or run.total < bar
+        or any(score == 0 for score in run.scores.values())
+    ]
+
+
+async def run_all(settings: Settings, limit: int | None = None, again: bool = False) -> None:
+    if again:
+        # The same brands and the same briefs with their outcomes cleared:
+        # a second measurement of the nine, not a new set.
+        stored = load()
+        runs = [
+            Run(brand=run.brand, tenant=run.tenant, brief_type=run.brief_type, brief=run.brief)
+            for run in not_clean(stored)
+        ]
+        print(f"re-running {len(runs)} of {len(stored)} that were not clean")
+    else:
+        runs = plan(settings)
     if limit:
         runs = runs[:limit]
+    # Beside the first measurement, never over it: the comparison is the
+    # whole point of running them again.
+    name = "runs-offers.json" if again else "runs.json"
     print(f"{len(runs)} runs across {len({run.brand for run in runs})} brands")
     for index, run in enumerate(runs, start=1):
         print(f"[{index}/{len(runs)}] {run.brand} · {run.brief_type}: {run.brief[:60]}")
@@ -338,8 +391,8 @@ async def run_all(settings: Settings, limit: int | None = None) -> None:
             f"      {'failed: ' + run.error if run.error else 'built ' + run.render_id[:8]} "
             f"in {run.seconds:.0f}s"
         )
-        save(runs)
-    print(f"\nwritten to {save(runs)}")
+        save(runs, name)
+    print(f"\nwritten to {save(runs, name)}")
 
 
 def _blocks_of(render: Any) -> list[str]:
@@ -476,14 +529,14 @@ def pictures_of(settings: Settings, run: Run) -> list[str]:
     return found
 
 
-def report(settings: Settings) -> None:
-    runs = load()
+def report(settings: Settings, name: str = "runs.json") -> None:
+    runs = load(name)
     if not runs:
         print("nothing to report; run it first")
         return
     for run in runs:
         collect(settings, run)
-    save(runs)
+    save(runs, name)
 
     bar = spec()["pass_bar"]
     print(
@@ -579,6 +632,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["plan", "run", "report", "pairwise"])
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument(
+        "--again",
+        action="store_true",
+        help="re-run only the runs that were not clean, into runs-offers.json",
+    )
+    parser.add_argument(
+        "--name",
+        default="runs.json",
+        help="which results file to read for report and pairwise",
+    )
     args = parser.parse_args()
 
     settings = Settings()
@@ -586,11 +649,11 @@ def main() -> None:
         for run in plan(settings):
             print(f"{run.brand[:22]:22} {run.brief_type:11} {run.brief}")
     elif args.action == "run":
-        asyncio.run(run_all(settings, args.limit))
+        asyncio.run(run_all(settings, args.limit, again=args.again))
     elif args.action == "pairwise":
         asyncio.run(pairwise(settings))
     else:
-        report(settings)
+        report(settings, args.name)
 
 
 if __name__ == "__main__":

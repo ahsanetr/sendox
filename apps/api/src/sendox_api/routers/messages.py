@@ -158,7 +158,7 @@ def _settle_offer(
     if payload.discount:
         return offer.with_answer(payload.goal, payload.discount), None
     if payload.without_figures:
-        return payload.goal, None
+        return offer.without_figures(payload.goal), None
 
     found = brand_profile.resolve_locale(session, tenant_id)
     return payload.goal, offer.question_for(session, payload.goal, found)

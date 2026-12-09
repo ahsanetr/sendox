@@ -171,7 +171,12 @@ def test_a_merchant_who_names_no_figure_still_gets_their_email(
         headers=auth,
     )
 
-    assert written == ["An email for the sale on Duvet Covers"]
+    # And the copywriter is told so in the brief, not merely left unasked:
+    # "write a sale email" with no figure available is the exact prompt that
+    # produced twenty-seven invented discounts.
+    assert len(written) == 1
+    assert written[0].startswith("An email for the sale on Duvet Covers.")
+    assert "do not state any percentage" in written[0]
 
 
 def test_a_brief_that_is_not_a_sale_is_never_interrupted(
