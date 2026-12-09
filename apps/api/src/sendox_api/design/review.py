@@ -155,6 +155,22 @@ MAX_ROUNDS = 2
 # for the next composition round.
 MECHANICAL = ("drop_section", "darken_hero", "swap_image")
 
+# Everything the one look may ask for. Each is a change to the design that
+# code makes, so a fix list is acted on without a second creative pass.
+FIXES = (
+    "drop_section",
+    "swap_image",
+    "darken_hero",
+    "set_surface",
+    "set_composition",
+    "set_density",
+    "set_type_scale",
+    "set_tile_ratio",
+    "rewrite",
+)
+# Bands a fix may not remove: without them it is not this email.
+NEVER_DROPPED = ("logo_header", "footer", "hero_overlay", "hero_text")
+
 # The ones that cannot make an email worse, and so are made even on a round
 # that passed. An email that scores fourteen with a hero nobody can quite
 # read used to keep the hero: the round passed, so nothing was repaired, and
@@ -174,6 +190,18 @@ class Shot:
     wrapped_buttons: tuple[str, ...]
     gaps: tuple[tuple[int, int], ...]
     stretched: tuple[str, ...]
+    # What the deterministic checks read. Each names the band it is about,
+    # by the position the renderer wrote into the markup.
+    #   sections        (band, top, height)
+    #   pictures        one dict per <img>: band, box, natural, shown, loaded, product
+    #   wrapped         (band, label) for every button on more than one line
+    #   faint           type whose contrast with the colour behind it is low
+    #   first_product   how far down the first product photograph starts
+    sections: tuple[tuple[int, int, int], ...] = ()
+    pictures: tuple[dict[str, Any], ...] = ()
+    wrapped: tuple[tuple[int, str], ...] = ()
+    faint: tuple[dict[str, Any], ...] = ()
+    first_product: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -184,26 +212,36 @@ class Shot:
             "wrapped_buttons": list(self.wrapped_buttons),
             "gaps": [{"after": after, "pixels": pixels} for after, pixels in self.gaps],
             "stretched": list(self.stretched),
+            "first_product": self.first_product,
         }
 
 
-@dataclass(frozen=True)
+@dataclass
 class Finding:
     """One thing wrong, and what to do about it."""
 
     criterion: str
     score: int
     note: str
-    # A mechanical repair, where there is one: `drop_section:4`,
-    # `darken_hero:2`, `swap_image:2`.
+    # The fix, as `kind:band` — `drop_section:4`, `swap_image:2` — kept in
+    # this form because every stored review has it.
     repair: str = ""
+    # What the fix sets, where it sets something: a surface, a step, or the
+    # new words of a `rewrite`; and for a rewrite, which field.
+    value: str = ""
+    field: str = ""
+    # fixed, explained or open. See `design/checks.py`: the same three
+    # states, and the email is not passed while any finding is open.
+    status: str = "open"
+    why: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "criterion": self.criterion,
             "score": self.score,
-            "note": self.note,
+            "note": self.note + (f" — {self.why}" if self.why else ""),
             "repair": self.repair,
+            "status": self.status,
         }
 
 
@@ -221,6 +259,18 @@ class Round:
     # The generation row for this round's critique, so the prompt is readable
     # afterwards like every other model call in the system.
     prompt_log_id: uuid.UUID | None = None
+    # What the browser measured to be wrong, and what became of each
+    # (`checks.Issue`). The first layer; `findings` are the second.
+    issues: list[Any] = field(default_factory=list)
+
+    @property
+    def open(self) -> list[str]:
+        """Everything flagged that is neither fixed nor explained."""
+        return [issue.key for issue in self.issues if issue.status == "open"] + [
+            f"{finding.criterion}: {finding.note[:60]}"
+            for finding in self.findings
+            if finding.status == "open"
+        ]
 
     @property
     def total(self) -> int:
@@ -232,8 +282,15 @@ class Round:
 
     @property
     def passed(self) -> bool:
-        """Good enough to stop. A zero anywhere is never good enough."""
-        return bool(self.scores) and self.total >= PASS_TOTAL and not self.zeros
+        """Good enough to stop. A zero anywhere is never good enough, and
+        neither is anything flagged that was neither fixed nor explained."""
+        return bool(self.scores) and self.total >= PASS_TOTAL and not self.zeros and not self.open
+
+    def stored_findings(self) -> list[dict[str, Any]]:
+        """Both layers, measured first, in the one shape a review stores."""
+        return [issue.as_dict() for issue in self.issues] + [
+            finding.as_dict() for finding in self.findings
+        ]
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -241,7 +298,7 @@ class Round:
             "total": self.total,
             "passed": self.passed,
             "scores": self.scores,
-            "findings": [finding.as_dict() for finding in self.findings],
+            "findings": self.stored_findings(),
             "shots": [shot.as_dict() for shot in self.shots],
             "repairs": self.repairs,
             "note": self.note,
@@ -341,31 +398,51 @@ def rubric_block() -> str:
         json.dumps(
             {
                 "scores": dict.fromkeys(RUBRIC, 2),
+            },
+            indent=2,
+        ),
+        "```",
+        "",
+        "`findings` is only for criteria you scored 0 or 1, and every finding carries a",
+        "`fix`: you are the last person to look at this email before the merchant does,",
+        "and a finding without a fix is a comment nobody acts on. The fixes that can be",
+        "made, exactly as written here:",
+        "",
+        "- `drop_section` — band `band` is empty, redundant, or says what another band said",
+        "- `swap_image` — the photograph in band `band` is the wrong shape or subject",
+        "- `set_surface` — put band `band` on `value`: page, soft or dark",
+        "- `set_composition` — draw the hero in band `band` as `value`: overlay, split or framed",
+        "- `set_density` — the whole email, `value`: compact, regular or airy",
+        "- `set_type_scale` — the whole email's headings, `value`: small, regular or large",
+        "- `set_tile_ratio` — every product photograph, `value`: square, portrait or landscape",
+        "- `rewrite` — replace the text of `field` in band `band` with `value`. Only to",
+        "  shorten a line that does not fit, or to stop one band repeating another. The",
+        "  new words must say nothing the old ones did not: no new fact, figure or offer.",
+        "- `none` — nothing here can fix it. Say in `why` what would. This leaves the",
+        "  email failed, so use it only for a defect a reader would act on.",
+        "",
+        "```json",
+        json.dumps(
+            {
                 "findings": [
                     {
-                        "criterion": "hero",
+                        "criterion": "hierarchy",
+                        "band": 5,
                         "note": "what is wrong, in one sentence, naming the band",
-                        "repair": "darken_hero:3",
+                        "fix": "rewrite",
+                        "field": "heading",
+                        "value": "the replacement line",
                     }
+                ],
+                "explained": [
+                    {"issue": "image_upscaled:4", "why": "why the email is right as it is"}
                 ],
             },
             indent=2,
         ),
         "```",
         "",
-        "`findings` is only for criteria you scored 0 or 1.",
-        "",
-        "**If a finding is one of the three things below, you must set `repair`.** A",
-        "note without a repair is read by a person later; a repair is made now, so",
-        "leaving it off where one applies is the difference between the email being",
-        "fixed and the email being commented on:",
-        "",
-        "- `drop_section:<n>` — band n is empty, redundant, or reads as a mistake",
-        "- `darken_hero:<n>` — type over the photograph in band n cannot be read",
-        "- `swap_image:<n>` — the photograph in band n is the wrong shape or subject",
-        "",
-        "Anything else you would change, say in `note` and leave `repair` empty. The",
-        "next round is written from your notes.",
+        "`explained` is only for measured defects marked `open` that you judge acceptable.",
     ]
     return "\n".join(lines)
 
@@ -425,20 +502,48 @@ def parse(text: str) -> tuple[dict[str, int], list[Finding]]:
         if not isinstance(item, dict):
             continue
         criterion = str(item.get("criterion") or "").strip()
-        repair = str(item.get("repair") or "").strip()
-        if repair and repair.split(":")[0] not in MECHANICAL:
-            # A repair this cannot perform is a note, not a repair. Keeping it
-            # as one would mean reporting a fix that never happened.
-            repair = ""
+        kind = str(item.get("fix") or "").strip()
+        band = item.get("band")
+        legacy = str(item.get("repair") or "").strip()
+        if not kind and legacy:
+            kind, _, raw = legacy.partition(":")
+            band = band or raw
+        if kind not in FIXES:
+            # A fix this cannot perform is a note, not a fix. Keeping it as
+            # one would mean reporting a repair that never happened.
+            kind = "none"
+        try:
+            where = int(band or 0)
+        except (TypeError, ValueError):
+            where = 0
         findings.append(
             Finding(
                 criterion=criterion,
                 score=scores.get(criterion, 0),
                 note=str(item.get("note") or "").strip()[:400],
-                repair=repair,
+                repair=f"{kind}:{where}" if kind != "none" else "",
+                value=str(item.get("value") or "").strip()[:400],
+                field=str(item.get("field") or "").strip()[:40],
+                why=str(item.get("why") or "").strip()[:300],
             )
         )
     return scores, findings
+
+
+def explanations(text: str) -> dict[str, str]:
+    """The measured defects the critic judged acceptable, and why."""
+    match = re.search(r"\{.*\}", text, re.DOTALL)
+    if not match:
+        return {}
+    try:
+        parsed = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return {}
+    out: dict[str, str] = {}
+    for item in parsed.get("explained") or []:
+        if isinstance(item, dict) and str(item.get("why") or "").strip():
+            out[str(item.get("issue") or "").strip()] = str(item["why"]).strip()[:300]
+    return out
 
 
 async def critique(
@@ -452,9 +557,17 @@ async def critique(
     brand: str = "",
     brief: str = "",
     hero: list[tuple[str, float]] | None = None,
+    measured: str = "",
+    reference: Any = None,
+    reference_name: str = "",
     requested_by: uuid.UUID | None = None,
 ) -> tuple[dict[str, int], list[Finding], Any]:
     """Score one email against the rubric. Raises if no model is available.
+
+    `measured` is what the first layer found and did (`checks.as_block`).
+    `reference` is the picture of the nearest approved design, shown last,
+    so taste is judged against something rather than in the abstract.
+
 
     Raising rather than passing is deliberate, for the same reason an
     unreadable reply raises: a review that could not run must not look like a
@@ -476,6 +589,16 @@ async def critique(
                 bands_block(spec) if spec is not None else "",
                 measured_block(shots),
                 hero_block(hero) if hero else "",
+                measured,
+                (
+                    f"# The last picture\n\n`{reference_name}`: an approved design from the "
+                    "reference library, the closest in structure to this email. It is another "
+                    "brand's, selling something else, possibly in another language — none of "
+                    "which is a mark against ours. Use it as the bar for finish: spacing, "
+                    "hierarchy, how hard the photographs work."
+                    if reference is not None
+                    else ""
+                ),
             )
             if part
         ),
@@ -489,11 +612,26 @@ async def critique(
         agent=AGENT,
         assembled=assembled,
         requested_by=requested_by,
-        images=[claude.Image(data=data, media_type=media_type(data)) for data in images],
+        images=[
+            *[claude.Image(data=data, media_type=media_type(data)) for data in images],
+            *([reference] if reference is not None else []),
+        ],
         readable=parse,
     )
     scores, findings = parse(text)
-    return scores, findings, row
+    return scores, findings, _WithExplanations(row, explanations(text))
+
+
+class _WithExplanations:
+    """The generation row, with what the critic explained riding along."""
+
+    def __init__(self, row: Any, explained: dict[str, str]) -> None:
+        self.row = row
+        self.explained = explained
+
+    @property
+    def id(self) -> Any:
+        return getattr(self.row, "id", None)
 
 
 VERDICTS = ("better", "equal", "worse")
@@ -676,6 +814,139 @@ def repair(
             done.append("left the bands alone: removing them would have emptied the email")
 
     return done, darken
+
+
+def apply(
+    spec: Any,
+    findings: list[Finding],
+    pool: list[Any],
+    *,
+    unsourced: Any = None,
+) -> list[str]:
+    """Make the fixes the one look asked for, in the design. Returns what was done.
+
+    Each finding is marked `fixed` when its change was made and left `open`
+    when it could not be — an unknown band, a value that is not a step, a
+    rewrite that names a field the block does not have or says something
+    with a figure nobody can source. Nothing here asks a model anything.
+
+    `unsourced` is the figure guard's test, a function from text to the
+    figures in it that have no source. A rewrite exists to shorten a line or
+    stop a repeat, and one that arrives carrying a new number is refused.
+    """
+    from pydantic import ValidationError
+
+    from sendox_api.design.spec import Look
+    from sendox_api.services import assets
+
+    done: list[str] = []
+    drop: set[int] = set()
+
+    def step(name: str, value: str) -> bool:
+        try:
+            Look.model_validate({name: value})
+        except ValidationError:
+            return False
+        if getattr(spec.look, name) == value:
+            return False
+        setattr(spec.look, name, value)
+        return True
+
+    for finding in findings:
+        kind, _, raw = finding.repair.partition(":")
+        if not kind:
+            continue
+        try:
+            index = int(raw or 0) - 1
+        except ValueError:
+            index = -1
+        section = spec.sections[index] if 0 <= index < len(spec.sections) else None
+        block = getattr(section, "block", "")
+        value = finding.value.strip().lower()
+
+        if kind in ("set_density", "set_type_scale", "set_tile_ratio"):
+            name = kind.removeprefix("set_")
+            if step(name, value):
+                finding.status = "fixed"
+                done.append(f"set the email's {name.replace('_', ' ')} to {value}")
+            continue
+
+        if section is None:
+            continue
+
+        if kind == "drop_section":
+            if block not in NEVER_DROPPED:
+                drop.add(index)
+                finding.status = "fixed"
+                done.append(f"removed the {block} band: {finding.note}")
+        elif kind == "set_surface":
+            if "surface" in type(section).model_fields and value in ("page", "soft", "dark"):
+                section.surface = value
+                finding.status = "fixed"
+                done.append(f"put the {block} band on the {value} surface")
+        elif kind == "set_composition":
+            if block == "hero_overlay" and value in ("overlay", "split", "framed"):
+                section.composition = value
+                section.art = None
+                finding.status = "fixed"
+                done.append(f"recomposed the hero as {value}")
+        elif kind == "darken_hero":
+            if block == "hero_overlay":
+                # A drawn hero is shaded until its words read; asked for by
+                # eye, the words come off the photograph altogether.
+                section.composition = "split"
+                section.art = None
+                finding.status = "fixed"
+                done.append("moved the hero's words off the photograph, onto the brand's colour")
+        elif kind == "swap_image":
+            current = str(getattr(section, "photo", "") or getattr(section, "image_url", ""))
+            better = next(
+                (
+                    row
+                    for row in pool
+                    if getattr(row, "url", "") not in ("", current)
+                    and assets.shot_of(row) == "scene"
+                    and int(getattr(row, "width", 0) or 0) >= 900
+                ),
+                None,
+            )
+            if better is not None and hasattr(section, "image_url"):
+                section.image_url = better.url
+                if hasattr(section, "photo"):
+                    section.photo = better.url
+                if hasattr(section, "art"):
+                    section.art = None
+                finding.status = "fixed"
+                done.append(f"swapped the {block} photograph for {better.name or better.url}")
+        elif kind == "rewrite":
+            words = finding.value.strip()
+            fields = type(section).model_fields
+            name = finding.field
+            if not words or name not in fields or fields[name].annotation is not str:
+                continue
+            if unsourced is not None and unsourced(words):
+                finding.why = "the replacement stated a figure with no source, so it was not used"
+                continue
+            try:
+                checked = type(section).model_validate({**section.model_dump(), name: words})
+            except ValidationError:
+                continue
+            spec.sections[index] = checked
+            if hasattr(checked, "art"):
+                checked.art = None
+            finding.status = "fixed"
+            done.append(f"rewrote the {block} {name}")
+
+    if drop:
+        kept = [row for index, row in enumerate(spec.sections) if index not in drop]
+        if len(kept) >= 4:
+            spec.sections = kept
+        else:
+            for finding in findings:
+                if finding.repair.startswith("drop_section"):
+                    finding.status = "open"
+            done = [note for note in done if not note.startswith("removed the")]
+    return done
 
 
 def notes_for_next_round(findings: list[Finding]) -> str:

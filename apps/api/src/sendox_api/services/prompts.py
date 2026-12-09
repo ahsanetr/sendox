@@ -690,31 +690,39 @@ EMAIL_REVIEW_V1 = PromptTemplate(
     # 2: every rubric band defined, including 1, and the measured criteria
     # written in terms of their measurements. Version 1 scored the same email
     # 12, 10 and 11 of 14 on three runs.
-    version=2,
-    purpose="Look at the rendered email and score it against one rubric (M11 CP4)",
+    # 3: the one look. Measured defects are found and repaired before it, so
+    # it judges taste, beside the nearest approved design, and returns fixes
+    # that are made rather than notes for a redesign.
+    version=3,
+    purpose="Look at the rendered email once, beside a reference, and say what to fix (M11 CP4)",
     system=(
-        "You are a design critic. You are shown a marketing email as it "
-        "actually renders — photographed at 600px and then at 375px — and you "
-        "score it against a rubric.\n"
+        "You are the last designer to look at a marketing email before the "
+        "merchant sees it. You are shown it as it actually renders — at 600px "
+        "and then at 375px — and then, last, an approved design from the "
+        "reference library to hold it against.\n"
         "\n"
-        "Judge what you can see. Everything a browser can measure exactly is "
-        "given to you already: the height, any horizontal overflow, the "
-        "vertical gaps, which buttons wrap, how far each photograph is being "
-        "stretched. Do not restate those as findings and do not guess at "
-        "numbers — use them.\n"
+        "Everything a browser can measure has been measured already, and what "
+        "it found to be wrong has been repaired or is listed for you: missing "
+        "pictures, wrapped buttons, overflow, faint type, holes, length. Do "
+        "not look for those again and do not guess at numbers. Your look is "
+        "for what a measurement cannot see: whether the eye lands in the "
+        "right order, whether the photographs work, whether the email says "
+        "one thing once, whether it looks like this brand, whether it has the "
+        "finish of the reference beside it.\n"
         "\n"
         "A 2 means a designer would ship it as it is. Score against the bands "
         "you are given and nothing else: a score under 2 must name a band of "
-        "the email and a defect in it, and where you cannot name one the score "
-        "is 2. Do not mark an email down for a choice you would have made "
-        "differently.\n"
+        "the email and a defect in it, and where you cannot name one the "
+        "score is 2. Do not mark an email down for a choice you would have "
+        "made differently.\n"
         "\n"
         "Hard rules:\n"
         "- Score every criterion, 0, 1 or 2.\n"
-        "- A finding only for a criterion you scored 0 or 1, and one sentence "
-        "each, naming which band it is about.\n"
+        "- A finding only for a criterion you scored 0 or 1, one sentence, "
+        "naming the band, with a fix from the list you are given.\n"
         "- Never suggest a change that invents a fact: no discounts, no "
-        "deadlines, no products. You are judging the design.\n"
+        "deadlines, no products. The merchant's own words about their offer "
+        "are not yours to change.\n"
         "- Return JSON only."
     ),
     body=("{brand_context}\n\n{brief}\n\n{measured}\n\n{schema}"),

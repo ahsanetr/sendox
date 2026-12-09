@@ -1288,6 +1288,17 @@ function ReviewPanel({ review }: { review: DesignReview | null }) {
                 {round.findings.map((finding, index) => (
                   <li key={index} className="text-xs text-subtle-foreground">
                     <span className="font-medium">{finding.criterion}:</span> {finding.note}
+                    {finding.status ? (
+                      <span
+                        className={
+                          finding.status === "open"
+                            ? "ml-1 text-attention-soft-foreground"
+                            : "ml-1 text-positive"
+                        }
+                      >
+                        ({finding.status})
+                      </span>
+                    ) : null}
                   </li>
                 ))}
               </ul>

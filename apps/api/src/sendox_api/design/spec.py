@@ -101,7 +101,7 @@ class HeroArt(BaseModel):
 
 # Fields this system writes when an email is built — a stored picture, a
 # measurement. Never offered to a model and never taken from one.
-SYSTEM_FIELDS = frozenset({"art"})
+SYSTEM_FIELDS = frozenset({"art", "photo"})
 
 
 # --------------------------------------------------------------- the blocks
@@ -140,6 +140,9 @@ class HeroOverlay(BaseModel):
     # How the hero is composed when it is drawn as a picture: the photograph
     # full-bleed with the words over it, the words on a band of the brand's
     # colour beside or above the photograph, or the photograph in a frame.
+    # The photograph as the design named it, kept when `image_url` is
+    # replaced by a darkened or stored copy: the drawn hero starts from this.
+    photo: str = Field(default="", max_length=600)
     composition: Literal["overlay", "split", "framed"] = "overlay"
     # A few characters set in a roundel: the offer, in the merchant's words.
     badge: str = Field(default="", max_length=14)

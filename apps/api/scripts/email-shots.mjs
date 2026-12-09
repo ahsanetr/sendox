@@ -66,6 +66,25 @@ async function shoot(width, name) {
 
   const measured = await page.evaluate(() => {
     const doc = document.documentElement;
+
+    // Which band of the email an element belongs to. The renderer writes
+    // `sx-<n>` on every stripe a band is drawn as, so a measurement can name
+    // the band a repair has to be aimed at instead of a number counted off a
+    // photograph.
+    const bandOf = (node) => {
+      for (let at = node; at && at !== document.body; at = at.parentElement) {
+        const found = /(?:^|\s)sx-(\d+)(?:\s|$)/.exec(at.className?.baseVal ?? at.className ?? "");
+        if (found) return Number(found[1]);
+      }
+      return 0;
+    };
+    const box = (rect) => [
+      Math.round(rect.left),
+      Math.round(rect.top + window.scrollY),
+      Math.round(rect.width),
+      Math.round(rect.height),
+    ];
+
     const buttons = [];
     for (const anchor of document.querySelectorAll("a")) {
       const text = (anchor.textContent ?? "").trim();
@@ -78,27 +97,103 @@ async function shoot(width, name) {
       if (!painted) continue;
       const range = document.createRange();
       range.selectNodeContents(anchor);
-      buttons.push({ text, lines: range.getClientRects().length });
+      // Lines, not boxes. A label inside a span has two boxes on one line,
+      // and counting boxes reported every such button as wrapped.
+      const tops = new Set();
+      for (const rect of range.getClientRects()) {
+        if (rect.width > 1 && rect.height > 1) tops.add(Math.round(rect.top / 4));
+      }
+      buttons.push({ text, lines: Math.max(tops.size, 1), band: bandOf(anchor) });
     }
+
+    // Each band: where it starts and how tall it is, over every stripe of it.
+    const spans = new Map();
+    for (const node of document.querySelectorAll("[class*='sx-']")) {
+      const band = bandOf(node);
+      const rect = node.getBoundingClientRect();
+      if (!band || rect.height < 1) continue;
+      const top = rect.top + window.scrollY;
+      const seen = spans.get(band) ?? { top, bottom: top + rect.height };
+      seen.top = Math.min(seen.top, top);
+      seen.bottom = Math.max(seen.bottom, top + rect.height);
+      spans.set(band, seen);
+    }
+    const sections = [...spans.entries()]
+      .sort((one, two) => one[0] - two[0])
+      .map(([band, span]) => ({
+        band,
+        top: Math.round(span.top),
+        height: Math.round(span.bottom - span.top),
+      }));
 
     // Vertical gaps between one visible band and the next. An email that
     // looks unfinished usually has one of these in it.
-    const bands = [...document.querySelectorAll("table[role='presentation'] > tbody > tr > td")]
+    const cells = [...document.querySelectorAll("table[role='presentation'] > tbody > tr > td")]
       .map((cell) => cell.getBoundingClientRect())
-      .filter((box) => box.height > 8 && box.width > 40)
+      .filter((rect) => rect.height > 8 && rect.width > 40)
       .sort((one, two) => one.top - two.top);
     const gaps = [];
-    for (let index = 1; index < bands.length; index += 1) {
-      const gap = Math.round(bands[index].top - bands[index - 1].bottom);
+    for (let index = 1; index < cells.length; index += 1) {
+      const gap = Math.round(cells[index].top - cells[index - 1].bottom);
       if (gap >= 60) gaps.push({ after: index, pixels: gap });
     }
 
     const images = [...document.querySelectorAll("img")].map((img) => ({
       alt: img.getAttribute("alt") ?? "",
+      src: img.getAttribute("src") ?? "",
       natural: [img.naturalWidth, img.naturalHeight],
       shown: [Math.round(img.clientWidth), Math.round(img.clientHeight)],
       loaded: img.complete && img.naturalWidth > 0,
+      band: bandOf(img),
+      box: box(img.getBoundingClientRect()),
+      product: Boolean(img.closest(".product-img")),
     }));
+
+    // Type against the flat colour behind it. Only where "behind it" is a
+    // colour: type over a picture is measured where the picture is made.
+    const channel = (value) => {
+      const part = value / 255;
+      return part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+    };
+    const luminance = (rgb) => 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2]);
+    const parsed = (colour) => {
+      const found = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(colour ?? "");
+      return found ? { rgb: [+found[1], +found[2], +found[3]], alpha: found[4] === undefined ? 1 : +found[4] } : null;
+    };
+    const behind = (node) => {
+      for (let at = node; at; at = at.parentElement) {
+        const style = getComputedStyle(at);
+        if (style.backgroundImage && style.backgroundImage !== "none") return null;
+        const colour = parsed(style.backgroundColor);
+        if (colour && colour.alpha > 0.95) return colour.rgb;
+      }
+      return [255, 255, 255];
+    };
+    const faint = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const judged = new Set();
+    while (walker.nextNode()) {
+      const text = walker.currentNode.textContent.trim();
+      const parent = walker.currentNode.parentElement;
+      if (text.length < 3 || !parent || judged.has(parent)) continue;
+      judged.add(parent);
+      const style = getComputedStyle(parent);
+      const rect = parent.getBoundingClientRect();
+      if (style.visibility === "hidden" || style.display === "none" || rect.width < 2 || rect.height < 2) continue;
+      const ink = parsed(style.color);
+      const ground = behind(parent);
+      if (!ink || ink.alpha < 0.5 || !ground) continue;
+      const one = luminance(ink.rgb);
+      const two = luminance(ground);
+      const ratio = (Math.max(one, two) + 0.05) / (Math.min(one, two) + 0.05);
+      const size = parseFloat(style.fontSize);
+      const large = size >= 24 || (size >= 18.5 && Number(style.fontWeight) >= 600);
+      if (ratio < (large ? 3 : 4.5)) {
+        faint.push({ text: text.slice(0, 60), ratio: Math.round(ratio * 10) / 10, size, band: bandOf(parent) });
+      }
+    }
+
+    const firstProduct = images.find((image) => image.product && image.loaded);
 
     return {
       height: doc.scrollHeight,
@@ -106,6 +201,9 @@ async function shoot(width, name) {
       buttons,
       gaps,
       images,
+      sections,
+      faint: faint.slice(0, 12),
+      firstProduct: firstProduct ? firstProduct.box[1] : null,
     };
   });
 

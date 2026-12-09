@@ -262,8 +262,12 @@ def test_the_rubric_names_every_criterion_and_how_to_answer() -> None:
 
     for name in review.RUBRIC:
         assert name in block
-    for repair in review.MECHANICAL:
-        assert repair in block
+    # Every fix the look may ask for is one it is told about. (`darken_hero`
+    # is still understood, for a stored review; a drawn hero is shaded until
+    # it reads, so it is no longer offered.)
+    for fix in review.FIXES:
+        if fix != "darken_hero":
+            assert fix in block
 
 
 # ------------------------------------------- what the browser is asked to see

@@ -195,6 +195,24 @@ def take(settings: Settings, html: str, into: Path) -> list[Shot]:
                     for gap in one.get("gaps") or []
                 ),
                 stretched=tuple(_stretched(one.get("images") or [])),
+                sections=tuple(
+                    (
+                        int(row.get("band") or 0),
+                        int(row.get("top") or 0),
+                        int(row.get("height") or 0),
+                    )
+                    for row in one.get("sections") or []
+                ),
+                pictures=tuple(dict(image) for image in one.get("images") or []),
+                wrapped=tuple(
+                    (int(button.get("band") or 0), str(button.get("text") or ""))
+                    for button in one.get("buttons") or []
+                    if int(button.get("lines") or 1) > 1
+                ),
+                faint=tuple(dict(row) for row in one.get("faint") or []),
+                first_product=(
+                    int(one["firstProduct"]) if one.get("firstProduct") is not None else None
+                ),
             )
         )
     log.info(

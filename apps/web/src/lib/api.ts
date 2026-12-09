@@ -1422,7 +1422,14 @@ export type ReviewRound = {
   total: number;
   passed: boolean;
   scores: Record<string, number>;
-  findings: { criterion: string; score: number; note: string; repair: string }[];
+  findings: {
+    criterion: string;
+    score: number;
+    note: string;
+    repair: string;
+    /** fixed, explained or open. Absent on reviews stored before states existed. */
+    status?: "fixed" | "explained" | "open";
+  }[];
   /** What was actually changed before the next round, in words. */
   repairs: string[];
   /** Why there is no score, when there is none. */

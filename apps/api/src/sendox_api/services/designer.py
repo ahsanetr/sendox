@@ -788,6 +788,8 @@ async def make_heroes_readable(
         if section.block not in OVERLAY_BLOCKS:
             continue
         current = getattr(section, "image_url", "")
+        if current and not getattr(section, "photo", ""):
+            section.photo = current
         asset = _pool_asset(pool, current)
         if asset is None:
             # Nothing measured, so nothing can be said about it. Reported,
@@ -894,6 +896,12 @@ def hero_contrast(spec: Any, pool: list[Any], kit: Any = None) -> list[tuple[str
     colour = getattr(getattr(kit, "colors", None), "on_primary", "#ffffff") or "#ffffff"
     found: list[tuple[str, float]] = []
     for section in getattr(spec, "sections", None) or []:
+        art = getattr(section, "art", None)
+        if art is not None and art.url:
+            # A drawn hero was measured when it was drawn, against what is
+            # actually behind each line.
+            found.append((section.block, float(art.contrast)))
+            continue
         if section.block not in OVERLAY_BLOCKS:
             continue
         asset = _pool_asset(pool, getattr(section, "image_url", ""))
@@ -946,91 +954,68 @@ def _shot_bytes(taken: list[Any]) -> list[bytes]:
     return [Path(shot.path).read_bytes() for shot in taken]
 
 
-async def look_once(
-    settings: Settings,
-    session: Session,
-    tenant_id: uuid.UUID,
-    *,
-    number: int,
-    html: str,
-    where: Path,
-    spec: Any = None,
-    brand: str = "",
-    brief: str = "",
-    hero: list[tuple[str, float]] | None = None,
-    requested_by: uuid.UUID | None = None,
-) -> Any:
-    """Photograph this email once and score it. Never raises.
+HERO_BLOCKS = ("hero_overlay", "hero_text")
 
-    A round that could not run comes back with a reason on it and no scores,
-    because "nobody looked" and "looked and found nothing" must never be the
-    same value — that is the one way this step could become a rubber stamp.
+
+async def _draw_heroes(settings: Settings, tenant_id: uuid.UUID, spec: Any, kit: Any) -> list[str]:
+    """Draw the email's hero as a composed picture, where a browser is to hand.
+
+    The first hero only: an email has one. Returns what was done. Where there
+    is no browser in this process — the worker that builds the first view has
+    none — nothing is drawn and the hero stays as markup until the QA worker,
+    which has one, draws it.
     """
-    from sendox_api.design import review, shots
+    from sendox_api.design import hero_art, shots
 
-    this_round = review.Round(number=number)
-    reason = shots.available(settings)
-    if reason:
-        this_round.note = f"not looked at: {reason}"
-        return this_round
-
+    origin = settings.tracking_origin.rstrip("/")
+    if spec is None or shots.available(settings) or assets.servable(settings, origin):
+        return []
+    hero = next((s_ for s_ in spec.sections[:4] if s_.block in HERO_BLOCKS), None)
+    if hero is None or (hero.art is not None and hero.art.url):
+        return []
     try:
-        taken = shots.take(settings, html, where / f"round-{number}")
-        this_round.shots = taken
-        scores, findings, log_row = await review.critique(
-            settings,
-            session,
-            tenant_id,
-            shots=taken,
-            images=await asyncio.to_thread(_shot_bytes, taken),
-            spec=spec,
-            brand=brand,
-            brief=brief,
-            hero=hero,
-            requested_by=requested_by,
-        )
-        this_round.scores = scores
-        this_round.findings = findings
-        this_round.prompt_log_id = log_row.id if log_row else None
-    except (RuntimeError, ValueError, OSError) as exc:
-        this_round.note = f"could not be looked at: {str(exc)[:200]}"
-    return this_round
+        drawn = await asyncio.to_thread(hero_art.draw, settings, hero, kit)
+    except (RuntimeError, OSError, ValueError) as exc:
+        log.info("designer.hero_not_drawn", error=str(exc)[:200])
+        return [f"the hero could not be drawn as a picture ({str(exc)[:80]}), so it is set in type"]
+    url = assets.store_derived(
+        settings,
+        tenant_id,
+        hero_art.name_for(drawn.data, drawn.content_type),
+        drawn.data,
+        origin,
+        content_type=drawn.content_type,
+    )
+    hero.art = drawn.art.model_copy(update={"url": url})
+    log.info(
+        "designer.hero_drawn",
+        layout=drawn.art.layout,
+        contrast=drawn.art.contrast,
+        smallest_on_phone=drawn.art.smallest_on_phone,
+        bytes=len(drawn.data),
+    )
+    return [f"drew the hero as a composed picture ({drawn.art.layout})"]
 
 
-async def repair_in_place(
-    settings: Settings,
-    session: Session,
-    this_round: Any,
-    *,
-    spec: Any,
-    pool: list[Any],
-    only: tuple[str, ...] | None = None,
-) -> list[str]:
-    """The repairs that need no model: drop a band, darken a hero, swap a shot.
+def _nearest_reference(settings: Settings, spec: Any) -> tuple[Any, str]:
+    """The approved design this email most resembles, as a picture, and its name."""
+    from sendox_api.design import composer, inspiration
+    from sendox_api.design import plan as plan_module
+    from sendox_api.design.references import REFERENCES
 
-    Returns what was done. Darkening is performed here rather than in the
-    repair itself because it fetches the image, shades it and stores the
-    copy, none of which belongs in a function that edits a spec.
-    """
-    from sendox_api.design import review
-
-    done, darken = review.repair(spec, this_round.findings, pool, only or review.MECHANICAL)
-    for index in darken:
-        section = spec.sections[index]
-        asset = next((item for item in pool if item.url == getattr(section, "image_url", "")), None)
-        if asset is None:
-            continue
-        darker = await assets.darkened_url(
-            settings,
-            session,
-            asset,
-            settings.tracking_origin.rstrip("/"),
-            str(getattr(section, "align", "bottom") or "bottom"),
-        )
-        if darker:
-            section.image_url = darker
-            done.append(f"darkened the {section.block} photograph so the type reads")
-    return done
+    mine = [section.block for section in spec.sections]
+    with global_session(settings) as library:
+        pictures = {row.slug: row.image_url for row in templates.catalogue(library)}
+    ranked = sorted(
+        REFERENCES.items(),
+        key=lambda item: plan_module.similarity(mine, [s_.block for s_ in item[1].sections]),
+        reverse=True,
+    )
+    for slug, _ in ranked:
+        picture = inspiration._thumbnail(pictures.get(slug), composer.thumbnail_dirs(settings))
+        if picture is not None:
+            return picture, slug
+    return None, ""
 
 
 def _keep_shots(
@@ -1112,7 +1097,7 @@ def _store_rounds(
                 scores=one.scores,
                 total=one.total,
                 passed=one.passed,
-                findings=[finding.as_dict() for finding in one.findings],
+                findings=one.stored_findings(),
                 shots=_keep_shots(settings, tenant_id, row, one),
                 repairs=one.repairs,
                 note=one.note,
@@ -1130,24 +1115,33 @@ async def review_render(
     *,
     requested_by: uuid.UUID | None = None,
 ) -> list[Any]:
-    """Photograph a built email, score it, improve it, and keep the best.
+    """Look at a built email, in two layers, and repair what is found.
 
-    Runs on its own queue because it holds a browser open for a minute or
-    two: on the shared queue four of these at once would starve every send
-    and sync behind them.
+    Runs on its own queue because it holds a browser open: on the shared
+    queue four of these at once would starve every send and sync behind them.
 
-    Round one photographs the email that was built. After that, the
-    mechanical complaints are repaired in place — a band dropped, a hero
-    darkened, a photograph swapped — and everything else goes back to the
-    designer as a note, which produces a fresh design to photograph. At most
-    `review.MAX_ROUNDS`, stopping the moment a round passes.
+    **First, by measurement** (`design/checks.py`). The email is photographed
+    at 600 and 375 pixels and everything a browser can call a defect is
+    found and, where a repair cannot make it worse, repaired in the design:
+    a picture that did not show, a button on two lines, faint type, a hole,
+    an email too long for a phone. It is then measured again, so "fixed"
+    means a second measurement did not find it.
 
-    The best round is kept, not the last: a fresh design can be worse, and on
-    the first real brief the three rounds scored 10, 13 and 11.
+    **Then, one look** (`design/review.py`). The creative model sees the
+    repaired email beside the nearest approved design, scores it, and returns
+    a list of fixes — drop a band, swap a photograph, recompose the hero,
+    change a step of spacing or type, rewrite a line that repeats — which are
+    made here, by code. There is no redesign: the pass that designed the
+    email is not asked again.
+
+    A second look happens only when the first did not pass and something was
+    changed because of it. Nothing passes while an issue either layer
+    flagged is neither fixed nor explained.
     """
-    from sendox_api.design import composer, derive, review
+    from sendox_api.design import checks, derive, review, shots
     from sendox_api.design import renderer as block_renderer
     from sendox_api.design.spec import EmailSpec
+    from sendox_api.services import figure_guard
 
     row = session.get(EmailRender, render_id)
     if row is None:
@@ -1158,10 +1152,20 @@ async def review_render(
 
     rounds: list[Any] = []
     where = Path(tempfile.mkdtemp(prefix="sendox-review-"))
+    text_as_built = row.text
 
-    # Everything a repair or a redesign needs, rebuilt from what is stored.
+    reason = shots.available(settings)
+    stored = EmailSpec.model_validate(row.spec) if row.spec else None
+    if reason or stored is None:
+        unseen = review.Round(number=1)
+        unseen.note = f"not looked at: {reason or 'this email was not designed from blocks'}"
+        _store_rounds(settings, session, tenant_id, row, [unseen])
+        return [unseen]
+    spec: EmailSpec = stored
+
+    # Everything a repair needs, rebuilt from what is stored.
     kit = derive.load(session, tenant_id)
-    titles, resolved = _catalogue_for_composer(session, tenant_id, message.goal or "")
+    _, resolved = _catalogue_for_composer(session, tenant_id, message.goal or "")
     context = brand_resolver.resolve(
         session,
         tenant_id,
@@ -1170,142 +1174,137 @@ async def review_render(
         limit=MAX_PRODUCTS,
     )
     pool = context.images.rows
-    spec = EmailSpec.model_validate(row.spec) if row.spec else None
-    html = row.html
-    built_as = row.html
-    # The design goes with the email it produced. Only the markup was kept
-    # with the best round, so when round one won, the stored design was round
-    # three's: the email on screen and the spec beside it were two emails.
-    best: tuple[int, str, str, str, dict[str, Any] | None] | None = None
+    guard = figure_guard.Guard(session, tenant_id, message.goal or "")
+    reference, reference_name = _nearest_reference(settings, spec)
 
-    def design_now() -> dict[str, Any] | None:
-        return spec.model_dump(mode="json") if spec is not None else None
+    State = tuple[str, str, str, dict[str, Any]]
 
-    for attempt in range(1, review.MAX_ROUNDS + 1):
-        this_round = await look_once(
-            settings,
-            session,
-            tenant_id,
-            number=attempt,
-            html=html,
-            where=where,
-            spec=spec,
-            brand=brand_context.as_prompt_block(context.brand)[:2000],
-            brief=message.goal or "",
-            hero=hero_contrast(spec, pool, kit),
-            requested_by=requested_by,
+    def state_now() -> State:
+        return (row.html, row.mjml, row.text, spec.model_dump(mode="json"))
+
+    async def rebuilt() -> bool:
+        """The email again, from the design as it now stands. False if it will not build."""
+        _finish(spec)
+        await _pictures_made_ours(settings, tenant_id, spec, kit, pool=pool, resolved=resolved)
+        await _draw_heroes(settings, tenant_id, spec, kit)
+        _only_what_draws(spec, kit, resolved)
+        built = await block_renderer.render(settings, spec, kit, resolved)
+        if not built.html:
+            return False
+        row.html, row.mjml = built.html, built.mjml
+        row.text = block_renderer.plain_text(spec, kit)
+        return True
+
+    def measure(name: str) -> list[Any]:
+        return shots.take(settings, row.html, where / name)
+
+    # The worker that built this had no browser, so the hero is still markup.
+    if await _draw_heroes(settings, tenant_id, spec, kit):
+        await rebuilt()
+
+    told = ""
+    if guard.stated:
+        told = (
+            "# The offer is the merchant's own\n\n"
+            f"They stated it themselves ({' / '.join(f'{n}%' for n in guard.stated)}). The "
+            "cards show the shop's current prices with no crossed-out former price, on "
+            "purpose: the offer may not be in the catalogue yet. Do not mark `price` down "
+            "for a reduction shown without a former price."
         )
+
+    scored: list[tuple[int, int, State]] = []
+    for number in range(1, review.MAX_ROUNDS + 1):
+        this_round = review.Round(number=number)
         rounds.append(this_round)
-        if best is None or this_round.total > best[0]:
-            best = (this_round.total, html, row.mjml, row.text, design_now())
-
-        if this_round.passed and spec is not None:
-            # Good enough to stop looking, and still told about something
-            # that can be put right without a model or a second look. Put
-            # right, then: QA that only comments on what it could fix is a
-            # reviewer, and this is supposed to be a repair.
-            fixed = await repair_in_place(
-                settings, session, this_round, spec=spec, pool=pool, only=review.SAFE
-            )
-            if fixed:
-                mended = await block_renderer.render(settings, spec, kit, resolved)
-                if mended.html:
-                    html, row.mjml, row.text = (
-                        mended.html,
-                        mended.mjml,
-                        block_renderer.plain_text(spec, kit),
-                    )
-                    best = (this_round.total, html, row.mjml, row.text, design_now())
-                    this_round.repairs = fixed
-
-        if this_round.passed or not this_round.scores or attempt == review.MAX_ROUNDS:
-            break
-
-        # The certain repairs first: a redesign might lose what was working.
-        done: list[str] = []
-        if spec is not None:
-            done = await repair_in_place(settings, session, this_round, spec=spec, pool=pool)
-            if done:
-                rebuilt = await block_renderer.render(settings, spec, kit, resolved)
-                if rebuilt.html:
-                    html, row.mjml, row.text = (
-                        rebuilt.html,
-                        rebuilt.mjml,
-                        block_renderer.plain_text(spec, kit),
-                    )
-                    best = (this_round.total, html, row.mjml, row.text, design_now())
-
-        notes = review.notes_for_next_round(this_round.findings)
-        if not notes:
-            this_round.repairs = done
-            this_round.note = "nothing left to act on: the findings name no change"
-            break
-
-        with global_session(settings) as library:
-            library_rows = list(templates.catalogue(library))
         try:
-            composition = await composer.compose(
+            # ---- layer one: measure, repair, measure again
+            taken = await asyncio.to_thread(measure, f"round-{number}")
+            issues = checks.find(taken, spec)
+            before = state_now()
+            mended = checks.repair(spec, issues)
+            if mended:
+                if await rebuilt():
+                    taken = await asyncio.to_thread(measure, f"round-{number}-mended")
+                    issues = checks.settle(issues, checks.find(taken, spec))
+                else:
+                    row.html, row.mjml, row.text, kept_spec = before
+                    spec = EmailSpec.model_validate(kept_spec)
+                    mended = []
+                    for issue in issues:
+                        if issue.status == "fixed":
+                            issue.status, issue.note = "open", "the repair did not build"
+            this_round.shots, this_round.issues, this_round.repairs = taken, issues, list(mended)
+
+            # ---- layer two: the one look
+            scores, findings, answered = await review.critique(
                 settings,
                 session,
                 tenant_id,
-                message.goal or "",
-                kit,
-                library_rows=library_rows,
-                brand_context=brand_context.as_prompt_block(context.brand),
-                product_context=catalogue_block(context),
-                product_ids=titles,
-                images=context.images.by_name(),
-                asset_pool=pool,
-                destinations=_destinations(context, kit),
-                critique=notes,
+                shots=taken,
+                images=await asyncio.to_thread(_shot_bytes, taken),
+                spec=spec,
+                brand=brand_context.as_prompt_block(context.brand)[:2000],
+                brief=message.goal or "",
+                hero=hero_contrast(spec, pool, kit),
+                measured="\n\n".join(part for part in (checks.as_block(issues), told) if part),
+                reference=reference,
+                reference_name=reference_name,
                 requested_by=requested_by,
-                title=(message.subject_variants[0] if message.subject_variants else ""),
-                preview=message.preheader,
-                brief=_stored_brief(row),
             )
-        except (composer.CannotCompose, generation.GenerationUnavailable) as exc:
-            this_round.repairs = done
-            this_round.note = f"could not design it again: {str(exc)[:160]}"
+            this_round.scores, this_round.findings = scores, findings
+            this_round.prompt_log_id = answered.id
+            for issue in issues:
+                why = answered.explained.get(issue.key)
+                if issue.status == "open" and why:
+                    issue.status, issue.note = "explained", why
+            scored.append((this_round.total, number, state_now()))
+
+            # ---- and its fixes, made here
+            before = state_now()
+            fixes = review.apply(spec, findings, pool, unsourced=guard.unsourced)
+            if fixes:
+                if await rebuilt():
+                    this_round.repairs += fixes
+                    # Measured once more, for nothing: a fix that broke
+                    # something measurable is a new issue, not a fix.
+                    after = checks.find(
+                        await asyncio.to_thread(measure, f"round-{number}-fixed"), spec
+                    )
+                    known = {issue.key for issue in issues}
+                    this_round.issues += [issue for issue in after if issue.key not in known]
+                else:
+                    row.html, row.mjml, row.text, kept_spec = before
+                    spec = EmailSpec.model_validate(kept_spec)
+                    fixes = []
+                    for finding in findings:
+                        if finding.status == "fixed":
+                            finding.status, finding.why = "open", "the fix did not build"
+        except (RuntimeError, ValueError, OSError) as exc:
+            this_round.note = f"could not be looked at: {str(exc)[:200]}"
             break
 
-        await make_heroes_readable(settings, session, composition.spec, pool, kit)
-        _finish(composition.spec)
-        _only_what_draws(composition.spec, kit, resolved)
-        built = await block_renderer.render(settings, composition.spec, kit, resolved)
-        if not built.html:
-            this_round.repairs = done
-            this_round.note = "the new design did not compile, so the previous one stands"
+        if this_round.passed or number == review.MAX_ROUNDS:
+            break
+        if not this_round.repairs:
+            this_round.note = "nothing more could be changed: what is open needs a person"
             break
 
-        done.append("designed again from the critique")
-        this_round.repairs = done
-        spec, html = composition.spec, built.html
-        row.mjml, row.text = built.mjml, block_renderer.plain_text(composition.spec, kit)
-        row.design_plan = {
-            **composition.plan.model_dump(by_alias=True),
-            BRIEF_KEY: dataclasses.asdict(composition.brief),
-        }
-        row.inspirations = composition.inspirations
-        row.reason = composition.plan.idea
-
-    if best is not None:
-        _, row.html, row.mjml, row.text, kept = best
-        row.html_bytes = len(row.html.encode())
-        if kept is not None:
-            row.spec = kept
-    elif spec is not None:
-        row.spec = spec.model_dump(mode="json")
-    # Whatever the rounds dropped, repaired or redesigned, the plan beside
-    # the email says what the kept email has in it.
-    if row.spec:
-        row.design_plan = _plan_as_built(row.design_plan, EmailSpec.model_validate(row.spec)) or {}
+    # What is kept: the email as it now stands, unless a second look scored
+    # it lower than the first — then the one the first look saw.
+    if len(scored) == 2 and not rounds[-1].passed and scored[1][0] < scored[0][0]:
+        row.html, row.mjml, row.text, kept_spec = scored[0][2]
+        spec = EmailSpec.model_validate(kept_spec)
+    row.html_bytes = len(row.html.encode())
+    row.spec = spec.model_dump(mode="json")
+    # Whatever was dropped or repaired, the plan beside the email says what
+    # the kept email has in it.
+    row.design_plan = _plan_as_built(row.design_plan, spec) or {}
     session.flush()
 
-    # The claim check ran on the email as it was first built. If looking at
-    # it changed it — a redesign, a repair — that check is about an email
-    # nobody will receive, and the one that will be sent has not been read
-    # at all. Checked again, on what was kept.
-    if row.html != built_as:
+    # The claim check ran on the words as first built. If the look changed
+    # them — a line rewritten, a band removed — that check is about an email
+    # nobody will receive. A change of picture or spacing changes no claim.
+    if row.text != text_as_built:
         from sendox_api.services import validation
 
         checked = await validation.validate(
@@ -1321,7 +1320,9 @@ async def review_render(
         render=str(render_id),
         rounds=len(rounds),
         scored=[one.total for one in rounds],
-        passed=any(one.passed for one in rounds),
+        passed=bool(rounds) and rounds[-1].passed,
+        open=[item for one in rounds[-1:] for item in one.open][:6],
+        repairs=[note for one in rounds for note in one.repairs][:8],
     )
     return rounds
 
@@ -1630,6 +1631,7 @@ async def render_composed(
         settings, tenant_id, composition.spec, kit, pool=pool, resolved=resolved
     )
     legible += _only_what_draws(composition.spec, kit, resolved)
+    legible += await _draw_heroes(settings, tenant_id, composition.spec, kit)
     result = await block_renderer.render(settings, composition.spec, kit, resolved)
     if not result.html:
         raise composer.CannotCompose(
