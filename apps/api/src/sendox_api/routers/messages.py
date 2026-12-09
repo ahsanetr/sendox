@@ -24,10 +24,11 @@ from typing import Any
 
 import httpx
 import structlog
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from sendox_api.clients import claude
 from sendox_api.clients.mjml import MjmlRenderError
@@ -43,11 +44,13 @@ from sendox_api.models import (
     Validation,
 )
 from sendox_api.services import (
+    brand_profile,
     copywriter,
     designer,
     email_layouts,
     generation,
     jobs,
+    offer,
     personalisation,
     prompts,
     validation,
@@ -67,6 +70,17 @@ class WriteIn(BaseModel):
     # When true the work is queued and the caller polls. The default is to wait,
     # because a merchant who pressed a button wants to see the result.
     queue: bool = False
+
+    # The answer to the one question the offer check asks. A brief that
+    # promises a sale and names no figure, against a catalogue with nothing
+    # marked down, leaves the copywriter to invent a number — which is what
+    # blocked nine of eleven emails in the December evaluation.
+    #
+    # `discount` is the merchant stating their own offer, folded into the
+    # brief so the claim checker can cite it. `without_figures` is the other
+    # honest answer: write the sale email, name no number.
+    discount: str | None = Field(default=None, max_length=120)
+    without_figures: bool = False
 
 
 def _require_editor(workspace: Workspace, action: str) -> None:
@@ -131,9 +145,28 @@ async def list_messages(workspace: Workspace, settings: SettingsDep) -> dict[str
         }
 
 
+def _settle_offer(
+    session: Session, tenant_id: uuid.UUID, payload: WriteIn
+) -> tuple[str, offer.Question | None]:
+    """The brief to write from, and the question standing in the way of it.
+
+    Three ways through. An answer becomes part of the brief, which is what
+    makes it quotable — the claim checker treats the merchant's own words as
+    a source. `without_figures` is the merchant declining to name one, and
+    the copywriter is held to that by the checker rather than by hope.
+    """
+    if payload.discount:
+        return offer.with_answer(payload.goal, payload.discount), None
+    if payload.without_figures:
+        return payload.goal, None
+
+    found = brand_profile.resolve_locale(session, tenant_id)
+    return payload.goal, offer.question_for(session, payload.goal, found)
+
+
 @router.post("", status_code=status.HTTP_201_CREATED, summary="Write a new draft")
 async def write_message(
-    payload: WriteIn, workspace: Workspace, settings: SettingsDep
+    payload: WriteIn, workspace: Workspace, settings: SettingsDep, response: Response
 ) -> dict[str, Any]:
     _require_editor(workspace, "writing a message")
 
@@ -143,12 +176,23 @@ async def write_message(
             detail="ANTHROPIC_API_KEY is not set, so nothing can be written yet.",
         )
 
+    # Asked before the work is queued as well as before it is done: a
+    # question that only guards the synchronous path is a question the
+    # queue walks around.
+    with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
+        brief_text, pending = _settle_offer(session, workspace.tenant_id, payload)
+    if pending is not None:
+        # Not an error: the brief is fine and one thing is missing from it.
+        # 201 means a draft exists, so this answers 200 with the question.
+        response.status_code = status.HTTP_200_OK
+        return {"status": "question", "question": pending.as_dict()}
+
     if payload.queue:
         from sendox_api.tasks import write_message as task
 
         task.delay(
             str(workspace.tenant_id),
-            payload.goal,
+            brief_text,
             payload.product_titles,
             str(workspace.user_id),
         )
@@ -161,7 +205,7 @@ async def write_message(
                 session,
                 workspace.tenant_id,
                 Brief(
-                    goal=payload.goal,
+                    goal=brief_text,
                     channel=MessageChannel.EMAIL,
                     product_titles=payload.product_titles,
                 ),

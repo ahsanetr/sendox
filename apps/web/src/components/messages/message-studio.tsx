@@ -45,6 +45,8 @@ import {
   startSendRun,
   validateMessage,
   writeMessage,
+  type OfferAnswer,
+  type OfferQuestion,
 } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
@@ -95,6 +97,11 @@ export function MessageStudio() {
   const [prompt, setPrompt] = useState<PromptRecord | null>(null);
   const [showPrompt, setShowPrompt] = useState(false);
   const [goal, setGoal] = useState("");
+  // The question the API asks before writing a sale email with no figure in
+  // it, and what the merchant typed in answer. Held here rather than in the
+  // brief so the brief stays exactly what they wrote.
+  const [question, setQuestion] = useState<OfferQuestion | null>(null);
+  const [discount, setDiscount] = useState("");
   const [busy, setBusy] = useState(false);
   // Kept after the request finishes: the outcome is the part worth
   // reading, and a panel that vanishes on completion makes a failure look
@@ -251,13 +258,23 @@ export function MessageStudio() {
     }
   }
 
-  async function write() {
+  async function write(answer: OfferAnswer = {}) {
     if (!workspaceId || goal.trim().length < 3) return;
     setBusy(true);
     setError(null);
     setWriteOutcome({ status: "running" });
     try {
-      const draft = await writeMessage(workspaceId, goal.trim());
+      const outcome = await writeMessage(workspaceId, goal.trim(), [], answer);
+      if (outcome.kind === "question") {
+        // Nothing was written and nothing was spent. The brief stays in the
+        // box, because the answer is about to become part of it.
+        setQuestion(outcome.question);
+        setWriteOutcome(null);
+        return;
+      }
+      setQuestion(null);
+      setDiscount("");
+      const draft = outcome.draft;
       setWriteOutcome({
         status: "done",
         summary: `Draft written — ${draft.subject_variants.length} subject lines to choose from.`,
@@ -320,6 +337,38 @@ export function MessageStudio() {
             {busy ? "Writing…" : "Write a draft"}
           </Button>
         </div>
+        {question && (
+          <div className="mt-3 rounded-lg bg-attention-soft px-3 py-3 text-[0.8125rem] text-attention-soft-foreground">
+            <p className="font-medium">{question.ask}</p>
+            <p className="mt-1 opacity-90">{question.why}</p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <input
+                aria-label={question.ask}
+                value={discount}
+                onChange={(event) => setDiscount(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && discount.trim())
+                    void write({ discount: discount.trim() });
+                }}
+                placeholder="25%, or 200 kr off, or 3 for 2"
+                className="h-9 min-w-48 flex-1 rounded-lg border border-input bg-card px-3 text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/25"
+              />
+              <Button
+                onClick={() => void write({ discount: discount.trim() })}
+                disabled={busy || !discount.trim()}
+              >
+                Use this
+              </Button>
+              <Button
+                variant="quiet"
+                onClick={() => void write({ withoutFigures: true })}
+                disabled={busy}
+              >
+                Write without figures
+              </Button>
+            </div>
+          </div>
+        )}
         {writeOutcome ? (
           <AgentProgress stages={WRITING} outcome={writeOutcome} />
         ) : (

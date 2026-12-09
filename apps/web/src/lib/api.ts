@@ -1097,15 +1097,52 @@ export const getMessagePrompt = (workspaceId: string, messageId: string) =>
     `/workspaces/${workspaceId}/messages/${messageId}/prompt`,
   );
 
-export const writeMessage = (
+/** The one thing the API will ask before writing a sale email.
+ *
+ *  A brief that promises money off and names no figure, against a catalogue
+ *  with nothing marked down, leaves the copywriter to invent a number. The
+ *  API answers 200 with this instead of writing, and the merchant either
+ *  states their offer or says to write without one.
+ */
+export type OfferQuestion = {
+  field: string;
+  ask: string;
+  why: string;
+};
+
+export type WriteOutcome =
+  | { kind: "draft"; draft: MessageDetail }
+  | { kind: "question"; question: OfferQuestion };
+
+/** What the merchant answered, if they have been asked. */
+export type OfferAnswer = {
+  discount?: string;
+  withoutFigures?: boolean;
+};
+
+export const writeMessage = async (
   workspaceId: string,
   goal: string,
   productTitles: string[] = [],
-) =>
-  request<MessageDetail>(`/workspaces/${workspaceId}/messages`, {
-    method: "POST",
-    body: JSON.stringify({ goal, product_titles: productTitles }),
-  });
+  answer: OfferAnswer = {},
+): Promise<WriteOutcome> => {
+  const body = await request<MessageDetail & { question?: OfferQuestion }>(
+    `/workspaces/${workspaceId}/messages`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        goal,
+        product_titles: productTitles,
+        discount: answer.discount ?? null,
+        without_figures: answer.withoutFigures ?? false,
+      }),
+    },
+  );
+  // Checked on `question` rather than on `status`, which a draft also has.
+  return body.question
+    ? { kind: "question", question: body.question }
+    : { kind: "draft", draft: body as MessageDetail };
+};
 
 /* ------------------------------------------------------------------- renders
  *
