@@ -342,3 +342,46 @@ def test_a_render_failure_says_what_the_compiler_refused() -> None:
 
     assert found[0]["code"] == "does_not_render"
     assert "mj-hero" in found[0]["detail"]
+
+
+def test_a_nested_list_past_its_ceiling_is_trimmed_not_refused() -> None:
+    """The repairs were written for a section's own keys, and the full batch
+    found the gap one level down: two Bosant emails came back with seven and
+    eight products inside a `grouped_product_grid` group, where four are
+    allowed, and the whole spec was refused over it."""
+    fixed = derive.coerce_sections(
+        {
+            "sections": [
+                {
+                    "block": "grouped_product_grid",
+                    "groups": [
+                        {
+                            "heading": "Bambus",
+                            "products": [{"product_id": f"p{index}"} for index in range(8)],
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+
+    assert len(fixed["sections"][0]["groups"][0]["products"]) == 4
+    assert EmailSpec.model_validate({"title": "t", "sections": fixed["sections"]})
+
+
+def test_a_long_string_inside_a_nested_object_is_trimmed() -> None:
+    """Bioniq's `products[0].meta` ran to 140 characters against a limit of
+    120 — the truncation already existed, and only looked at the top level."""
+    fixed = derive.coerce_sections(
+        {
+            "sections": [
+                {
+                    "block": "product_card_stack",
+                    "products": [{"product_id": "coq10", "meta": "CoQ10 " + "x" * 200}],
+                }
+            ]
+        }
+    )
+
+    assert len(fixed["sections"][0]["products"][0]["meta"]) == 120
+    assert EmailSpec.model_validate({"title": "t", "sections": fixed["sections"]})

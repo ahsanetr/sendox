@@ -210,6 +210,57 @@ DOMAIN_WORDS = {
 }
 
 
+def _mend(value: Any, info: Any) -> Any:
+    """Apply the same repairs inside lists and nested objects.
+
+    The repairs were written for a section's own keys and the full batch found
+    the gap one level down: `grouped_product_grid.groups[0].products` with
+    eight items where four are allowed, and a `meta` of 140 characters inside
+    a `ProductRef`. Same two rules — trim a list to its ceiling, trim a string
+    to its limit — applied wherever they belong rather than only at the top.
+    """
+    import typing
+
+    from pydantic import BaseModel
+
+    annotation = info.annotation if hasattr(info, "annotation") else info
+    origin = typing.get_origin(annotation)
+    args = typing.get_args(annotation)
+
+    if isinstance(value, list) and origin in (list, set, tuple):
+        ceiling = _max_length(info)
+        inner = args[0] if args else None
+        items = [
+            _mend_model(item, inner)
+            if isinstance(item, dict) and isinstance(inner, type) and issubclass(inner, BaseModel)
+            else item
+            for item in value
+        ]
+        return items[:ceiling] if ceiling is not None else items
+
+    if isinstance(value, dict):
+        real = [arg for arg in args if arg is not type(None)] or [annotation]
+        nested = real[0]
+        if isinstance(nested, type) and issubclass(nested, BaseModel):
+            return _mend_model(value, nested)
+    return value
+
+
+def _mend_model(value: dict[str, Any], model: Any) -> dict[str, Any]:
+    """One nested object, with its own strings and lists brought into range."""
+    out: dict[str, Any] = {}
+    for named, item in value.items():
+        info = model.model_fields.get(named)
+        if info is None:
+            continue
+        if isinstance(item, str):
+            longest = _max_length(info)
+            out[named] = item[:longest] if longest is not None and len(item) > longest else item
+            continue
+        out[named] = _mend(item, info)
+    return out
+
+
 def _max_length(info: Any) -> int | None:
     """The `max_length` a field declares, if it declares one."""
     for item in getattr(info, "metadata", ()) or ():
@@ -383,7 +434,7 @@ def coerce_sections(spec: dict[str, Any]) -> dict[str, Any]:
                             for named_field, field_info in nested.model_fields.items()
                             if field_info.is_required()
                         } | {labels[0]: value}
-            out[named] = value
+            out[named] = _mend(value, info)
         mended.append(out)
 
     # An email longer than the spec allows is trimmed rather than refused. A
