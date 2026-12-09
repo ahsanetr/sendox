@@ -41,6 +41,10 @@ BLANK_SPREAD = 6
 # Blocks that are the email: never removed by a repair.
 KEPT_ALWAYS = ("logo_header", "footer", "hero_overlay", "hero_text")
 DENSER = {"airy": "regular", "regular": "compact"}
+# Defects no explanation makes acceptable: a reader sees a broken email.
+# The look may argue for a soft picture or a long email; it may not argue
+# for a missing one.
+NEVER_EXPLAINED = ("image_broken", "image_blank", "overflow")
 
 
 @dataclass

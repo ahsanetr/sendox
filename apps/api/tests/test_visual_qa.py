@@ -253,6 +253,8 @@ def test_nothing_passes_with_anything_open() -> None:
     assert not one.passed
     one.findings[0].status = "fixed"
     assert one.passed
+    # A picture that did not load is not something a look can argue away.
+    assert "image_broken" in checks.NEVER_EXPLAINED and "overflow" in checks.NEVER_EXPLAINED
     # And both layers are stored in the one shape a review keeps.
     assert [row["status"] for row in one.stored_findings()] == ["explained", "fixed"]
 

@@ -1255,7 +1255,7 @@ async def review_render(
             this_round.prompt_log_id = answered.id
             for issue in issues:
                 why = answered.explained.get(issue.key)
-                if issue.status == "open" and why:
+                if issue.status == "open" and why and issue.code not in checks.NEVER_EXPLAINED:
                     issue.status, issue.note = "explained", why
             scored.append((this_round.total, number, state_now()))
 
