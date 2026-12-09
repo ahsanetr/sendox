@@ -1,1 +1,4 @@
 var/
+
+# Celery beat writes its schedule here while it runs. State, not source.
+celerybeat-schedule*
