@@ -145,7 +145,11 @@ RUBRIC: dict[str, str] = {
 # What a round has to reach to stop. Eight criteria, so sixteen is perfect;
 # fourteen with nothing scoring zero is "a person would send this".
 PASS_TOTAL = 14
-MAX_ROUNDS = 3
+# Two looks, so one redesign. Three was the first number and the evaluation
+# did not bear it out: a third round cost a further minute and a half of
+# design time and was the round kept in a small minority of emails, while
+# the merchant's draft changed under them twice.
+MAX_ROUNDS = 2
 
 # Repairs this code can make without asking a model. Anything else is a note
 # for the next composition round.

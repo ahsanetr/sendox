@@ -65,12 +65,11 @@ def render_message(
     with tenant_session(settings, tenant) as session:
         jobs.claimed(session, job, self.request.id or "")
 
-    async def run() -> dict[str, Any]:
+    async def build() -> dict[str, Any]:
         with tenant_session(settings, tenant) as session:
             message = session.get(Message, _uuid.UUID(message_id))
             if message is None:
                 raise RuntimeError("the draft disappeared before it could be built")
-            asked_by = _uuid.UUID(requested_by) if requested_by else None
             row = await designer.render(
                 settings,
                 session,
@@ -79,38 +78,6 @@ def render_message(
                 layout_id=layout_id,
                 requested_by=asked_by,
             )
-
-            # Every build is validated. It used to be a button somebody had
-            # to press, and nobody did: not one render in the system had a
-            # validation beside it, so every email a merchant looked at was
-            # unchecked unless they thought to ask.
-            #
-            # Bounded, because an unbounded step inside a job is a job that
-            # can never finish: the first production build to run this sat in
-            # `running` for five hours, blocked inside the voice check on a
-            # vector store that had no timeout and was busy indexing another
-            # workspace. A build that finishes unvalidated and says so is
-            # worth more than one that never finishes at all.
-            verdict = "not run"
-            blockers = 0
-            try:
-                checked = await asyncio.wait_for(
-                    validation.validate(settings, session, tenant, message, requested_by=asked_by),
-                    timeout=VALIDATION_SECONDS,
-                )
-                row.validation_id = checked.id
-                session.flush()
-                verdict = checked.verdict.value
-                blockers = sum(1 for f in checked.findings if f.get("severity") == "blocker")
-            except TimeoutError:
-                log.warning(
-                    "render_message.validation_timed_out",
-                    tenant=tenant_id,
-                    message=message_id,
-                    seconds=VALIDATION_SECONDS,
-                )
-                verdict = "timed out"
-
             return {
                 "render_id": str(row.id),
                 "message_id": message_id,
@@ -119,20 +86,64 @@ def render_message(
                 "html_bytes": row.html_bytes,
                 "sections": len((row.design_plan or {}).get("sections", [])),
                 "warnings": len(row.warnings),
-                "verdict": verdict,
-                "blockers": blockers,
+                # The checks follow, on the same task. The email is shown
+                # the moment it exists rather than a minute later.
+                "verdict": "checking",
+                "blockers": 0,
             }
 
+    async def check(render_id: str) -> None:
+        """Every build is validated. It used to be a button somebody had to
+        press, and nobody did: not one render in the system had a validation
+        beside it, so every email a merchant looked at was unchecked unless
+        they thought to ask.
+
+        Bounded, because an unbounded step inside a job is a job that can
+        never finish: the first production build to run this sat in `running`
+        for five hours, blocked inside the voice check on a vector store that
+        had no timeout and was busy indexing another workspace.
+        """
+        from sendox_api.models import EmailRender
+
+        with tenant_session(settings, tenant) as session:
+            message = session.get(Message, _uuid.UUID(message_id))
+            row = session.get(EmailRender, _uuid.UUID(render_id))
+            if message is None or row is None:
+                return
+            try:
+                checked = await asyncio.wait_for(
+                    validation.validate(settings, session, tenant, message, requested_by=asked_by),
+                    timeout=VALIDATION_SECONDS,
+                )
+                row.validation_id = checked.id
+                session.flush()
+            except TimeoutError:
+                log.warning(
+                    "render_message.validation_timed_out",
+                    tenant=tenant_id,
+                    message=message_id,
+                    seconds=VALIDATION_SECONDS,
+                )
+
+    asked_by = _uuid.UUID(requested_by) if requested_by else None
     try:
-        result = asyncio.run(run())
+        result = asyncio.run(build())
     except Exception as exc:
         with tenant_session(settings, tenant) as session:
             jobs.failed(session, job, _readable(exc))
         log.error("render_message.failed", tenant=tenant_id, error=str(exc)[:300])
         raise self.retry(exc=exc, countdown=30) from exc
 
+    # Finished here: the merchant is waiting on the email, not on the checks.
+    # The build used to hold the job open through validation, so a draft that
+    # existed after two and a half minutes was shown after three and a half.
     with tenant_session(settings, tenant) as session:
         jobs.finished(session, job, result)
+
+    try:
+        asyncio.run(check(result["render_id"]))
+    except Exception as exc:  # noqa: BLE001 - the email exists; a failed check must not unbuild it
+        log.error("render_message.validation_failed", tenant=tenant_id, error=str(exc)[:300])
     return {"status": "ok", **result}
 
 

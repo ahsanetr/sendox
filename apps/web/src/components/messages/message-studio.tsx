@@ -15,7 +15,7 @@ import {
   Sparkles,
   Square,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, useRef } from "react";
 
 import {
   type EmailLayoutInfo,
@@ -121,12 +121,16 @@ export function MessageStudio() {
   const [validation, setValidation] = useState<ValidationDetail | null>(null);
   const [review, setReview] = useState<DesignReview | null>(null);
   const [checking, setChecking] = useState(false);
+  // The draft whose background work is being followed, if any.
+  const following = useRef<string | null>(null);
   const [run, setRun] = useState<SendRunDetail | null>(null);
   const [engagement, setEngagement] = useState<EngagementDetail | null>(null);
   const [sending, setSending] = useState(false);
 
   async function open(messageId: string) {
     if (!workspaceId) return;
+    // Whatever was being followed belongs to the draft being left.
+    following.current = null;
     setShowPrompt(false);
     setPrompt(null);
     setSubjectIndex(0);
@@ -225,6 +229,52 @@ export function MessageStudio() {
     }
   }
 
+  /** Keep a freshly built email current while the work behind it finishes.
+   *
+   *  A build is shown the moment it exists. After that the claim checks land
+   *  (about a minute), and the design review may look at the email and
+   *  improve it (a few minutes) — the same draft, updated in place. Without
+   *  this the merchant would be looking at the first version until they
+   *  reloaded the page.
+   *
+   *  Stops when the checks are in and two looks in a row find nothing new,
+   *  when another draft is opened, or after eight minutes.
+   */
+  async function follow(messageId: string) {
+    if (!workspaceId) return;
+    following.current = messageId;
+    let seen = "";
+    let quiet = 0;
+    for (let tick = 0; tick < 48 && following.current === messageId; tick += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10_000));
+      if (following.current !== messageId) return;
+      try {
+        const [built, checked, looked] = await Promise.all([
+          getRender(workspaceId, messageId),
+          getValidation(workspaceId, messageId),
+          getReview(workspaceId, messageId),
+        ]);
+        if (following.current !== messageId) return;
+        setRender(built.render);
+        setValidation(checked.validation);
+        setReview(looked);
+        const now = [
+          built.render?.html_bytes,
+          built.render?.validation_id,
+          checked.validation?.id,
+          looked?.rounds.length,
+        ].join("|");
+        quiet = now === seen ? quiet + 1 : 0;
+        seen = now;
+        const checkedThisBuild =
+          !!checked.validation && built.render?.validation_id === checked.validation.id;
+        if (checkedThisBuild && (looked?.rounds.length ?? 0) > 0 && quiet >= 6) return;
+      } catch {
+        // A dropped poll is not worth an error on screen; the next one tries again.
+      }
+    }
+  }
+
   /** Build the email. `layout` set means the merchant overrode the agent. */
   async function build(layout?: string) {
     if (!workspaceId || !selected) return;
@@ -262,6 +312,9 @@ export function MessageStudio() {
       });
       setRender(built);
       setTab("email");
+      // The email is on screen now; the checks and the design review are
+      // still running behind it and will change what is shown.
+      void follow(selected.id);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       setBuildOutcome({ status: "failed", error: message });

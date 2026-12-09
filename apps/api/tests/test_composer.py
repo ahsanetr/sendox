@@ -10,7 +10,6 @@ the model gets better.
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
 
 from sendox_api.design import composer
 from sendox_api.design import plan as plan_module
@@ -318,9 +317,9 @@ def test_an_invented_block_is_refused_by_name() -> None:
         composer.to_spec(design, {}, kit(), product_ids={})
 
 
-def test_a_block_missing_a_required_field_fails_loudly() -> None:
-    """Better a rejected plan the model can correct than a sent email with
-    an empty band in it."""
+def test_a_design_with_too_little_left_to_build_still_fails_loudly() -> None:
+    """Better a rejected plan the model can correct than a sent email that is
+    a logo and a footer."""
     design = DesignPlan(
         idea="idea",
         sections=[  # type: ignore[arg-type]
@@ -329,8 +328,81 @@ def test_a_block_missing_a_required_field_fails_loudly() -> None:
             {"block": "logo_header", "purpose": "mark"},
         ],
     )
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError, match="too little of the design could be built"):
         composer.to_spec(design, {}, kit(), product_ids={})
+
+
+def _a_real_design(*extra: dict[str, object]) -> DesignPlan:
+    return DesignPlan(
+        idea="idea",
+        sections=[  # type: ignore[arg-type]
+            {"block": "logo_header", "purpose": "mark"},
+            {
+                "block": "section_intro",
+                "purpose": "open",
+                "copy": [{"name": "heading", "intent": "x"}],
+            },
+            {
+                "block": "closing_cta",
+                "purpose": "ask",
+                "copy": [{"name": "heading", "intent": "x"}],
+            },
+            *extra,
+            {"block": "footer", "purpose": "legal"},
+        ],
+    )
+
+
+WORDS = {"s2.heading": "The autumn colours", "s3.heading": "See the range"}
+
+
+def test_one_band_that_cannot_be_built_is_left_out_not_redesigned() -> None:
+    """It used to cost a whole second design — in half of all emails."""
+    design = _a_real_design({"block": "grouped_product_grid", "purpose": "the range"})
+    spec = composer.to_spec(design, WORDS, kit(), product_ids={})
+
+    assert [s.block for s in spec.sections] == [
+        "logo_header",
+        "section_intro",
+        "closing_cta",
+        "footer",
+    ]
+
+
+def test_a_near_miss_is_mended_rather_than_left_out() -> None:
+    """A choice outside its list is the importer's commonest repair, and this one's."""
+    design = _a_real_design(
+        {
+            "block": "numbered_steps",
+            "purpose": "how",
+            "props": {"style": "centered", "steps": ["Pick", "Pay", "Sleep"]},
+        }
+    )
+    spec = composer.to_spec(design, WORDS, kit(), product_ids={})
+    steps = next(s for s in spec.sections if s.block == "numbered_steps")
+    assert steps.steps == ["Pick", "Pay", "Sleep"]  # type: ignore[union-attr]
+
+
+def test_a_hero_whose_photograph_the_brand_does_not_have_keeps_its_words() -> None:
+    design = _a_real_design(
+        {
+            "block": "hero_overlay",
+            "purpose": "announce",
+            "image": {"source": "a photograph nobody has"},
+            "props": {"align": "bottom"},
+            "copy": [{"name": "headline", "intent": "x"}, {"name": "button", "intent": "y"}],
+        }
+    )
+    spec = composer.to_spec(
+        design,
+        {**WORDS, "s4.headline": "Two colours", "s4.button": "Find yours"},
+        kit(),
+        product_ids={},
+        images={"A real one": "https://cdn.test/a.jpg"},
+    )
+    hero = next(s for s in spec.sections if s.block == "hero_text")
+    assert hero.headline == "Two colours"  # type: ignore[union-attr]
+    assert hero.button.label == "Find yours"  # type: ignore[union-attr]
 
 
 # ------------------------------------------------- what the model is shown

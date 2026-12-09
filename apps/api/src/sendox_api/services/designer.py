@@ -34,6 +34,7 @@ version a screen reader and a spam filter both want (FE-6).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import tempfile
 import uuid
@@ -1232,6 +1233,7 @@ async def review_render(
                 requested_by=requested_by,
                 title=(message.subject_variants[0] if message.subject_variants else ""),
                 preview=message.preheader,
+                brief=_stored_brief(row),
             )
         except (composer.CannotCompose, generation.GenerationUnavailable) as exc:
             this_round.repairs = done
@@ -1250,7 +1252,10 @@ async def review_render(
         this_round.repairs = done
         spec, html = composition.spec, built.html
         row.mjml, row.text = built.mjml, block_renderer.plain_text(composition.spec, kit)
-        row.design_plan = composition.plan.model_dump(by_alias=True)
+        row.design_plan = {
+            **composition.plan.model_dump(by_alias=True),
+            BRIEF_KEY: dataclasses.asdict(composition.brief),
+        }
         row.inspirations = composition.inspirations
         row.reason = composition.plan.idea
 
@@ -1358,6 +1363,20 @@ def _finish(spec: Any) -> list[str]:
         if removed
         else []
     )
+
+
+BRIEF_KEY = "brief"
+
+
+def _stored_brief(row: EmailRender) -> Any:
+    """The brief this render was designed from, if it was kept."""
+    from sendox_api.design import composer
+
+    kept = (row.design_plan or {}).get(BRIEF_KEY)
+    if not isinstance(kept, dict) or not str(kept.get("goal") or "").strip():
+        return None
+    known = {f.name for f in dataclasses.fields(composer.Brief)}
+    return composer.Brief(**{key: value for key, value in kept.items() if key in known})
 
 
 def _destinations(context: Any, kit: Any) -> dict[str, str]:
@@ -1477,7 +1496,12 @@ async def render_composed(
             if title in titles
         ],
         warnings=_composed_warnings(result, text) + legible,
-        design_plan=composition.plan.model_dump(by_alias=True),
+        # The brief is kept beside the plan it produced, so a redesign after
+        # the review starts from it instead of reading the request again.
+        design_plan={
+            **composition.plan.model_dump(by_alias=True),
+            BRIEF_KEY: dataclasses.asdict(composition.brief),
+        },
         spec=composition.spec.model_dump(mode="json"),
         inspirations=composition.inspirations,
         rendered_by=requested_by,

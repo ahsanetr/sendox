@@ -827,6 +827,30 @@ def _scrubbed(
     return out, list(dict.fromkeys(removed))
 
 
+# Bands that frame an email without being what it says.
+FURNITURE = ("logo_header", "footer", "announcement_bar", "fine_print", "usp_row", "icon_usp_row")
+MIN_SECTIONS_AFTER_REPAIR = 4
+
+
+def _validated(model: Any, props: dict[str, Any]) -> Any:
+    """The section, mended first if it does not validate as it stands.
+
+    The importer's repairs — a string too long for its field, a list over its
+    ceiling, a choice outside its list — are the same near-misses a designing
+    model makes, so they are applied here too rather than paid for with a
+    redesign.
+    """
+    try:
+        return model.model_validate(props)
+    except ValidationError:
+        from sendox_api.services import library_derive
+
+        mended = library_derive.coerce_sections({"sections": [props]})["sections"]
+        if not mended:
+            raise
+        return model.model_validate(mended[0])
+
+
 def _product_capacity(field: Any) -> int | None:
     """How many products a field holds, or None if it is not a product field."""
     from sendox_api.design.spec import ProductRef
@@ -866,8 +890,7 @@ def to_spec(
     """
     from sendox_api.design import spec as spec_module
 
-    sections: list[Section] = []
-    for index, planned in enumerate(design_plan.sections, start=1):
+    def build(index: int, planned: Any) -> Section:
         model = spec_module.BY_BLOCK.get(planned.block)
         if model is None:
             raise ValueError(
@@ -905,6 +928,16 @@ def to_spec(
             found = _resolve_image(planned.image.source, images or {})
             if found:
                 props["image_url"] = found
+            elif planned.block == "hero_overlay":
+                # The words are worth keeping; only the photograph is
+                # missing. They go on a band of the brand's colour instead.
+                model = spec_module.BY_BLOCK["hero_text"]
+                props = {
+                    key: value
+                    for key, value in props.items()
+                    if key in ("eyebrow", "headline", "body", "button")
+                }
+                props["block"] = "hero_text"
             elif fields["image_url"].is_required():
                 # Named, required, and not a picture the brand has. Said
                 # plainly, because "image_url: field required" would send the
@@ -954,7 +987,27 @@ def to_spec(
         # `BY_BLOCK` is built from the union itself, so whatever comes back
         # is a member of it — but it is typed as its base class, and casting
         # here is honest about where the knowledge lives.
-        sections.append(cast(Section, model.model_validate(props)))
+        return cast(Section, _validated(model, props))
+
+    sections: list[Section] = []
+    left_out: list[str] = []
+    for index, planned in enumerate(design_plan.sections, start=1):
+        try:
+            sections.append(build(index, planned))
+        except (ValueError, ValidationError) as exc:
+            # One band that cannot be built is one band, not the email. It
+            # used to send the whole design back to be drawn again — another
+            # minute and a half of model time, in half of all emails, to fix
+            # what was usually a missing list or a picture nobody has.
+            left_out.append(f"s{index} ({planned.block}): {str(exc)[:160]}")
+
+    if left_out:
+        log.info("composer.sections_left_out", left_out=left_out, kept=len(sections))
+    # Unless what is left is not an email: then it is designed again, and
+    # told why, exactly as before.
+    substance = [s_ for s_ in sections if s_.block not in FURNITURE]
+    if left_out and (len(sections) < MIN_SECTIONS_AFTER_REPAIR or len(substance) < 2):
+        raise ValueError("too little of the design could be built — " + "; ".join(left_out[:4]))
 
     return EmailSpec(title=title or design_plan.idea[:200], preview=preview, sections=sections)
 
@@ -1026,23 +1079,30 @@ async def compose(
     requested_by: uuid.UUID | None = None,
     title: str = "",
     preview: str = "",
+    brief: Brief | None = None,
 ) -> Composition:
     """The whole pipeline, A through E.
+
+    `brief` is the reading of the request from an earlier pass, when there
+    was one. A redesign after the visual review is the same email asked for
+    by the same sentence; reading the request again cost eleven seconds a
+    round to arrive at the same brief.
 
     `title` and `preview` are the subject and preheader the copywriter has
     already chosen, when there are any. The spec needs both, and deriving
     them from the brief instead would mean the draft a merchant approved and
     the email that renders from it disagree about their own subject line.
     """
-    brief, _ = await analyse(
-        settings,
-        session,
-        tenant_id,
-        request,
-        brand_context=brand_context,
-        product_context=product_context,
-        requested_by=requested_by,
-    )
+    if brief is None:
+        brief, _ = await analyse(
+            settings,
+            session,
+            tenant_id,
+            request,
+            brand_context=brand_context,
+            product_context=product_context,
+            requested_by=requested_by,
+        )
 
     # The designer sees the catalogue *and* what photography exists; the
     # writer sees only the catalogue, because a list of picture names is
