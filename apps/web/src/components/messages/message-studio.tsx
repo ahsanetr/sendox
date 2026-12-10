@@ -138,6 +138,10 @@ export function MessageStudio() {
     setValidation(null);
     setReview(null);
     setEngagement(null);
+    setRun(null);
+    // The progress box is about the draft that was built, not this one.
+    setBuildOutcome(null);
+    setWriteOutcome(null);
     setTab("copy");
     setSelected(await getMessage(workspaceId, messageId));
     // Separately, and after: a draft that has never been rendered or checked
@@ -245,6 +249,7 @@ export function MessageStudio() {
     following.current = messageId;
     let seen = "";
     let quiet = 0;
+    let named = false;
     for (let tick = 0; tick < 48 && following.current === messageId; tick += 1) {
       await new Promise((resolve) => setTimeout(resolve, 10_000));
       if (following.current !== messageId) return;
@@ -258,6 +263,17 @@ export function MessageStudio() {
         setRender(built.render);
         setValidation(checked.validation);
         setReview(looked);
+        if (!named && built.render) {
+          // The subject lines are written by the build. A draft opened
+          // before it finished is still showing none.
+          const current = await getMessage(workspaceId, messageId);
+          if (following.current !== messageId) return;
+          if (current.subject_variants.length > 0) {
+            named = true;
+            setSelected(current);
+            refresh();
+          }
+        }
         const now = [
           built.render?.html_bytes,
           built.render?.validation_id,
@@ -283,6 +299,10 @@ export function MessageStudio() {
     setRendering(true);
     setError(null);
     setBuildOutcome({ status: "running" });
+    // A new build replaces the last one's review and checks; showing them
+    // beside an email that is being rebuilt says they are about it.
+    setReview(null);
+    setValidation(null);
     try {
       // Through the job, not the synchronous render. The composer takes two
       // to seven minutes, and Railway's proxy cuts a request held open that
@@ -315,6 +335,8 @@ export function MessageStudio() {
       setRender(built);
       // The build wrote the subject lines and preheader too.
       setSelected(await getMessage(workspaceId, target.id));
+      // The list names a draft by its subject, which exists only now.
+      refresh();
       setTab("email");
       // The email is on screen now; the checks and the design review are
       // still running behind it and will change what is shown.
@@ -352,10 +374,16 @@ export function MessageStudio() {
           ? `Draft written — ${draft.subject_variants.length} subject lines to choose from.`
           : "Brief saved. The subject lines and the email are being written together.",
       });
+      // Everything on screen belongs to the draft being left: its email, its
+      // checks, its design review, its build's progress.
+      following.current = null;
       setSelected(draft);
       setSubjectIndex(0);
       setRender(null);
       setValidation(null);
+      setReview(null);
+      setEngagement(null);
+      setBuildOutcome(null);
       setRun(null);
       setTab(written ? "copy" : "email");
       setGoal("");

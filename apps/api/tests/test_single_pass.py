@@ -161,7 +161,11 @@ class _Guard:
         return ("", ["64%"]) if "64" in text else (text, [])
 
 
-def _compose(monkeypatch: pytest.MonkeyPatch, replies: list[dict[str, Any]]) -> Any:
+def _compose(
+    monkeypatch: pytest.MonkeyPatch,
+    replies: list[dict[str, Any]],
+    request: str = "30% off all putetrekk this weekend",
+) -> Any:
     asked: list[str] = []
 
     async def fake_run(*_: Any, agent: str, assembled: Any, **__: Any) -> tuple[Any, str]:
@@ -181,7 +185,7 @@ def _compose(monkeypatch: pytest.MonkeyPatch, replies: list[dict[str, Any]]) -> 
             Settings(env="test", log_level="WARNING"),
             None,  # type: ignore[arg-type]
             uuid.uuid4(),
-            "30% off all putetrekk this weekend",
+            request,
             KIT,
             library_rows=[],
             product_ids={},
@@ -390,3 +394,50 @@ def test_an_email_that_opens_without_a_hook_is_asked_for_one_once(
     result, asked = _compose(monkeypatch, [headless, headless])
     assert asked.count(composer.AGENT) == 2
     assert not story.opens_with_a_hook(result.spec)
+
+
+# --------------------------------------------- calm emails, and real voices
+
+
+def test_an_email_that_is_not_about_an_offer_carries_no_badge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert composer.about_an_offer("30% off all putetrekk this weekend")
+    assert composer.about_an_offer("an email for the sale on duvet covers")
+    assert not composer.about_an_offer("Newsletter: help readers pick the right colour")
+    assert not composer.about_an_offer("a newsletter about bedding, with no offer and no discount")
+
+    plan = _plan("Sertifisert etter OEKO-TEX Standard 100")
+    plan["sections"][1]["props"] = {"badge": "Nedsatt"}
+    told: list[str] = []
+    real = composer.create
+
+    async def spy(*args: Any, **kwargs: Any) -> Any:
+        told.append(args[3])
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(composer, "create", spy)
+    asked_for = "Newsletter: help readers pick the right colour"
+    result, _ = _compose(monkeypatch, [plan], request=asked_for)
+    assert "not about an offer" in told[0]
+    assert all(not getattr(section, "badge", "") for section in result.spec.sections)
+
+
+def test_a_quotation_nobody_said_is_asked_about_then_stops_being_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    quoting = _plan("Sertifisert etter OEKO-TEX Standard 100")
+    quoting["sections"][1]["copy"]["body"] = "\u201cJeg visste ikke hvor mykt det kunne bli\u201d"
+    honest = _plan("Sertifisert etter OEKO-TEX Standard 100")
+    result, asked = _compose(monkeypatch, [quoting, honest])
+    assert asked.count(composer.AGENT) == 2
+    assert story.invented_quotes(result.spec, "") == []
+    # Still quoting on the second go: the marks come off and the line stays.
+    result, asked = _compose(monkeypatch, [quoting, quoting])
+    hero = result.spec.sections[1]
+    assert hero.body == "Jeg visste ikke hvor mykt det kunne bli"  # type: ignore[union-attr]
+    # Words the brand's own material contains are a quotation it may use.
+    spec = _spec("Sertifisert")
+    spec.sections[1].body = "\u201cThe best sleep I have had\u201d, Kari"  # type: ignore[union-attr]
+    assert story.invented_quotes(spec, "Reviews: The best sleep I have had. Kari, Oslo") == []
+    assert story.invented_quotes(spec, "nothing of the kind") == ["The best sleep I have had"]

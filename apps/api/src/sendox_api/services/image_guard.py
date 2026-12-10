@@ -447,6 +447,68 @@ def _ours(url: str, preparer: Preparer) -> bool:
     )
 
 
+# How little a half of a picture may vary, in 255ths, and still be called
+# empty: one flat colour, as a designer leaves for a headline. Tight on
+# purpose — a sky or a wall has a gradient in it and is part of a photograph.
+PLAIN_SPREAD = 8
+# And how much the other half has to vary for the picture to have a subject.
+SUBJECT_SPREAD = 40
+
+OPPOSITE = {"left": "right", "right": "left", "top": "bottom", "bottom": "top"}
+
+
+def plain_side(image: Any) -> str:
+    """Which half of this picture is empty, if one is: left, right, top or bottom.
+
+    A website banner is drawn with half of it left blank for a headline —
+    black on the left, the product on the right. Shown on its own in an
+    email that is a picture of half a product beside a black rectangle. A
+    picture like that is a background for words, or it is cropped to what
+    is in it; it is never set down as it is.
+    """
+    size = 48
+    small = image.convert("L").resize((size, size))
+    pixels = list(small.getdata())
+    half = size // 2
+
+    def spread(keep: Callable[[int, int], bool]) -> int:
+        values = sorted(
+            pixels[row * size + col] for row in range(size) for col in range(size) if keep(row, col)
+        )
+        edge = max(len(values) // 20, 1)
+        return int(values[-edge] - values[edge - 1])
+
+    halves: dict[str, Callable[[int, int], bool]] = {
+        "left": lambda row, col: col < half,
+        "right": lambda row, col: col >= half,
+        "top": lambda row, col: row < half,
+        "bottom": lambda row, col: row >= half,
+    }
+    for side, keep in halves.items():
+        if spread(keep) <= PLAIN_SPREAD and spread(halves[OPPOSITE[side]]) >= SUBJECT_SPREAD:
+            return side
+    return ""
+
+
+def subject_of(picture: Opened, plain: str) -> Opened:
+    """The half of the picture that has something in it."""
+    width, height = picture.image.size
+    box = {
+        "left": (width // 2, 0, width, height),
+        "right": (0, 0, width // 2, height),
+        "top": (0, height // 2, width, height),
+        "bottom": (0, 0, width, height // 2),
+    }[plain]
+    kept = picture.image.crop(box)
+    return Opened(
+        image=kept,
+        width=kept.size[0],
+        height=kept.size[1],
+        transparent=picture.transparent,
+        sha=f"{picture.sha}-{plain}",
+    )
+
+
 def twin_of(mark: str, shown: Iterable[str]) -> bool:
     """Whether a picture with this hash is one already in the email, near enough.
 
@@ -485,12 +547,17 @@ async def _band_picture(
     *,
     ratio: float | None = None,
     shown: list[str] | None = None,
+    words_on: list[str] | None = None,
 ) -> tuple[str, str]:
     """(the address to show, why not) for one full-width photograph.
 
     `shown` is the hashes of the photographs already in this email. One that
     is nearly the same picture again is refused like one that did not load,
     and what is shown is added to it.
+
+    A picture with an empty half is cropped to the half with something in
+    it. `words_on` is given by a hero, which can use an empty top or bottom
+    instead: the side is appended to it and the picture is kept whole.
     """
     if _ours(url, preparer):
         return url, ""
@@ -504,6 +571,13 @@ async def _band_picture(
         if twin_of(mark, shown):
             return "", "it is nearly the same photograph as one already in the email"
         shown.append(mark)
+    empty = plain_side(picture.image)
+    if empty in ("top", "bottom") and words_on is not None:
+        words_on.append(empty)
+    elif empty:
+        if preparer.unservable or picture.width // 2 < MIN_BAND // 2:
+            return "", f"its {empty} half is empty, and it cannot be shown on its own"
+        picture = subject_of(picture, empty)
     if preparer.unservable:
         return url, ""
     panel = preparer.kit.colors.tile
@@ -574,7 +648,12 @@ async def prepare(
         # ---- one photograph
         first = str(getattr(section, "image_url", "") or "")
         if section.block in PICTURE_BLOCKS and first:
-            shown, why = await _band_picture(preparer, first, shown=marks)
+            # A hero sets its words on an empty top or bottom, where the
+            # picture left room for them.
+            room: list[str] | None = [] if section.block == "hero_overlay" else None
+            shown, why = await _band_picture(preparer, first, shown=marks, words_on=room)
+            if shown and room:
+                section.align = room[0]
             if not shown:
                 for other in _other_picture(pool, used, first):
                     shown, _ = await _band_picture(preparer, other, shown=marks)

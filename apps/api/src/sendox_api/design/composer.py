@@ -61,6 +61,7 @@ from sendox_api.services import (
     assets,
     figure_guard,
     generation,
+    offer,
     prompt_assembly,
     prompts,
     retrieval,
@@ -671,6 +672,24 @@ def brief_block(
     return "\n".join(lines)
 
 
+def about_an_offer(request: str) -> bool:
+    """Whether the merchant asked for an email about money off.
+
+    Read from their own sentence and nothing else. Not from the catalogue —
+    a shop with markdowns in it can still want a calm newsletter — and not
+    from our reading of the brief, which is a summary and can add a sale the
+    merchant never mentioned.
+    """
+    return bool(figure_guard.stated_percents(request)) or offer.mentions_a_sale(request)
+
+
+# Said to the creative pass when the brief is not about an offer.
+CALM = (
+    "This email is not about an offer. The merchant asked for no sale, so it has no "
+    'offer badge, no "reduced" or "on sale" wording, and no urgency. Products show '
+    "what they cost today and nothing else, even where the catalogue marks one down."
+)
+
 SUBJECT_MAX = 5
 PREHEADER_MAX_CHARS = 140
 
@@ -882,9 +901,11 @@ def _scrubbed(
 
 
 # Product blocks that hold a few, and the number from which a set of
-# products is a grid whatever block the design reached for.
+# products is a grid whatever block the design reached for. Three, because
+# three in any of these was three full-width cards on a phone: a grid keeps
+# them two and one, on a phone and at full width alike.
 ROWS_OF_PRODUCTS = ("product_card_stack", "product_grid_2", "product_grid_3")
-GRID_FROM = 4
+GRID_FROM = 3
 
 # Bands that frame an email without being what it says.
 FURNITURE = ("logo_header", "footer", "announcement_bar", "fine_print", "usp_row", "icon_usp_row")
@@ -1246,6 +1267,11 @@ async def compose(
     rejected: list[str] = []
     guard = figure_guard.Guard(session, tenant_id, request)
     told = brief_block(brief, request, guard, title=title, preview=preview)
+    # Whether this email is about money off at all. A newsletter is not, and
+    # a catalogue with markdowns in it does not make it one.
+    calm = not about_an_offer(request)
+    if calm:
+        told += "\n\n" + CALM
     figures_refused = figures_removed = 0
     # A critic looked at the last attempt and said what was wrong with it.
     # It enters the same channel as a rejected plan, because it is the same
@@ -1257,7 +1283,7 @@ async def compose(
     # An email that assembled but repeats itself is kept while it is written
     # again: the second go is not guaranteed to assemble at all.
     kept: tuple[DesignPlan, EmailSpec] | None = None
-    asked_about_figures = asked_about_story = False
+    asked_about_figures = asked_about_story = asked_about_quotes = False
     attempts = 0
 
     for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -1380,6 +1406,22 @@ async def compose(
             spec.sections = [s for i, s in enumerate(spec.sections) if i not in gone]
             design_plan.sections = [s for i, s in enumerate(design_plan.sections) if i not in gone]
             again = story.repeats(spec)
+        if calm:
+            for section in spec.sections:
+                if getattr(section, "badge", ""):
+                    section.badge = ""  # type: ignore[union-attr]
+
+        quoted = story.invented_quotes(spec, f"{brand_context}\n{product_context}\n{request}")
+        if quoted and not asked_about_quotes and not last:
+            asked_about_quotes = True
+            kept = (design_plan, spec)
+            rejected.append("quotes nobody said: " + "; ".join(quoted[:3]))
+            correction = story.quotes_correction(quoted)
+            log.info("composer.invented_quotes", tenant=str(tenant_id), quotes=quoted[:3])
+            continue
+        if quoted:
+            story.unquoted(spec, quoted)
+
         if not story.opens_with_a_hook(spec) and not asked_about_story and not last:
             asked_about_story = True
             kept = (design_plan, spec)

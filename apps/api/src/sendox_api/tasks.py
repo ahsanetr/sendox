@@ -346,6 +346,13 @@ async def _after_crawl(settings: Any, session: Any, tenant: Any, profile: Any) -
     except (httpx.HTTPError, OSError, ValueError) as exc:
         log.warning("crawl.pictures_failed", tenant=str(tenant), error=str(exc)[:200])
 
+    # What each picture is, so a design can tell a room from a packshot.
+    # Queued rather than awaited: it is a model call per picture.
+    try:
+        tag_pictures.delay(str(tenant))
+    except Exception as exc:  # noqa: BLE001 - a broker that is down must not fail a crawl
+        log.warning("crawl.tagging_not_queued", tenant=str(tenant), error=str(exc)[:200])
+
 
 @celery_app.task(name="sendox.collect_pictures", bind=True, max_retries=1)
 def collect_pictures(self: Any, tenant_id: str) -> dict[str, Any]:
@@ -362,6 +369,46 @@ def collect_pictures(self: Any, tenant_id: str) -> dict[str, Any]:
     async def run() -> dict[str, Any]:
         with tenant_session(settings, tenant) as session:
             return {"status": "ok", **await assets.build_pool(settings, session, tenant)}
+
+    return asyncio.run(run())
+
+
+# How many pictures one run of the tagging task will describe. A shop with
+# more than this has the widest described and the rest left for the next run.
+TAG_CAP = 320
+
+
+@celery_app.task(name="sendox.tag_pictures", bind=True, max_retries=0)
+def tag_pictures(self: Any, tenant_id: str) -> dict[str, Any]:
+    """Say what every picture in a workspace's pool is: a scene, a packshot,
+    a close-up, a graphic.
+
+    The designer is told what there is to show by kind, and a picture nobody
+    has looked at is guessed from where it was found — so every photograph in
+    a product's gallery counted as a packshot, a brand with a hundred rooms
+    in its galleries was told it had no scenes, and its hero was set in type.
+    Written long ago and never called; this is the call. Small model, once
+    per picture, cached by the picture's own bytes.
+    """
+    import asyncio
+    import uuid as _uuid
+
+    from sendox_api.db import tenant_session
+    from sendox_api.services import assets
+
+    settings = get_settings()
+    tenant = _uuid.UUID(tenant_id)
+
+    async def run() -> dict[str, Any]:
+        total = {"tagged": 0, "skipped": 0, "failed": 0}
+        for _ in range(TAG_CAP // assets.DEFAULT_BATCH):
+            with tenant_session(settings, tenant) as session:
+                counts = await assets.tag(settings, session, tenant)
+            for key in total:
+                total[key] += counts[key]
+            if not (counts["tagged"] or counts["skipped"]):
+                break
+        return {"status": "ok", **total}
 
     return asyncio.run(run())
 

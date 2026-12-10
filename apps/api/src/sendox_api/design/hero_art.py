@@ -89,6 +89,13 @@ MAX_BUSY_BARE = 2.5
 # phone, tried in order.
 SCALES = (1.0, 1.12, 1.25)
 
+# How tall the hero's picture is drawn, in a 600px email. Kept so the whole
+# hero stays under one and a quarter times its width: taller than that and
+# the first screen of a phone is one picture with the offer below the fold,
+# which the calibrated critic marked down every time it saw it.
+OVERLAY_HEIGHT = 600
+SPLIT_PHOTO = 260
+
 # Above this a PNG of a photograph is converted for sending.
 HEAVY = 450_000
 
@@ -282,7 +289,7 @@ def page(
         # the last however long the copy runs. Fading through the words left
         # the lines nearest the picture sitting on whatever was in it.
         body_html = (
-            f'<div style="position:relative;height:{round(640 * min(scale, 1.1))}px;'
+            f'<div style="position:relative;height:{round(OVERLAY_HEIGHT * min(scale, 1.1))}px;'
             f'background:{ground}">'
             f'<div style="position:absolute;inset:0">{picture}</div>'
             f'<div style="position:absolute;left:0;right:0;{place};padding:{inner};'
@@ -294,9 +301,10 @@ def page(
     elif layout == "split" and photo:
         body_html = (
             f'<div style="background:{ground}">'
-            f'<div style="padding:{pad}px {pad}px {round(pad * 1.2)}px;'
+            f'<div style="padding:{round(pad * 0.85)}px {pad}px {round(pad * 0.9)}px;'
             f'text-align:{align}">{words}</div>'
-            f'<div style="position:relative;height:{round(340 * min(scale, 1.1))}px">{picture}'
+            f'<div style="position:relative;height:{round(SPLIT_PHOTO * min(scale, 1.1))}px">'
+            f"{picture}"
             f"{roundel('position:absolute;top:0;right:32px;margin-top:-54px')}</div></div>"
         )
     elif layout == "framed" and photo:

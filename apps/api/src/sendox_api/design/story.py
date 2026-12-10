@@ -180,6 +180,88 @@ NO_HOOK = (
 )
 
 
+# Words set in quotation marks, three or more of them: somebody being quoted.
+_QUOTED = re.compile(
+    r"[\u201c\u201e\u00ab\"]\s*([^\u201c\u201d\u201e\u00ab\u00bb\"]{10,}?)\s*[\u201d\u00bb\u201c\"]"
+)
+_OPEN_OR_CLOSE = re.compile(r"[\u201c\u201d\u201e\u00ab\u00bb\"]")
+
+
+def _flat(text: str) -> str:
+    return re.sub(r"[^\w]+", " ", text.lower(), flags=re.UNICODE).strip()
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [text for item in value.values() for text in _strings(item)]
+    if isinstance(value, list):
+        return [text for item in value for text in _strings(item)]
+    return []
+
+
+def invented_quotes(spec: Any, said_by_the_brand: str) -> list[str]:
+    """Quotations in the email that nobody the brand can name ever said.
+
+    "I didn't notice how much noise I'd got used to" in quotation marks is a
+    customer speaking, and a customer who does not exist is a fabricated
+    review. A quotation is kept only when its words are in the brand's own
+    material as it was given — a review on its site, a line from its about
+    page. Anything else in quotation marks is returned.
+    """
+    known = _flat(said_by_the_brand)
+    found: list[str] = []
+    for section in getattr(spec, "sections", None) or []:
+        if section.block in ("footer", "logo_header"):
+            continue
+        for text in _strings(section.model_dump(exclude={"art", "button"})):
+            for match in _QUOTED.finditer(text):
+                quoted = match.group(1).strip()
+                if len(quoted.split()) >= 3 and _flat(quoted) not in known:
+                    found.append(quoted)
+    return list(dict.fromkeys(found))
+
+
+def unquoted(spec: Any, quotes: list[str]) -> None:
+    """Take the quotation marks off lines that were not anybody's words.
+
+    The last resort, after the email has been asked for once: the sentence
+    stays, as the brand's own, and stops claiming to be somebody else's.
+    """
+    wanted = {_flat(quote) for quote in quotes}
+
+    def mend(value: Any) -> Any:
+        if isinstance(value, str):
+            if any(_flat(m.group(1)) in wanted for m in _QUOTED.finditer(value)):
+                return _OPEN_OR_CLOSE.sub("", value).strip()
+            return value
+        if isinstance(value, dict):
+            return {key: mend(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [mend(item) for item in value]
+        return value
+
+    for index, section in enumerate(spec.sections):
+        if section.block in ("footer", "logo_header"):
+            continue
+        before = section.model_dump()
+        after = mend(before)
+        if after != before:
+            spec.sections[index] = type(section).model_validate(after)
+
+
+def quotes_correction(found: list[str]) -> str:
+    return (
+        "# Your previous email quoted somebody nobody can name\n\n"
+        + "\n".join(f'- "{quote[:120]}"' for quote in found[:4])
+        + "\n\nThose words are in quotation marks, as if a customer said them, and "
+        "nothing in the brand's material says them. Write the line in the brand's own "
+        "voice, without quotation marks — or, if the context contains a real review, "
+        "quote it exactly and name who said it. Keep the rest of the design."
+    )
+
+
 def correction(found: list[Repeat]) -> str:
     return (
         "# Your previous email repeated itself\n\n"

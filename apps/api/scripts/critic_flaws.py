@@ -67,6 +67,8 @@ EXPECTED = {
     "says-it-twice": ("hierarchy",),
     "one-card-a-screen": ("mobile",),
     "twin-photographs": ("images",),
+    "invented-quote": ("brand",),
+    "half-empty-picture": ("images",),
 }
 
 # The one shade the first fixture's hero is drawn at: enough for its words
@@ -110,17 +112,36 @@ def twin_photographs(spec: EmailSpec) -> str:
     return "the hero's photograph is shown twice more, one under the other"
 
 
+def invented_quote(spec: EmailSpec) -> str:
+    hero: Any = next(s for s in spec.sections if s.block.startswith("hero"))
+    hero.body = "\u201cI didn\u2019t know how badly I was sleeping until I tried these.\u201d"
+    return "the hero quotes a customer nobody names"
+
+
+# Filled in by `main`: where a half-empty banner made from the hero's own
+# photograph is served from.
+BANNER: dict[str, str] = {}
+
+
+def half_empty_picture(spec: EmailSpec) -> str:
+    at = next(i for i, s in enumerate(spec.sections) if s.block.startswith("hero"))
+    spec.sections.insert(at + 1, LifestyleImage(image_url=BANNER["url"]))
+    return "a website banner, its left half flat black, is shown on its own"
+
+
 FLAWS: dict[str, Callable[[EmailSpec], str]] = {
     "busy-hero": busy_hero,
     "says-it-twice": says_it_twice,
     "one-card-a-screen": one_card_a_screen,
     "twin-photographs": twin_photographs,
+    "invented-quote": invented_quote,
+    "half-empty-picture": half_empty_picture,
 }
 
 
 # Flaws planted after the pictures are prepared, because preparing them is
 # what removes the flaw in production.
-AFTER_PICTURES = (twin_photographs,)
+AFTER_PICTURES = (twin_photographs, half_empty_picture)
 
 
 async def _fixture_hero(settings: Settings, tenant: uuid.UUID, spec: EmailSpec, kit: Any) -> None:
@@ -148,6 +169,36 @@ async def _fixture_hero(settings: Settings, tenant: uuid.UUID, spec: EmailSpec, 
         busy=hero_art.busiest(bare, lines),
     )
     print(f"    (fixture hero: contrast {hero.art.contrast}:1, busy {hero.art.busy}:1)")
+
+
+async def _banner(settings: Settings, tenant: uuid.UUID, stored: dict[str, Any]) -> str:
+    """The hero's photograph as a site banner: left half black, picture on the right."""
+    import hashlib
+    import io
+
+    import httpx
+    from PIL import Image
+
+    from sendox_api.services import assets
+
+    hero = next(s for s in stored["sections"] if s["block"].startswith("hero"))
+    async with httpx.AsyncClient(follow_redirects=True, timeout=30) as client:
+        data = (await client.get(hero.get("photo") or hero["image_url"])).content
+    photo = Image.open(io.BytesIO(data)).convert("RGB").resize((600, 600))
+    banner = Image.new("RGB", (1200, 600), (0, 0, 0))
+    banner.paste(photo, (600, 0))
+    buffer = io.BytesIO()
+    banner.save(buffer, format="JPEG", quality=88)
+    made = buffer.getvalue()
+    name = f"{hashlib.sha256(made).hexdigest()[:24]}-copy.jpg"
+    return assets.store_derived(
+        settings,
+        tenant,
+        name,
+        made,
+        settings.tracking_origin.rstrip("/"),
+        content_type="image/jpeg",
+    )
 
 
 async def main() -> None:
@@ -196,6 +247,7 @@ async def main() -> None:
                 for ref in group.get("products") or []:
                     ref["image_url"] = ""
 
+        BANNER["url"] = await _banner(settings, tenant, fresh)
         fixtures: dict[str, Callable[[EmailSpec], str] | None] = {"clean": None, **FLAWS}
         for label, flaw in fixtures.items():
             spec = EmailSpec.model_validate(fresh)

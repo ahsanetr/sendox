@@ -85,7 +85,9 @@ RUBRIC: dict[str, str] = {
         f"0: a measured gap of {GAP_BROKEN}px or more, which reads as something that "
         "failed to load, or bands with no separation at all. "
         f"1: a measured gap between {GAP_ODD}px and {GAP_BROKEN}px, or one band whose "
-        "rhythm plainly differs from the rest. "
+        "rhythm plainly differs from the rest, or one band aligned differently from the "
+        "email around it — a left-aligned list under a centred headline, a badge or a mark "
+        "floating apart from the thing it belongs to. "
         f"2: no measured gap over {GAP_ODD}px and an even rhythm."
     ),
     "hero": (
@@ -104,7 +106,9 @@ RUBRIC: dict[str, str] = {
     "images": (
         "Are the photographs sharp, sensibly cropped, and of what the email is about? "
         "0: measured as stretched, or pixelated, or a picture of something else, or the "
-        "same photograph shown more than once. "
+        "same photograph shown more than once, or a picture shown on its own of which a "
+        "half or more is one flat empty colour — a website banner with its space for a "
+        "headline left blank. "
         "1: sharp and relevant, but two photographs are near-twins of each other or a crop "
         "loses its subject. "
         "2: sharp, distinct from each other, sensibly cropped."
@@ -115,6 +119,8 @@ RUBRIC: dict[str, str] = {
         "0: a price that misleads, or a reduction with no former price shown. "
         "1: prices legible, but a reduction is carried by wording rather than by a former "
         "price beside it. "
+        "Also a 1: sale badges, struck-through prices or sale wording in an email whose "
+        "brief is not about an offer — a calm newsletter dressed as a sale. "
         "2: every price legible and every reduction shows what it was. "
         "An email with no prices in it is a 2 here, not a 1."
     ),
@@ -122,7 +128,9 @@ RUBRIC: dict[str, str] = {
         "Does it look like this brand: its colours, its typeface, its register? "
         "0: generic — it could be any shop — or colours that are not theirs. "
         "1: recognisably theirs, but one element (a typeface, a button shape, the register "
-        "of the writing) belongs to somebody else's email. "
+        "of the writing) belongs to somebody else's email. Also a 1: a line in quotation "
+        "marks in a customer's voice with nobody named as having said it — a brand does not "
+        "invent its own testimonials. "
         "2: theirs."
     ),
     "cta": (
@@ -384,9 +392,12 @@ def rubric_block() -> str:
         "Look before you score. `seen` comes first in your answer and is filled in from "
         "the pictures, not from the list of bands: every headline in the order a reader "
         "meets it; what is behind the hero's words; how many phone screens the products "
-        "take at 375px; and any two photographs that are the same or nearly so. The scores "
-        "have to agree with what you wrote there — if two headlines in `seen` say the same "
-        "thing, `hierarchy` is not a 2.",
+        "take at 375px; any two photographs that are the same or nearly so; any picture "
+        "with an empty half; any line in quotation marks and who it is said to be by; and "
+        "anything set apart from what it belongs to. The scores have to agree with what you "
+        "wrote there — if two headlines in `seen` say the same thing, `hierarchy` is not a "
+        "2, and an email with anything in `seen` that a band below calls a defect does not "
+        "total sixteen.",
         "",
         "A score under 2 has to name the band of the email it is about, the defect in "
         "it, and what the defect costs the reader — a misread, a missed offer, a click "
@@ -397,7 +408,8 @@ def rubric_block() -> str:
         "You are judging emails against emails that real brands send, which have "
         "conventions a critic could argue with: a button under each product section, a "
         "second typeface for display. Those are not faults. Sixteen of sixteen is an "
-        "email you would change nothing in, and most emails are not that.",
+        "email you would change nothing in, and most emails are not that: if you have "
+        "scored sixteen, look at each picture once more before you answer.",
         "",
         "1 is one defect a reader would notice and act anyway. 0 is a defect that stops "
         "the email working — it misleads, cannot be read, or looks broken.",
@@ -419,6 +431,9 @@ def rubric_block() -> str:
                     "behind_the_hero_words": "flat colour, or what in the photograph",
                     "product_screens_on_a_phone": 1.5,
                     "photographs_alike": "none, or which bands",
+                    "pictures_with_an_empty_half": "none, or which bands",
+                    "quotations": "none, or the line and who it names",
+                    "out_of_line": "none, or what floats or is aligned differently",
                 },
                 "scores": dict.fromkeys(RUBRIC, 2),
             },

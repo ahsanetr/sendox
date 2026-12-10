@@ -22,6 +22,7 @@ photograph at a new URL costs nothing.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import re
@@ -662,6 +663,8 @@ TAG_THUMBNAIL = 512
 # Twenty is about a penny at the small model's rates and leaves a workspace
 # of two hundred pictures costing roughly ten.
 DEFAULT_BATCH = 20
+# How many pictures are described at the same time.
+TAG_AT_ONCE = 8
 
 TAG_SYSTEM = (
     "You are cataloguing a photograph for a brand's image library, so that a "
@@ -786,33 +789,19 @@ async def tag(
     }
 
     counts = {"tagged": 0, "skipped": 0, "failed": 0}
-    input_tokens = output_tokens = 0
+    used = {"input": 0, "output": 0}
+    # Several at once: a build waits on this, and twenty pictures one after
+    # another is half a minute of waiting for answers that do not depend on
+    # each other.
+    gate = asyncio.Semaphore(TAG_AT_ONCE)
 
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT, follow_redirects=True, headers={"User-Agent": USER_AGENT}
-    ) as client:
-        for row in rows:
-            cached = seen.get(row.sha256)
-            if cached is not None:
-                row.subject, row.mood, row.tagged_at = (
-                    cached.subject,
-                    cached.mood,
-                    cached.tagged_at,
-                )
-                # The kind of picture too: it was left behind, so the second
-                # copy of a photograph fell back to a guess.
-                kind = (cached.meta or {}).get("shot")
-                if kind in SHOTS:
-                    row.meta = {**(row.meta or {}), "shot": kind}
-                counts["skipped"] += 1
-                continue
-
+    async def look(client: httpx.AsyncClient, row: BrandAsset) -> None:
+        async with gate:
             data = await fetch(client, row.url)
             small = thumbnail(data) if data else None
             if small is None:
                 counts["failed"] += 1
-                continue
-
+                return
             try:
                 completion = await claude.complete(
                     settings,
@@ -825,28 +814,47 @@ async def tag(
             except (claude.ClaudeCallFailed, claude.ClaudeNotConfigured) as exc:
                 log.info("assets.tag_failed", url=row.url[:60], error=str(exc)[:120])
                 counts["failed"] += 1
-                continue
+                return
+        used["input"] += completion.input_tokens
+        used["output"] += completion.output_tokens
+        try:
+            text = completion.text.strip()
+            start, end = text.find("{"), text.rfind("}")
+            parsed = json.loads(text[start : end + 1])
+        except (ValueError, TypeError):
+            counts["failed"] += 1
+            return
+        row.subject = str(parsed.get("subject") or "")[:300] or None
+        row.mood = str(parsed.get("mood") or "")[:120] or None
+        shot = str(parsed.get("shot") or "").strip().lower()
+        if shot in SHOTS:
+            # Reassigned, not mutated: a change inside a JSON value is
+            # invisible to the session and would never be saved.
+            row.meta = {**(row.meta or {}), "shot": shot}
+        row.tagged_at = datetime.now(UTC)
+        counts["tagged"] += 1
 
-            input_tokens += completion.input_tokens
-            output_tokens += completion.output_tokens
-            try:
-                text = completion.text.strip()
-                start, end = text.find("{"), text.rfind("}")
-                parsed = json.loads(text[start : end + 1])
-            except (ValueError, TypeError):
-                counts["failed"] += 1
-                continue
+    fresh: list[BrandAsset] = []
+    first_of: dict[str, BrandAsset] = {}
+    for row in rows:
+        cached = seen.get(row.sha256)
+        if cached is not None:
+            row.subject, row.mood, row.tagged_at = cached.subject, cached.mood, cached.tagged_at
+            # The kind of picture too: it was left behind, so the second
+            # copy of a photograph fell back to a guess.
+            kind = (cached.meta or {}).get("shot")
+            if kind in SHOTS:
+                row.meta = {**(row.meta or {}), "shot": kind}
+            counts["skipped"] += 1
+        elif row.sha256 not in first_of:
+            first_of[row.sha256] = row
+            fresh.append(row)
 
-            row.subject = str(parsed.get("subject") or "")[:300] or None
-            row.mood = str(parsed.get("mood") or "")[:120] or None
-            shot = str(parsed.get("shot") or "").strip().lower()
-            if shot in SHOTS:
-                # Reassigned, not mutated: a change inside a JSON value is
-                # invisible to the session and would never be saved.
-                row.meta = {**(row.meta or {}), "shot": shot}
-            row.tagged_at = datetime.now(UTC)
-            seen[row.sha256] = row
-            counts["tagged"] += 1
+    async with httpx.AsyncClient(
+        timeout=REQUEST_TIMEOUT, follow_redirects=True, headers={"User-Agent": USER_AGENT}
+    ) as client:
+        await asyncio.gather(*(look(client, row) for row in fresh))
+    input_tokens, output_tokens = used["input"], used["output"]
 
     session.flush()
     log.info(

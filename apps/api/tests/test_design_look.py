@@ -116,12 +116,13 @@ def test_a_grid_is_two_across_on_a_phone_too() -> None:
     # The fifth card is half a row, not a row.
     assert markup.count('<mj-column width="50%"') == 5
     assert markup.count('<mj-column width="25%"') == 2
-    # The badge is said once per card, as a label, where it is not on the picture.
-    assert markup.count("-30 %") == 5
+    # The badge is drawn on the photograph or not shown: never a label
+    # floating over the card.
+    assert markup.count("-30 %") == 0
     assert "Hvit" in markup and "Putetrekk hvit" not in markup.replace('alt="', "")
 
 
-def test_a_badge_drawn_on_the_photograph_is_not_said_twice() -> None:
+def test_a_badge_is_on_the_photograph_or_nowhere() -> None:
     section = GroupedProductGrid(
         groups=[
             ProductGroup(
@@ -136,7 +137,7 @@ def test_a_badge_drawn_on_the_photograph_is_not_said_twice() -> None:
     )
     markup = renderer.to_mjml(EmailSpec(title="t", sections=[section]), KIT, _catalogue(2))
     assert "https://cdn.test/a.jpg" in markup
-    assert markup.count("-30 %") == 1
+    assert markup.count("-30 %") == 0
 
 
 def test_a_card_whose_photograph_is_missing_is_a_card_without_one() -> None:
@@ -174,8 +175,12 @@ def test_four_products_are_assembled_as_a_grid_whatever_held_them() -> None:
         assert [len(group.products) for group in grid.groups] == [4, 1]  # type: ignore[union-attr]
         assert grid.badge == "-30 %"  # type: ignore[union-attr]
 
-    # Three are still three in a row.
+    # Three are two and one, not three full-width cards on a phone.
     design.sections[1].products = names[:3]
+    three = composer.to_spec(design, {}, KIT, product_ids=ids).sections[1]
+    assert three.block == "grouped_product_grid"
+    # Two are still two side by side.
+    design.sections[1].products = names[:2]
     assert composer.to_spec(design, {}, KIT, product_ids=ids).sections[1].block == block
 
 

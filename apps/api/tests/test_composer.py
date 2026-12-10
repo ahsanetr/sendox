@@ -238,7 +238,7 @@ def test_a_list_field_written_as_one_string_is_split() -> None:
     assert len(spec.sections[0].steps) == 3  # type: ignore[union-attr]
 
 
-def test_more_products_than_a_block_holds_are_trimmed_not_rejected() -> None:
+def test_more_products_than_a_block_holds_become_a_grid_not_a_rejection() -> None:
     """A design naming three products for a two-up grid has made a judgement
     about which matter, in order. Keeping the first two keeps that
     judgement; failing the email throws it away over an off-by-one. (Four or
@@ -261,7 +261,11 @@ def test_more_products_than_a_block_holds_are_trimmed_not_rejected() -> None:
         kit(),
         product_ids={"One": "1", "Two": "2", "Three": "3", "Four": "4"},
     )
-    assert [ref.product_id for ref in spec.sections[0].products] == ["1", "2"]  # type: ignore[union-attr]
+    # Three is a grid of two and one, on a phone and at full width alike,
+    # so nothing is trimmed: all three are shown.
+    grid = spec.sections[0]
+    assert grid.block == "grouped_product_grid"
+    assert [ref.product_id for group in grid.groups for ref in group.products] == ["1", "2", "3"]  # type: ignore[union-attr]
 
 
 def test_a_block_taking_a_single_product_is_given_one_not_a_list() -> None:

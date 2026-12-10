@@ -164,7 +164,7 @@ def _focus(message: Message) -> str:
     )
 
 
-def catalogue_block(context: brand_resolver.Context) -> str:
+def catalogue_block(context: brand_resolver.Context, *, offers: bool = True) -> str:
     """The products the agent may put in blocks, with what a block needs.
 
     Image presence is stated. A product with no image is a poor choice for a
@@ -193,7 +193,7 @@ def catalogue_block(context: brand_resolver.Context) -> str:
         price = _price_of(product, money)
         image = "has an image" if product.image_url else "**no image**"
         notes = [product.title, price, image]
-        if product.on_sale and product.compare_at_price:
+        if offers and product.on_sale and product.compare_at_price:
             # Stated so a design can choose a layout that has somewhere to put
             # it. The figure itself is resolved at render, never written here.
             notes.append("**reduced** — was " + _amount(product.compare_at_price, product, money))
@@ -660,7 +660,12 @@ def _catalogue_for_composer(
     from sendox_api.services import figure_guard
 
     own_offer = bool(figure_guard.stated_percents(brief))
-    from sendox_api.design import derive
+    from sendox_api.design import composer, derive
+
+    # A former price is shown only in an email that is about an offer, and
+    # then only where the offer is the catalogue's own. A calm newsletter
+    # shows what a thing costs today.
+    shows_was = composer.about_an_offer(brief) and not own_offer
     from sendox_api.design import renderer as block_renderer
 
     titles: dict[str, str] = {}
@@ -694,7 +699,7 @@ def _catalogue_for_composer(
             # ever looked like one.
             compare_at=(
                 _amount(product.compare_at_price, product, money)
-                if product.on_sale and product.compare_at_price and not own_offer
+                if product.on_sale and product.compare_at_price and shows_was
                 else ""
             ),
             swatches=swatches,
@@ -1001,6 +1006,59 @@ async def _draw_heroes(settings: Settings, tenant_id: uuid.UUID, spec: Any, kit:
         bytes=len(drawn.data),
     )
     return [f"drew the hero as a composed picture ({drawn.art.layout})"]
+
+
+# How wide a photograph has to be to carry a hero.
+HERO_PHOTO_WIDTH = 900
+
+
+def _hero_takes_a_photograph(spec: Any, pool: list[Any]) -> list[str]:
+    """A hero set in type becomes one over a photograph, when the brand has one.
+
+    The first thing in an email should be a picture of the brand's world
+    with the message on it. A hero of type on a tinted card is what is left
+    when there is no photograph to use — and is not a choice to make when
+    there is. The best scene for this email that it is not already showing
+    is put behind the words; the drawing step then shades it, tries the
+    other end of it, or sets the words beside it, as it would for any hero.
+    """
+    from sendox_api.design.spec import HeroOverlay
+
+    at = next(
+        (i for i, s_ in enumerate(spec.sections[:4]) if s_.block in HERO_BLOCKS),
+        None,
+    )
+    if at is None or spec.sections[at].block != "hero_text":
+        return []
+    showing = {
+        str(getattr(s_, "photo", "") or getattr(s_, "image_url", "") or "") for s_ in spec.sections
+    }
+    scene = next(
+        (
+            row
+            for row in pool
+            if assets.shot_of(row) == "scene"
+            and int(getattr(row, "width", 0) or 0) >= HERO_PHOTO_WIDTH
+            and getattr(row, "orientation", "") in ("landscape", "square")
+            and row.url not in showing
+        ),
+        None,
+    )
+    if scene is None:
+        return []
+    typed = spec.sections[at]
+    spec.sections[at] = HeroOverlay(
+        image_url=scene.url,
+        eyebrow=typed.eyebrow,
+        headline=typed.headline,
+        body=typed.body,
+        button=typed.button,
+        badge=typed.badge,
+    )
+    log.info("designer.hero_given_a_photograph", picture=getattr(scene, "name", "")[:60])
+    return [
+        "the hero was set in type though the brand has a photograph for it, so it was given one"
+    ]
 
 
 async def _undrawn_hero(spec: Any, hero: Any) -> list[str]:
@@ -1577,6 +1635,34 @@ async def _pictures_made_ours(
         return await image_guard.prepare(preparer, spec, pool=pool, products=resolved)
 
 
+# How many undescribed pictures a build will stop to describe. Several at
+# once, so this is a few seconds; the rest are left to the background task.
+DESCRIBED_AT_BUILD = 24
+
+
+async def _pictures_described(settings: Settings, session: Session, tenant_id: uuid.UUID) -> None:
+    """Make sure the designer is not choosing among pictures nobody has looked at.
+
+    A picture's kind — a room, a packshot, a close-up, a graphic — decides
+    where an email may use it, and until it has been looked at it is guessed
+    from where it was found. A batch is described here, widest first, and if
+    there are more the rest are handed to the worker. Never fails a build.
+    """
+    try:
+        counts = await assets.tag(settings, session, tenant_id, limit=DESCRIBED_AT_BUILD)
+    except Exception as exc:  # noqa: BLE001 - describing pictures is not worth an email
+        log.warning("designer.pictures_not_described", error=str(exc)[:200])
+        return
+    if counts["tagged"] + counts["skipped"] + counts["failed"] < DESCRIBED_AT_BUILD:
+        return
+    try:
+        from sendox_api.tasks import tag_pictures
+
+        tag_pictures.delay(str(tenant_id))
+    except Exception as exc:  # noqa: BLE001 - a broker that is down must not fail a build
+        log.info("designer.tagging_not_queued", error=str(exc)[:160])
+
+
 def _stored_brief(row: EmailRender) -> Any:
     """The brief this render was designed from, if it was kept."""
     from sendox_api.design import composer
@@ -1615,6 +1701,8 @@ async def render_composed(
     """
     from sendox_api.design import composer, derive
     from sendox_api.design import renderer as block_renderer
+
+    await _pictures_described(settings, session, tenant_id)
 
     context = brand_resolver.resolve(
         session,
@@ -1661,7 +1749,10 @@ async def render_composed(
         kit,
         library_rows=library_rows,
         brand_context=brand_context.as_prompt_block(context.brand),
-        product_context=catalogue_block(context),
+        # Markdowns are not mentioned to a design that is not about an offer.
+        product_context=catalogue_block(
+            context, offers=composer.about_an_offer(message.goal or "")
+        ),
         product_ids=titles,
         images=images,
         asset_pool=pool,
@@ -1681,7 +1772,8 @@ async def render_composed(
         message.model = settings.anthropic_model
         message.generated_at = datetime.now(UTC)
 
-    legible = await make_heroes_readable(settings, session, composition.spec, pool, kit)
+    legible = _hero_takes_a_photograph(composition.spec, pool)
+    legible += await make_heroes_readable(settings, session, composition.spec, pool, kit)
     legible += _finish(composition.spec)
     legible += _only_what_draws(composition.spec, kit, resolved)
     legible += await _pictures_made_ours(

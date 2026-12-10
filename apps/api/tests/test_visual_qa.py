@@ -510,3 +510,44 @@ def test_the_look_can_set_what_a_phone_shows_first_and_swap_a_products_photograp
     assert feature.mobile_order == "text"  # type: ignore[union-attr]
     assert feature.product.photo == "https://shop.test/7-b.jpg"  # type: ignore[union-attr]
     assert [finding.status for finding in findings] == ["fixed", "fixed"] and len(done) == 2
+
+
+def test_a_hero_set_in_type_is_given_the_brands_photograph_when_it_has_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sendox_api.services import designer
+
+    monkeypatch.setattr(designer.assets, "shot_of", lambda row: row.shot)
+
+    def row(name: str, shot: str, width: int = 1600) -> Any:
+        return SimpleNamespace(
+            url=f"https://shop.test/{name}.jpg",
+            name=name,
+            shot=shot,
+            width=width,
+            orientation="landscape",
+        )
+
+    def typed() -> EmailSpec:
+        return EmailSpec.model_validate(
+            {
+                "title": "t",
+                "sections": [
+                    {"block": "logo_header"},
+                    {"block": "hero_text", "headline": "Finn din farge", "eyebrow": "Guide"},
+                    {"block": "footer"},
+                ],
+            }
+        )
+
+    built = typed()
+    notes = designer._hero_takes_a_photograph(
+        built, [row("pack", "product"), row("small", "scene", 500), row("room", "scene")]
+    )
+    hero = built.sections[1]
+    assert hero.block == "hero_overlay" and notes
+    assert hero.image_url.endswith("room.jpg") and hero.headline == "Finn din farge"  # type: ignore[union-attr]
+    # No scene to use: type on colour is the honest hero.
+    bare = typed()
+    assert designer._hero_takes_a_photograph(bare, [row("pack", "product")]) == []
+    assert bare.sections[1].block == "hero_text"

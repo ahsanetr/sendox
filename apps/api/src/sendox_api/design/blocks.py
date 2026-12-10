@@ -492,8 +492,16 @@ def letter_text(section: LetterText, kit: BrandKit, _: list[Resolved]) -> str:
 def _price(kit: BrandKit, product: Resolved) -> str:
     """Sale price beside what it was, when there is a was."""
     if product.compare_at:
+        # The sale colour is the brand's accent, and an accent is chosen to
+        # be looked at, not read: an olive measured 4:1 on white. Where it
+        # does not clear the bar for text the price is set in the text
+        # colour, a little heavier; the crossed-out figure beside it still
+        # says it is reduced.
+        reads = contrast_ratio(kit.colors.sale, kit.colors.bg) >= 4.5
+        colour = kit.colors.sale if reads else kit.colors.text
         return (
-            f'<span style="color:{kit.colors.sale};font-weight:500">{esc(product.price)}</span>'
+            f'<span style="color:{colour};font-weight:{500 if reads else 600}">'
+            f"{esc(product.price)}</span>"
             f' <span style="text-decoration:line-through;color:{kit.colors.was}">'
             f"{esc(product.compare_at)}</span>"
         )
@@ -561,16 +569,14 @@ def _tile_image(
     with no source is a grey box with a broken-picture mark in it; a card
     that is a name, a price and a button is still a card.
 
-    The badge is normally drawn on the photograph itself when the email is
-    built (see `services/image_guard.py`), because no mail client will
-    position one thing over another. Where that did not happen it is a small
-    label above the picture instead.
+    The badge is drawn on the photograph itself when the email is built (see
+    `services/image_guard.py`), because no mail client will position one
+    thing over another. Where that could not be done there is no badge: a
+    label floating over a card, attached to nothing, was worse than none.
     """
     if not (product.image_url or "").strip():
-        return _badge_pill(kit, badge, "center")
-    pill = "" if getattr(product, "badged", False) else _badge_pill(kit, badge)
+        return ""
     return (
-        f"{pill}"
         f'<mj-image css-class="product-img" container-background-color="{kit.colors.tile}"'
         f' src="{esc(product.image_url or "")}" alt="{esc(product.title)}"'
         f' href="{esc(product.url)}" padding="{padding}" />'
@@ -1023,10 +1029,7 @@ def feature_tiles(section: FeatureTiles, kit: BrandKit, _: list[Resolved]) -> st
         if section.mark == "none":
             return ""
         glyph = f"{index + 1:02d}" if section.mark == "number" else _TILE_MARKS[section.mark]
-        return (
-            f'<mj-text align="center" font-size="18px" color="{kit.colors.text}"'
-            f' padding="0 0 8px">{glyph}</mj-text>'
-        )
+        return _roundel(glyph, kit.colors.text)
 
     def tile(index: int, title: str) -> str:
         detail = (
@@ -1190,8 +1193,10 @@ def numbered_steps(section: NumberedSteps, kit: BrandKit, _: list[Resolved]) -> 
         end = f'<mj-section background-color="{kit.colors.bg}" padding="14px 0"></mj-section>'
         return heading + cards + end
 
+    # Centred, like the heading over them and the email around them: a
+    # ragged-left list under a centred headline is two layouts in one band.
     rows = "".join(
-        f'<mj-text align="left" color="{kit.colors.body}"'
+        f'<mj-text align="center" color="{kit.colors.body}"'
         f' font-size="{kit.type.body_size}" padding="0 0 12px">'
         f'<span style="display:inline-block;width:22px;height:22px;line-height:22px;'
         f"border-radius:50%;background:{kit.colors.text};color:{kit.colors.bg};"
@@ -1377,13 +1382,25 @@ def closing_cta(section: ClosingCta, kit: BrandKit, _: list[Resolved]) -> str:
 </mj-section>"""
 
 
+def _roundel(glyph: str, color: str) -> str:
+    """A mark set in a ring, so it reads as an icon and not as a stray character.
+
+    A bare tick over a line of type floated: nothing held it to the words
+    under it, and at 18px it was a typo. A ring the size of a fingertip gives
+    it a shape of its own, in the one colour it is given.
+    """
+    return (
+        f'<mj-text align="center" color="{color}" padding="0 0 10px">'
+        f'<span style="display:inline-block;width:34px;height:34px;line-height:34px;'
+        f"border-radius:50%;border:1px solid {color};font-size:14px;"
+        f'text-align:center">{glyph}</span></mj-text>'
+    )
+
+
 def _mark(glyph: str, color: str) -> str:
     """The brand's character if it has one, otherwise a hairline rule."""
     if glyph.strip():
-        return (
-            f'<mj-text align="center" font-size="16px" color="{color}"'
-            f' padding="0 0 6px">{esc(glyph)}</mj-text>'
-        )
+        return _roundel(esc(glyph), color)
     return (
         f'<mj-divider border-width="1px" border-color="{color}" width="22px"'
         f' padding="4px 0 12px" />'

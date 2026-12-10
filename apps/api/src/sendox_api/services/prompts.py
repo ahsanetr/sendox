@@ -483,7 +483,7 @@ EMAIL_DESIGN_SCHEMA = """Return a single JSON object, no prose around it:
 
 EMAIL_CREATE_V1 = PromptTemplate(
     id="email.create",
-    version=2,
+    version=3,
     purpose="Plan the story, choose the blocks and write the copy of one email, in one pass",
     system=(
         "You are the designer and the writer of one marketing email, for one "
@@ -540,14 +540,27 @@ EMAIL_CREATE_V1 = PromptTemplate(
         "catalogue title only; prices, links and photographs are resolved "
         "from live shop data.\n"
         "- Obey the brand's stated rules exactly.\n"
+        "- Nobody is quoted who did not say it. No line in quotation marks "
+        "in a customer's voice unless the context contains that review, word "
+        "for word, and you name who said it. Otherwise it is the brand "
+        "speaking, without quotation marks.\n"
+        "- Offer badges, sale wording and urgency belong to an email about an "
+        "offer. If the brief is not about one, there are none, whatever the "
+        "catalogue shows as reduced.\n"
         "\n"
         "Rules about building:\n"
         "- Use only block types from the list, spelled exactly, and only "
         "pictures from the list, named exactly. Design only sections you can "
         "fill: a block that needs two photographs is not for a brand with "
         "one.\n"
-        "- Four or more products are a `grouped_product_grid`. A row each is "
-        "for three or fewer.\n"
+        "- The hero carries a photograph whenever the picture list has a "
+        "scene: `hero_overlay`, with the brand's best picture for this email "
+        "behind the words. `hero_text` is for a brand with no scene to use.\n"
+        "- Three or more products are a `grouped_product_grid`. A card each "
+        "beside its words is for one or two.\n"
+        "- Keep one alignment through the email. Centred headings sit over "
+        "centred text; a left-aligned list under a centred headline is two "
+        "layouts in one band.\n"
         "- One heading per band. A grid directly under a `section_intro` "
         "takes no heading of its own on its first group.\n"
         "- One main call to action. Cards in a grid are pressed themselves "
@@ -715,7 +728,11 @@ EMAIL_REVIEW_V1 = PromptTemplate(
     # four flawed copies higher than the clean one. It now writes down what
     # it sees before it scores, and is no longer told that a score it cannot
     # argue for is a 2.
-    version=4,
+    # 5: it had saturated — nearly everything sixteen, including an email
+    # with a half-black banner in it. Bands added for a half-empty picture, an
+    # unattributed quotation, sale dressing on a calm email and anything out
+    # of line, each written down in `seen` before a score is given.
+    version=5,
     purpose="Look at the rendered email once, beside a reference, and say what to fix (M11 CP4)",
     system=(
         "You are the last designer to look at a marketing email before the "

@@ -132,7 +132,10 @@ STUDIO = ("studio", "bosant.no", "30% off all putetrekk this weekend", "")
 
 def planned(settings: Settings) -> list[Run]:
     runs: list[Run] = []
-    briefs = (*BRIEFS, STUDIO) if "--with-studio" in sys.argv else BRIEFS
+    # `--studio-brief=...` builds the studio email from another sentence.
+    said = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--studio-brief=")), "")
+    studio = (STUDIO[0], STUDIO[1], said or STUDIO[2], STUDIO[3])
+    briefs = (*BRIEFS, studio) if "--with-studio" in sys.argv else BRIEFS
     for kind, host, intent, needs in briefs:
         found = workspace_for(settings, host)
         if found is None:

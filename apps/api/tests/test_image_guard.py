@@ -331,3 +331,61 @@ def test_the_designer_is_not_offered_two_frames_of_one_photograph(monkeypatch: A
         "bed-on-white",
         "unmeasured",
     ]
+
+
+# ------------------------------------------------------ pictures with room
+
+
+def _banner(plain: str = "left") -> bytes:
+    """A website banner: one half flat black, a subject in the other."""
+    import random
+
+    rng = random.Random(7)
+    image = Image.new("RGB", (1200, 600), (0, 0, 0))
+    box = {
+        "left": (600, 0, 1200, 600),
+        "right": (0, 0, 600, 600),
+        "top": (0, 300, 1200, 600),
+        "bottom": (0, 0, 1200, 300),
+    }[plain]
+    for _ in range(300):
+        x = rng.randrange(box[0], box[2] - 40)
+        y = rng.randrange(box[1], box[3] - 40)
+        shade = rng.randrange(60, 256)
+        image.paste((shade, shade, shade), (x, y, x + 40, y + 40))
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def test_a_picture_with_an_empty_half_is_known_for_one() -> None:
+    for side in ("left", "right", "top", "bottom"):
+        assert image_guard.plain_side(Image.open(io.BytesIO(_banner(side)))) == side
+    # A photograph with something everywhere, and a flat panel, are neither.
+    assert image_guard.plain_side(Image.open(io.BytesIO(_scene(3)))) == ""
+    assert image_guard.plain_side(Image.new("RGB", (400, 300), (10, 10, 10))) == ""
+
+
+def test_a_half_empty_picture_is_never_shown_as_it_is() -> None:
+    spec = _spec({"block": "lifestyle_image", "image_url": "https://shop.test/banner.jpg"})
+    _, kept = prepared(
+        spec, {"https://shop.test/banner.jpg": _banner("left")}, pool=[], products={}
+    )
+    (data,) = kept.values()
+    shown = Image.open(io.BytesIO(data))
+    # Cropped to the half with the subject in it: no black rectangle beside it.
+    assert shown.size[0] <= shown.size[1] * 1.1
+    assert image_guard.plain_side(shown) == ""
+
+
+def test_a_hero_sets_its_words_on_the_empty_part_of_its_picture() -> None:
+    spec = _spec(
+        {
+            "block": "hero_overlay",
+            "image_url": "https://shop.test/banner.jpg",
+            "headline": "Hello",
+            "align": "bottom",
+        }
+    )
+    prepared(spec, {"https://shop.test/banner.jpg": _banner("top")}, pool=[], products={})
+    assert spec.sections[1].align == "top"  # type: ignore[union-attr]
