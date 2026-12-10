@@ -383,6 +383,14 @@ def derive(session: Session, tenant_id: uuid.UUID) -> BrandKit:
     palette.button_text = said.get("button_text") or (
         "#ffffff" if contrast_ratio("#ffffff", palette.button_bg) >= 3 else "#111111"
     )
+    # A site can set a label its own visitors can barely read: white on a
+    # light pink button measured 2.3:1, on every button of every email. A
+    # stated colour is kept where it reads, and where it does not the label
+    # is whichever of white and near-black reads best on that button.
+    if contrast_ratio(palette.button_text, palette.button_bg) < 4.5:
+        palette.button_text = max(
+            ("#ffffff", "#111111"), key=lambda ink: contrast_ratio(ink, palette.button_bg)
+        )
 
     # The page's own colours, where the theme states them. Each was already
     # checked against the others when it was read — text that cannot be read

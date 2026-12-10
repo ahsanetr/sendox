@@ -251,6 +251,28 @@ def is_english(kit: BrandKit) -> bool:
     return (getattr(kit, "language", "") or "en").lower().startswith("en")
 
 
+# The bar a button's label has to clear against the button: WCAG's for text.
+LABEL_CONTRAST = 4.5
+
+
+def readable(kit: BrandKit) -> BrandKit:
+    """The kit, with a button label that can be read on its button.
+
+    A brand's own site can set white on a light pink button — 2.3:1, on
+    every button of every email built from it. Checked here, where an email
+    is drawn, so a kit stored before this was checked is held to it too. The
+    button's colour is the brand's and is kept; the label becomes whichever
+    of white and near-black reads best on it.
+    """
+    from sendox_api.services.email_styling import contrast_ratio
+
+    colors = kit.colors
+    if contrast_ratio(colors.button_text, colors.button_bg) >= LABEL_CONTRAST:
+        return kit
+    label = max(("#ffffff", "#111111"), key=lambda ink: contrast_ratio(ink, colors.button_bg))
+    return kit.model_copy(update={"colors": colors.model_copy(update={"button_text": label})})
+
+
 def to_mjml(spec: EmailSpec, kit: BrandKit, products: dict[str, Product]) -> str:
     """Assemble the document. One section at a time, in order.
 
@@ -259,7 +281,7 @@ def to_mjml(spec: EmailSpec, kit: BrandKit, products: dict[str, Product]) -> str
     email missing one card is recoverable, an exception at send time is not.
     """
     body: list[str] = []
-    kit = look_module.kit_for(kit, spec.look)
+    kit = readable(look_module.kit_for(kit, spec.look))
     english = is_english(kit)
     for index, section in enumerate(spec.sections, start=1):
         for ref in _refs(section):

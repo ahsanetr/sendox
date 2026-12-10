@@ -68,8 +68,10 @@ MIN_ON_PHONE = {"headline": 22.0, "body": 12.5, "eyebrow": 9.5, "button": 10.5, 
 # until the words read.
 SHADES = (0.38, 0.6, 0.8)
 # The same, at the other end of the photograph: a different part of the
-# picture behind the words, which is often all a busy picture needs.
-FLIPPED = (0.6, 0.8)
+# picture behind the words, which is often all a busy picture needs. Only at
+# full strength: each try is a browser launch, the worst case is every try,
+# and a build should not wait twenty seconds for a hero.
+FLIPPED = (0.8,)
 # How much what is behind one line of type may vary, as the contrast ratio
 # between its lighter and darker parts. Past this the words sit on stripes,
 # leaves or a duvet's folds: every pixel can clear the contrast bar and the

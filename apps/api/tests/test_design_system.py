@@ -26,7 +26,7 @@ from pydantic import ValidationError
 from sendox_api.config import Settings
 from sendox_api.design import blocks, derive, reference_kits, references, renderer
 from sendox_api.design.kit import BrandKit, Palette
-from sendox_api.design.spec import EmailSpec, LogoHeader, Section
+from sendox_api.design.spec import Button, EmailSpec, HeroText, LogoHeader, Section
 
 HEX = re.compile(r"#[0-9a-fA-F]{6}\b")
 
@@ -658,7 +658,13 @@ def test_tiles_say_what_this_email_needs_said_in_a_row_or_two_by_two() -> None:
 
     for words in ("Save 20%", "Pause any time", "On every order", "01", "04"):
         assert words in row and words in grid
-    assert row.count("<mj-group>") == 1 and grid.count("<mj-group>") == 2
+    # Four in a row are a row at full width and one under another on a phone:
+    # a quarter of 375 pixels breaks a word in half. Two by two stays grouped.
+    assert row.count("<mj-group>") == 0 and grid.count("<mj-group>") == 2
+    pair = blocks.render_section(
+        tiles.model_copy(update={"titles": tiles.titles[:2]}), sentinel_kit(), []
+    )
+    assert pair.count("<mj-group>") == 1
     assert f'inner-background-color="{sentinel_kit().colors.tile}"' in grid
     # No mark asked for, none drawn.
     bare = blocks.render_section(tiles.model_copy(update={"mark": "none"}), sentinel_kit(), [])
@@ -846,3 +852,87 @@ def test_a_label_too_long_for_any_setting_is_left_to_wrap() -> None:
     brand = BrandKit(name="Bosant", site_url="https://shop.test")
     *_, fits = blocks._fitted(brand.button, "Se alle putetrekkene i hele høstkolleksjonen", 244)
     assert not fits
+
+
+def test_a_button_on_a_light_brand_band_has_a_label_that_reads() -> None:
+    """A brand whose main colour is light sets its band's type dark, and the
+    inverse button used to carry a dark label on that dark fill."""
+    from sendox_api.design import spec as m
+    from sendox_api.services.email_styling import contrast_ratio
+
+    kit = sentinel_kit()
+    light = kit.model_copy(
+        update={
+            "colors": kit.colors.model_copy(
+                update={"primary": "#ff849e", "on_primary": "#111111", "text": "#000000"}
+            )
+        }
+    )
+    banner = m.DarkBannerCta(
+        headline="Keep it colourful", button=m.Button(label="Find yours", url="https://s.test/")
+    )
+    dark = kit.model_copy(
+        update={
+            "colors": kit.colors.model_copy(
+                update={"primary": "#1c1c1c", "on_primary": "#ffffff", "text": "#111111"}
+            )
+        }
+    )
+    for chosen in (dark, light):
+        markup = blocks.render_section(banner, chosen, [])
+        found = re.search(r'<mj-button[^>]* background-color="([^"]+)" color="([^"]+)"', markup)
+        assert found is not None
+        assert contrast_ratio(found.group(2), found.group(1)) >= 4.5, found.groups()
+
+
+def test_a_label_too_long_for_its_card_is_a_link_not_a_broken_button() -> None:
+    from sendox_api.design import spec as m
+
+    kit = reference_kits.LOUVERA
+    products = [
+        renderer.Product(
+            title="Hotellputetrekk",
+            url="https://shop.test/1",
+            image_url="https://shop.test/1.jpg",
+            price="690 kr",
+        )
+    ]
+    short = blocks.render_section(
+        m.ProductFeature(product=m.ProductRef(product_id="1"), button_label="Se den"), kit, products
+    )
+    long = blocks.render_section(
+        m.ProductFeature(
+            product=m.ProductRef(product_id="1"), button_label="Se hotellputetrekket nå"
+        ),
+        kit,
+        products,
+    )
+    assert "<mj-button" in short and "white-space:nowrap" in short
+    assert "<mj-button" not in long and "Se hotellputetrekket nå</a>" in long
+
+
+def test_a_button_label_the_site_cannot_be_read_in_is_replaced() -> None:
+    from sendox_api.services.email_styling import contrast_ratio
+
+    kit = reference_kits.LOUVERA
+    pink = kit.model_copy(
+        update={
+            "colors": kit.colors.model_copy(
+                update={"button_bg": "#ff849e", "button_text": "#ffffff"}
+            )
+        }
+    )
+    mended = renderer.readable(pink)
+    assert mended.colors.button_bg == "#ff849e"
+    assert contrast_ratio(mended.colors.button_text, "#ff849e") >= 4.5
+    # A label that already reads is left exactly as the brand set it.
+    assert renderer.readable(kit) is kit
+    spec = EmailSpec(
+        title="t",
+        sections=[
+            HeroText(
+                headline="Hello", surface="page", button=Button(label="Go", url="https://s.test/")
+            )
+        ],
+    )
+    assert 'color="#ffffff"' not in renderer.to_mjml(spec, pink, {}).split("<mj-button", 1)[1][:400]

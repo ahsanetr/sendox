@@ -152,6 +152,19 @@ def _button(
     )
 
 
+def _on(kit: BrandKit, ground: str) -> str:
+    """The brand colour a label reads best in on this ground.
+
+    A button on the brand's band is the inverse of the band: filled with the
+    colour the band's type is set in. Its label was always the brand's text
+    colour, which is right for a dark band with white type and unreadable
+    for a brand whose band is light: a pink band sets its type near-black,
+    so the button was near-black with a black label on it.
+    """
+    colors = kit.colors
+    return max((colors.primary, colors.text, colors.bg), key=lambda c: contrast_ratio(c, ground))
+
+
 def _eyebrow(kit: BrandKit, text: str, colour: str, padding: str = "0 0 14px") -> str:
     if not text.strip():
         return ""
@@ -354,7 +367,7 @@ def hero_overlay(section: HeroOverlay, kit: BrandKit, _: list[Resolved]) -> str:
         # dark, and dark on a dark photograph is a button nobody finds.
         button = (
             f'<mj-button href="{esc(section.button.url)}" css-class="mob-btn"'
-            f' background-color="{kit.colors.on_primary}" color="{kit.colors.text}"'
+            f' background-color="{kit.colors.on_primary}" color="{_on(kit, kit.colors.on_primary)}"'
             f' border-radius="{kit.button.radius}" inner-padding="14px 34px"'
             f' font-size="14px" font-weight="{kit.button.font_weight}"'
             f' letter-spacing="0.3px" text-transform="none">'
@@ -603,7 +616,7 @@ def product_grid_2(section: ProductGrid2, kit: BrandKit, products: list[Resolved
             f"{_swatches(kit, p) if section.products[0].show_swatches else ''}"
             f'<mj-text align="center" font-size="14px" color="{kit.colors.text}"'
             f' padding="0 0 20px">{_price(kit, p)}</mj-text>'
-            f"{_button(kit, Button(label=section.button_label, url=p.url), width='100%')}"
+            f"{_action(kit, Button(label=section.button_label, url=p.url), CARD_ROOM)}"
             f"</mj-column>"
         )
 
@@ -642,7 +655,7 @@ def dark_banner_cta(section: DarkBannerCta, kit: BrandKit, _: list[Resolved]) ->
         radius = style.closing_radius if section.pill else style.radius
         parts.append(
             f'<mj-button href="{esc(section.button.url)}" css-class="mob-btn"'
-            f' background-color="{kit.colors.on_primary}" color="{kit.colors.text}"'
+            f' background-color="{kit.colors.on_primary}" color="{_on(kit, kit.colors.on_primary)}"'
             f' border-radius="{radius}" inner-padding="{style.closing_inner_padding}"'
             f' font-size="{style.font_size}" font-weight="{style.font_weight}"'
             f' letter-spacing="{style.letter_spacing}"'
@@ -784,6 +797,31 @@ def footer(section: Footer, kit: BrandKit, __: list[Resolved]) -> str:
 </mj-section>"""
 
 
+def _action(kit: BrandKit, button: Button, room: int, *, align: str = "center") -> str:
+    """A button where its label fits on one line in `room` pixels, a link where not.
+
+    A card a third of the email wide has about 150 pixels for its button, and
+    "SE HOTELLPUTETREKKET" in a brand's tracked capitals does not fit in them
+    at any setting: it broke across three lines on a phone, mid-word. A
+    label that cannot be a one-line button is an underlined link, which
+    wraps like the sentence it is.
+    """
+    *_, fits = _fitted(kit.button, button.label, room)
+    if fits:
+        return _button(kit, button, width="100%", room=room)
+    return (
+        f'<mj-text align="{align}" font-size="13px" padding="0 0 4px">'
+        f'<a href="{esc(button.url)}" style="color:{kit.colors.text};'
+        f'text-decoration:underline">{esc(button.label)}</a></mj-text>'
+    )
+
+
+# What a card's button has to fit in, by how many cards share the row.
+CARD_ROOM = 230
+COMPACT_CARD_ROOM = 150
+FEATURE_ROOM = 200
+
+
 def _card(kit: BrandKit, product: Resolved, label: str, *, compact: bool = False) -> str:
     """Name, swatches, price, button — the unit every grid is made of.
 
@@ -802,7 +840,11 @@ def _card(kit: BrandKit, product: Resolved, label: str, *, compact: bool = False
         f"{_swatches(kit, product)}"
         f'<mj-text align="center" font-size="14px" color="{kit.colors.text}"'
         f' padding="0 0 16px">{_price(kit, product)}</mj-text>'
-        f"{_button(kit, Button(label=label, url=product.url), width='100%')}"
+        + _action(
+            kit,
+            Button(label=label, url=product.url),
+            COMPACT_CARD_ROOM if compact else CARD_ROOM,
+        )
     )
 
 
@@ -896,7 +938,6 @@ def product_feature(section: ProductFeature, kit: BrandKit, products: list[Resol
     )
     pad = "0 0 0 24px" if section.image_side == "left" else "0 24px 0 0"
     italic = ' font-style="italic"' if kit.type.heading_italic else ""
-    transform = "uppercase" if kit.button.uppercase else "none"
     words = (
         f'<mj-column width="48%" vertical-align="middle" padding="{pad}">'
         f'<mj-text font-size="22px"{italic}{_heading_font(kit)} letter-spacing="-0.6px"'
@@ -906,13 +947,10 @@ def product_feature(section: ProductFeature, kit: BrandKit, products: list[Resol
         f' align="left" padding="0 0 10px">{esc(section.body)}</mj-text>'
         f'<mj-text align="left" font-size="14px" color="{kit.colors.text}"'
         f' padding="0 0 18px">{_price(kit, product)}</mj-text>'
-        f'<mj-button href="{esc(product.url)}" align="left" width="170px"'
-        f' css-class="mob-btn"'
-        f' background-color="{kit.colors.button_bg}" color="{kit.colors.button_text}"'
-        f' border-radius="{kit.button.radius}" inner-padding="{kit.button.inner_padding}"'
-        f' font-size="{kit.button.font_size}" font-weight="{kit.button.font_weight}"'
-        f' letter-spacing="{kit.button.letter_spacing}"'
-        f' text-transform="{transform}">{esc(section.button_label)}</mj-button></mj-column>'
+        + _action(
+            kit, Button(label=section.button_label, url=product.url), FEATURE_ROOM, align="left"
+        ).replace("<mj-button ", '<mj-button align="left" padding="0" ', 1)
+        + "</mj-column>"
     )
     order, direction = _beside(section, image, words)
     return (
@@ -1032,10 +1070,14 @@ def feature_tiles(section: FeatureTiles, kit: BrandKit, _: list[Resolved]) -> st
         f'<mj-column width="{width}" padding="0 4px">{tile(index, title)}</mj-column>'
         for index, title in enumerate(titles)
     )
+    # Two stay side by side on a phone. Three do not fit there: a third of
+    # 375 pixels broke "Bambusviskose" across two lines mid-word, so three or
+    # more are one under another on a phone and a row everywhere else.
+    held = f"<mj-group>{columns}</mj-group>" if len(titles) <= 2 else columns
     return (
         f"{heading}"
         f'<mj-section background-color="{kit.colors.bg}" padding="28px 20px 32px">'
-        f"<mj-group>{columns}</mj-group></mj-section>"
+        f"{held}</mj-section>"
     )
 
 

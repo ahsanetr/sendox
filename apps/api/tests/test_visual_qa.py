@@ -447,9 +447,9 @@ def test_words_that_read_but_sit_on_stripes_get_a_stronger_shade() -> None:
 
 
 def test_the_other_end_of_the_photograph_is_tried_before_the_words_come_off() -> None:
-    camera = _busy_camera({(0.6, True): _striped(10, 16)})
+    camera = _busy_camera({(0.8, True): _striped(10, 16)})
     drawn = hero_art.draw(Settings(env="test"), _hero(), KIT, photograph=camera)
-    assert camera.seen[-1] == ("overlay", 0.6, True)
+    assert camera.seen[-1] == ("overlay", 0.8, True)
     assert drawn.art.layout == "overlay"
     # Busy everywhere, at every shade: the words are set beside the picture.
     nowhere = _busy_camera({})

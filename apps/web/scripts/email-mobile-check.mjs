@@ -52,7 +52,9 @@ for (const file of files) {
       const lineHeight = parseFloat(getComputedStyle(a).lineHeight) || 0;
       const range = document.createRange();
       range.selectNodeContents(a);
-      const lines = range.getClientRects().length;
+      // Distinct line tops, not boxes: a label held on one line by a span
+      // has a box for the link and a box for the span, on the same line.
+      const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
       wrapped.push({ text, lines, lineHeight });
     }
     return {

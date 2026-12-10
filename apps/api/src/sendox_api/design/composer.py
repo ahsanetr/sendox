@@ -1380,6 +1380,13 @@ async def compose(
             spec.sections = [s for i, s in enumerate(spec.sections) if i not in gone]
             design_plan.sections = [s for i, s in enumerate(design_plan.sections) if i not in gone]
             again = story.repeats(spec)
+        if not story.opens_with_a_hook(spec) and not asked_about_story and not last:
+            asked_about_story = True
+            kept = (design_plan, spec)
+            rejected.append("no hook: the email does not open with a hero")
+            correction = story.NO_HOOK
+            log.info("composer.no_hook", tenant=str(tenant_id), first=spec.sections[1].block)
+            continue
         if again and not asked_about_story and not last:
             asked_about_story = True
             kept = (design_plan, spec)

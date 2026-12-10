@@ -841,6 +841,12 @@ def repair(
     return done, darken
 
 
+def _product_refs(section: Any) -> list[Any]:
+    from sendox_api.design import renderer
+
+    return list(renderer.refs(section))
+
+
 def apply(
     spec: Any,
     findings: list[Finding],
@@ -932,24 +938,26 @@ def apply(
                 section.art = None
                 finding.status = "fixed"
                 done.append("moved the hero's words off the photograph, onto the brand's colour")
-        elif kind == "swap_image" and getattr(section, "product", None) is not None:
-            # One product shown large: another photograph of the same
-            # product, if the brand has one. Two products photographed the
-            # same way are different pictures to a hash and twins to a
-            # reader, so this is the look's call, and this is what it gets.
-            ref = section.product
-            theirs = [
-                row.url
-                for row in pool
-                if str(getattr(row, "product_id", "") or "") == str(ref.product_id)
-                and bool(getattr(row, "url", ""))
-            ]
-            # The first is the catalogue's own, which is what is showing.
-            other = next((url for url in theirs[1:] if url != ref.photo), None)
-            if other is not None:
-                ref.photo, ref.image_url, ref.badged = other, "", False
-                finding.status = "fixed"
-                done.append(f"showed another photograph of the product in the {block} band")
+        elif kind == "swap_image" and _product_refs(section):
+            # A band of products: another photograph of one of them, if the
+            # brand has one. Two products photographed the same way are
+            # different pictures to a hash and twins to a reader, so this is
+            # the look's call, and this is what it gets. The last card is
+            # tried first: it is the one that repeats what is above it.
+            for ref in reversed(_product_refs(section)):
+                theirs = [
+                    row.url
+                    for row in pool
+                    if str(getattr(row, "product_id", "") or "") == str(ref.product_id)
+                    and bool(getattr(row, "url", ""))
+                ]
+                # The first is the catalogue's own, which is what is showing.
+                other = next((url for url in theirs[1:] if url != ref.photo), None)
+                if other is not None:
+                    ref.photo, ref.image_url, ref.badged = other, "", False
+                    finding.status = "fixed"
+                    done.append(f"showed another photograph of a product in the {block} band")
+                    break
         elif kind == "swap_image":
             current = str(getattr(section, "photo", "") or getattr(section, "image_url", ""))
             better = next(

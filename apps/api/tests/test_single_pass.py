@@ -366,3 +366,27 @@ def test_the_recap_under_a_hero_that_states_the_offer_is_dropped() -> None:
     grid = next(s for s in built.sections if s.block == "grouped_product_grid")
     assert grid.groups[0].heading == ""  # type: ignore[union-attr]
     assert story.one_heading(built) == []
+
+
+def test_an_email_that_opens_without_a_hook_is_asked_for_one_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headless = _plan("Sertifisert etter OEKO-TEX Standard 100")
+    headless["sections"] = [s for s in headless["sections"] if s["block"] != "hero_text"]
+    headless["sections"].insert(
+        1,
+        {
+            "block": "section_intro",
+            "job": "reason",
+            "purpose": "why",
+            "copy": {"heading": "Derfor bambus"},
+        },
+    )
+    whole = _plan("Sertifisert etter OEKO-TEX Standard 100")
+    result, asked = _compose(monkeypatch, [headless, whole])
+    assert asked.count(composer.AGENT) == 2
+    assert story.opens_with_a_hook(result.spec)
+    # One that still has none ships as it is rather than not at all.
+    result, asked = _compose(monkeypatch, [headless, headless])
+    assert asked.count(composer.AGENT) == 2
+    assert not story.opens_with_a_hook(result.spec)

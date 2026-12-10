@@ -152,6 +152,34 @@ def one_heading(spec: Any) -> list[str]:
     return removed
 
 
+# Blocks that can carry the hook: the first thing a reader sees.
+HOOKS = ("hero_overlay", "hero_text")
+
+
+def opens_with_a_hook(spec: Any) -> bool:
+    """Whether the first thing after the furniture is a hero.
+
+    A story is planned as a hook, the products, the proof and a close, and a
+    plan can keep three of the four: an email that began with a product card
+    under the logo was a catalogue page with a footer. Whatever the email is
+    for, something has to say so before anything is offered.
+    """
+    for section in getattr(spec, "sections", None) or []:
+        if section.block in FURNITURE:
+            continue
+        return section.block in HOOKS
+    return False
+
+
+NO_HOOK = (
+    "# Your previous email had no hook\n\n"
+    "It opened straight into a section that is not a hero. The first section after "
+    "the logo is the hook: a `hero_overlay` or a `hero_text` that says, in one "
+    "headline, what this email is about. Keep the rest of the design; add the hook "
+    "above it, saying something the sections below do not."
+)
+
+
 def correction(found: list[Repeat]) -> str:
     return (
         "# Your previous email repeated itself\n\n"
