@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -269,16 +270,36 @@ def _png(colour: tuple[int, int, int]) -> bytes:
     return buffer.getvalue()
 
 
+_SHADE = re.compile(r"rgba\(\d+,\d+,\d+,([\d.]+)\) 0,")
+
+
+def _shaded(html: str, behind: bytes) -> bytes:
+    """What a browser would show behind the words: the picture under the shade asked for."""
+    found = _SHADE.search(html)
+    alpha = float(found.group(1)) if found else 0.0
+    picture = Image.open(io.BytesIO(behind)).convert("RGB")
+    wash = Image.new("RGB", picture.size, hero_art._rgb(KIT.colors.primary))
+    buffer = io.BytesIO()
+    Image.blend(picture, wash, alpha).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 def _camera(
-    behind: dict[float, tuple[int, int, int]], sizes: dict[float, float] | None = None
+    behind: bytes, flipped: bytes | None = None, sizes: dict[float, float] | None = None
 ) -> Any:
-    """A stand-in browser: what is behind the words depends on the shade asked for."""
-    seen: list[str] = []
+    """A stand-in browser: a photograph behind the words, under whatever shade is asked for.
+
+    `flipped` is what is behind them at the other end of the picture.
+    """
+    seen: list[tuple[str, float, bool]] = []
 
     def take(html: str) -> tuple[dict[str, Any], bytes, bytes]:
-        seen.append(html)
-        shade = next((s for s in hero_art.SHADES if f",{s}) 0," in html), 0.0)
+        found = _SHADE.search(html)
         split = "position:absolute;left:0;right:0" not in html
+        other_end = "left:0;right:0;top:0" in html
+        seen.append(
+            ("split" if split else "overlay", float(found.group(1)) if found else 0.0, other_end)
+        )
         size = 22.0 * (
             1.25 if "font-size:28px" in html else 1.12 if "font-size:25px" in html else 1.0
         )
@@ -298,10 +319,11 @@ def _camera(
                 "over": "ground" if split else "photo",
             },
         ]
+        picture = flipped if other_end and flipped is not None else behind
         return (
             {"height": 640, "type": lines, "photo": True},
             _png((90, 90, 90)),
-            _png(behind.get(shade, (240, 240, 240))),
+            _shaded(html, picture),
         )
 
     take.seen = seen  # type: ignore[attr-defined]
@@ -340,19 +362,33 @@ def test_the_hero_is_composed_from_the_brand_kit_and_nothing_else() -> None:
     assert 'data-type="headline"' in html and 'data-type="button"' in html
 
 
-def test_the_shade_is_strengthened_until_the_words_read() -> None:
-    camera = _camera({0.38: (200, 200, 200), 0.6: (150, 150, 150), 0.8: (60, 60, 60)})
-    drawn = hero_art.draw(Settings(env="test"), _hero(), KIT, photograph=camera)
-    assert drawn.art.layout == "overlay"
-    assert drawn.art.contrast >= hero_art.MIN_CONTRAST
-    assert len(camera.seen) == 3
+def test_the_shade_is_only_as_dark_as_the_words_need() -> None:
+    """A photograph that is already dark gets none; a lighter one gets the lightest that reads."""
+    dark = _camera(_png((30, 30, 30)))
+    drawn = hero_art.draw(Settings(env="test"), _hero(), KIT, photograph=dark)
+    assert dark.seen == [("overlay", 0.0, False)]
+    assert drawn.art.layout == "overlay" and drawn.art.contrast >= hero_art.MIN_CONTRAST
+
+    grey = _camera(_png((140, 140, 140)))
+    drawn = hero_art.draw(Settings(env="test"), _hero(), KIT, photograph=grey)
+    assert drawn.art.layout == "overlay" and drawn.art.contrast >= hero_art.MIN_CONTRAST
+    # Photographed bare, then drawn once with the shade worked out from it.
+    assert [shot[0] for shot in grey.seen] == ["overlay", "overlay"]
+    shade = grey.seen[-1][1]
+    assert 0 < shade <= hero_art.MAX_SHADE
+    # And no darker than that: a step lighter would not have read.
+    lighter = _shaded(f"rgba(0,0,0,{round(shade - hero_art.SHADE_STEP, 2)}) 0,", _png((140,) * 3))
+    line = [{"over": "photo", "box": [60, 300, 480, 120], "color": "rgb(255, 255, 255)"}]
+    assert hero_art.lowest_contrast(lighter, line) < hero_art.MIN_CONTRAST * hero_art.MARGIN
 
 
-def test_words_that_no_shade_makes_readable_come_off_the_photograph() -> None:
-    camera = _camera({})  # bright behind the words whatever the shade
+def test_words_that_would_need_a_heavy_shade_come_off_the_photograph() -> None:
+    camera = _camera(_png((245, 245, 245)))  # bright behind the words at both ends
     drawn = hero_art.draw(Settings(env="test"), _hero(), KIT, photograph=camera)
     assert drawn.art.layout == "split"
     assert drawn.art.contrast >= hero_art.MIN_CONTRAST
+    # Never drawn under a heavy shade to find out: both ends bare, then beside it.
+    assert camera.seen == [("overlay", 0.0, False), ("overlay", 0.0, True), ("split", 0.0, False)]
 
 
 def test_a_hero_too_small_for_a_phone_is_drawn_larger() -> None:
@@ -413,50 +449,29 @@ def _striped(dark: int, light: int) -> bytes:
     return buffer.getvalue()
 
 
-def _busy_camera(behind: dict[tuple[float, bool], bytes]) -> Any:
-    seen: list[tuple[str, float, bool]] = []
-
-    def take(html: str) -> tuple[dict[str, Any], bytes, bytes]:
-        shade = next((s for s in hero_art.SHADES if f",{s}) 0," in html), 0.0)
-        split = "position:absolute;left:0;right:0" not in html
-        flipped = "left:0;right:0;top:0" in html
-        seen.append(("split" if split else "overlay", shade, flipped))
-        line = {
-            "kind": "headline",
-            "box": [60, 300, 480, 120],
-            "size": 54,
-            "color": "rgb(255, 255, 255)",
-            "over": "ground" if split else "photo",
-        }
-        bare = behind.get((shade, flipped), _striped(10, 120))
-        return {"height": 640, "type": [line], "photo": True}, _png((9, 9, 9)), bare
-
-    take.seen = seen  # type: ignore[attr-defined]
-    return take
-
-
-def test_words_that_read_but_sit_on_stripes_get_a_stronger_shade() -> None:
+def test_words_that_read_but_sit_on_stripes_get_a_shade_that_calms_them() -> None:
     """Every pixel clears the contrast bar and the line still sits on a pattern."""
-    stripes = _striped(10, 60)
+    stripes = _striped(10, 45)
     assert hero_art.lowest_contrast(stripes, [{"over": "photo", "box": [0, 0, 60, 64]}]) >= 4.5
     assert hero_art.busiest(stripes, [{"over": "photo", "box": [0, 0, 60, 64]}]) > hero_art.MAX_BUSY
-    camera = _busy_camera({(0.38, False): stripes, (0.6, False): _striped(10, 22)})
+    camera = _camera(stripes)
     drawn = hero_art.draw(Settings(env="test"), _hero(), KIT, photograph=camera)
-    assert camera.seen == [("overlay", 0.38, False), ("overlay", 0.6, False)]
+    assert [shot[0] for shot in camera.seen] == ["overlay", "overlay"]
+    assert 0 < camera.seen[-1][1] <= hero_art.MAX_SHADE
     assert drawn.art.layout == "overlay" and drawn.art.busy <= hero_art.MAX_BUSY
 
 
 def test_the_other_end_of_the_photograph_is_tried_before_the_words_come_off() -> None:
-    camera = _busy_camera({(0.8, True): _striped(10, 16)})
+    camera = _camera(_striped(10, 250), flipped=_png((25, 25, 25)))
     drawn = hero_art.draw(Settings(env="test"), _hero(), KIT, photograph=camera)
-    assert camera.seen[-1] == ("overlay", 0.8, True)
+    assert camera.seen == [("overlay", 0.0, False), ("overlay", 0.0, True)]
     assert drawn.art.layout == "overlay"
-    # Busy everywhere, at every shade: the words are set beside the picture.
-    nowhere = _busy_camera({})
+    # Busy at both ends: the words are set beside the picture.
+    nowhere = _camera(_striped(10, 250))
     assert hero_art.draw(Settings(env="test"), _hero(), KIT, photograph=nowhere).art.layout == (
         "split"
     )
-    assert len(nowhere.seen) == len(hero_art.SHADES) + len(hero_art.FLIPPED) + 1
+    assert len(nowhere.seen) == 3
 
 
 def test_qa_moves_a_drawn_heros_words_off_a_busy_photograph(tmp_path: Path) -> None:

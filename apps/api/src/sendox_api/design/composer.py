@@ -1284,6 +1284,7 @@ async def compose(
     # again: the second go is not guaranteed to assemble at all.
     kept: tuple[DesignPlan, EmailSpec] | None = None
     asked_about_figures = asked_about_story = asked_about_quotes = False
+    asked_about_voice = False
     attempts = 0
 
     for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -1421,6 +1422,19 @@ async def compose(
             continue
         if quoted:
             story.unquoted(spec, quoted)
+
+        spoken = story.customer_voice(
+            spec, f"{brand_context}\n{product_context}\n{request}", kit.language
+        )
+        if spoken and not asked_about_voice and not last:
+            asked_about_voice = True
+            kept = (design_plan, spec)
+            rejected.append("a customer's voice nobody said: " + "; ".join(spoken[:3]))
+            correction = story.voice_correction(spoken)
+            log.info("composer.customer_voice", tenant=str(tenant_id), lines=spoken[:3])
+            continue
+        if spoken:
+            log.warning("composer.customer_voice_kept", tenant=str(tenant_id), lines=spoken[:3])
 
         if not story.opens_with_a_hook(spec) and not asked_about_story and not last:
             asked_about_story = True

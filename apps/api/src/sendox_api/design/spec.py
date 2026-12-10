@@ -478,6 +478,22 @@ class IconUspRow(BaseModel):
     on_dark: bool = False
 
 
+class RatingRow(BaseModel):
+    """The shop's own published star rating and review count, as proof.
+
+    The score and the count are drawn from the shop's site: you never type
+    them. Only for a brand whose context states a published rating.
+    """
+
+    block: Literal["rating_row"] = "rating_row"
+    # A short line above the figure, or nothing.
+    eyebrow: str = Field(default="", max_length=40)
+    # The words after the count, in the brand's language: "reviews",
+    # "anmeldelser fra kunder". No figures.
+    caption: str = Field(..., max_length=60)
+    surface: Surface = "page"
+
+
 class FinePrint(BaseModel):
     """Conditions, directly under the thing they condition.
 
@@ -515,6 +531,7 @@ Section = Annotated[
     | FinePrint
     | UspRow
     | IconUspRow
+    | RatingRow
     | Footer,
     Field(discriminator="block"),
 ]

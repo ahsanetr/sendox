@@ -553,11 +553,12 @@ def test_a_colour_that_is_not_a_hex_is_refused(client: TestClient, settings: Set
                 swatch.correct(session, tenant, title="Formsydd laken - Isblå", hex_value=wrong)
 
 
-def test_dots_are_drawn_only_when_every_colour_is_known(
+def test_dots_are_drawn_for_known_colours_and_the_rest_are_counted(
     client: TestClient, settings: Settings
 ) -> None:
-    """A strip with three dots and five names reads as five colours of which
-    three exist, so it is all of them or none."""
+    """A dot for every colour somebody is sure of, at most six, and "+N" for
+    the colourways with none: honest about how many there are."""
+    from sendox_api.design import blocks, renderer
     from sendox_api.design.kit import BrandKit
 
     tenant, _ = _workspace(client)
@@ -578,13 +579,15 @@ def test_dots_are_drawn_only_when_every_colour_is_known(
         assert dots == []
         assert len(names) == 8
 
-        # One colour known is still not enough.
+        # One colour known: its dot, and the other seven counted after it.
         rows[0].swatch_hex = "#87adc5"
         rows[0].swatch_confidence = 0.9
         rows[0].swatch_source = "sampled"
         session.flush()
         dots, names = designer._swatches_for(lead, rows, kit)
-        assert dots == [], "a partial strip misrepresents how many colours there are"
+        assert len(dots) == 1 and len(names) == 8
+        card = renderer.Product(title="Laken", url="u", swatches=dots, colour_names=names)
+        assert "#87adc5" in blocks._swatches(kit, card) and "+7" in blocks._swatches(kit, card)
 
         # All of them known: dots.
         for index, row in enumerate(rows):
@@ -594,6 +597,10 @@ def test_dots_are_drawn_only_when_every_colour_is_known(
         session.flush()
         dots, names = designer._swatches_for(lead, rows, kit)
         assert len(dots) == len(names) == 8
+        # Six dots at most, and the other two counted.
+        card = renderer.Product(title="Laken", url="u", swatches=dots, colour_names=names)
+        markup = blocks._swatches(kit, card)
+        assert markup.count("border-radius:50%") == blocks.MAX_DOTS and "+2" in markup
 
 
 def test_a_colour_nobody_is_sure_of_is_not_drawn(client: TestClient, settings: Settings) -> None:
@@ -716,3 +723,48 @@ def test_the_backfill_never_overwrites_what_the_merchant_set(
     with tenant_session(settings, tenant) as session:
         assert brand_profile.backfill_display_name(session, tenant) is None
         assert brand_profile.resolve_locale(session, tenant).display_name == "Bosant"
+
+
+def test_a_grid_never_leaves_a_card_on_a_row_of_its_own(
+    client: TestClient, settings: Settings
+) -> None:
+    """Five is completed to six from the same kind of product, or cut to four."""
+    from sendox_api.design.spec import EmailSpec, GroupedProductGrid, ProductGroup, ProductRef
+
+    tenant, _ = _workspace(client)
+    with tenant_session(settings, tenant) as session:
+        for index in range(6):
+            session.add(
+                Product(
+                    tenant_id=tenant,
+                    shopify_product_id=f"7{index}",
+                    title=f"Håndkle {index}",
+                    product_type="Håndklær" if index < 4 else "Tepper",
+                    price=100.0,
+                    currency="NOK",
+                    image_url=f"https://shop.test/{index}.jpg",
+                )
+            )
+        session.commit()
+
+    def grid(*ids: str) -> EmailSpec:
+        group = ProductGroup(heading="", products=[ProductRef(product_id=i) for i in ids])
+        return EmailSpec(title="t", sections=[GroupedProductGrid(groups=[group])])
+
+    with tenant_session(settings, tenant) as session:
+        _, resolved = designer._catalogue_for_composer(session, tenant)
+
+        # One short of a pair, and the catalogue has another towel: completed.
+        spec = grid("70")
+        designer.even_grids(spec, session, resolved)
+        assert [ref.product_id for ref in spec.sections[0].groups[0].products] == ["70", "71"]
+
+        # Three is a row of three and is left alone.
+        spec = grid("70", "71", "72")
+        assert designer.even_grids(spec, session, resolved) == []
+        assert len(spec.sections[0].groups[0].products) == 3
+
+        # A lone blanket has another blanket to stand beside.
+        spec = grid("74")
+        designer.even_grids(spec, session, resolved)
+        assert [ref.product_id for ref in spec.sections[0].groups[0].products] == ["74", "75"]

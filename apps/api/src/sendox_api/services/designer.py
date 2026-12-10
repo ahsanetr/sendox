@@ -737,9 +737,143 @@ def _swatches_for(
         pair = (hex_value, row.handle or product.handle or "")
         if pair not in dots:
             dots.append(pair)
-    # All of them or none: a strip with three dots and five names reads as
-    # five colours of which three exist.
-    return (dots if len(dots) == len(names) else []), names
+    # Every dot somebody is sure of. The card counts the colourways it has no
+    # dot for after them, so three dots beside five names is "three and two
+    # more", not five colours of which three exist.
+    return dots, names
+
+
+def available_block(kit: Any, resolved: dict[str, Any], titles: dict[str, str]) -> str:
+    """What this brand has that an email can use, said once and plainly.
+
+    A design can only use what it knows is there. Bosant sells its sheets in
+    seventeen colours and publishes a rating from thousands of customers, and
+    an email for it showed neither, because nothing told the designer either
+    existed. Everything here is a fact already held about the brand — the
+    list says that it exists and which block shows it, never the figure
+    itself where the figure is drawn at render.
+    """
+    lines = ["# Available for this brand", ""]
+    coloured = [
+        title
+        for title, key in titles.items()
+        if len(getattr(resolved.get(key), "colour_names", []) or []) > 1
+    ]
+    if coloured:
+        most = max(len(resolved[titles[title]].colour_names) for title in coloured)
+        lines.append(
+            f"- **Colours.** {len(coloured)} products come in several colours (up to {most}). "
+            "A product card shows them under the product as colour dots by itself; a "
+            "`swatch_strip` makes one product's colours a section of their own. Worth "
+            "using when colour is part of the choice."
+        )
+    else:
+        lines.append("- **Colours.** No product here comes in more than one colour.")
+    rating = getattr(kit, "rating", None)
+    if rating is not None:
+        whose = f"for {rating.subject}" if rating.subject else "for the shop as a whole"
+        lines.append(
+            f"- **A published rating** {whose}, with its review count, read from the shop's "
+            "own site. The `rating_row` block shows it as proof, drawing both figures "
+            "itself: never type a score or a number of reviews anywhere."
+        )
+    else:
+        lines.append(
+            "- **No published rating** has been read for this shop: state no score, no "
+            "star count and no number of reviews."
+        )
+    usps = [usp.lead for usp in getattr(kit, "usps", []) if usp.lead]
+    if usps:
+        lines.append(
+            "- **Reassurances the shop states** (delivery, returns, certifications): "
+            + "; ".join(usps[:6])
+            + ". The `usp_row` and `icon_usp_row` blocks show them."
+        )
+    lines.append(
+        '- **Photographs** by kind are counted under "What there is to show": scenes '
+        "for a hero or a lifestyle band, close-ups as supporting pictures."
+    )
+    return "\n".join(lines)
+
+
+def even_grids(spec: Any, session: Session, resolved: dict[str, Any]) -> list[str]:
+    """No card left on a row of its own. Returns what was done.
+
+    A grid is two across, so it holds an even number; three is one row of
+    three. A group one short of even is completed with another product of
+    the same kind from the catalogue — same type, or failing that the same
+    shop collection — that the email does not already show and that has a
+    photograph. Where the catalogue has none, a last card left over from
+    the group above it is left out: five is four and a gap, and four is a
+    grid. One product under a heading of its own stays: that is a choice.
+    """
+    from sendox_api.design.spec import ProductRef
+    from sendox_api.models.contact import Collection
+
+    notes: list[str] = []
+    shown = {ref.product_id for section in spec.sections for ref in _refs(section)}
+    rows: dict[str, Product] | None = None
+    collections: list[Collection] | None = None
+
+    def another_like(ids: list[str]) -> str | None:
+        nonlocal rows, collections
+        if rows is None:
+            rows = {row.shopify_product_id: row for row in session.scalars(select(Product))}
+            collections = list(session.scalars(select(Collection)))
+        mine = [rows[i] for i in ids if i in rows]
+        types = {row.product_type for row in mine if row.product_type}
+        families = {row.family_key for row in mine if row.family_key}
+        together = [
+            set(group.product_ids or [])
+            for group in collections or []
+            if any(i in (group.product_ids or []) for i in ids)
+        ]
+
+        def of_a_type(row: Product) -> bool:
+            return bool(types) and row.product_type in types
+
+        def in_a_collection(row: Product) -> bool:
+            return any(row.shopify_product_id in group for group in together)
+
+        for same in (of_a_type, in_a_collection):
+            for key, row in sorted(rows.items(), key=lambda item: item[1].title):
+                if key in shown or key not in resolved or not row.image_url:
+                    continue
+                # Another colour of something already shown is not another product.
+                if row.family_key and row.family_key in families:
+                    continue
+                if same(row):
+                    return key
+        return None
+
+    for section in spec.sections:
+        if section.block != "grouped_product_grid":
+            continue
+        alone: list[Any] = []
+        for index, group in enumerate(section.groups):
+            count = len(group.products)
+            if count % 2 == 0 or count == 3:
+                continue
+            found = another_like([ref.product_id for ref in group.products])
+            if found is not None:
+                group.products.append(ProductRef(product_id=found))
+                shown.add(found)
+                notes.append("completed a row of products with one more of the same kind")
+            elif index and not group.heading.strip():
+                # The fifth of five: the tail of the group above it, with
+                # nothing to stand beside. Four is a grid.
+                alone.append(group)
+                shown.discard(group.products[0].product_id)
+                notes.append("left out the last product of a grid so no card stands alone")
+        if alone:
+            section.groups = [group for group in section.groups if group not in alone]
+    return notes
+
+
+def _refs(section: Any) -> list[Any]:
+    from sendox_api.design import renderer as block_renderer
+
+    return list(block_renderer.refs(section))
 
 
 # Blocks that set type over a photograph. Anywhere else an image is just an
@@ -1640,6 +1774,27 @@ async def _pictures_made_ours(
 DESCRIBED_AT_BUILD = 24
 
 
+def _look_read_when_due(session: Session, tenant_id: uuid.UUID) -> None:
+    """Ask a worker to read the shop's button, rating and colours, if nobody has.
+
+    Not waited for: it is a handful of requests a second apart, and this
+    email is built from what is known now. The next one has it.
+    """
+    from sendox_api.models import BrandProfile
+    from sendox_api.services import brand_look
+
+    profile = session.scalars(select(BrandProfile)).one_or_none()
+    if profile is None or not brand_look.due(profile):
+        return
+    try:
+        from sendox_api.tasks import read_brand_look
+
+        read_brand_look.delay(str(tenant_id))
+        log.info("designer.look_read_queued", tenant=str(tenant_id))
+    except Exception as exc:  # noqa: BLE001 - a broker that is down must not stop a build
+        log.warning("designer.look_read_not_queued", error=str(exc)[:200])
+
+
 async def _pictures_described(settings: Settings, session: Session, tenant_id: uuid.UUID) -> None:
     """Make sure the designer is not choosing among pictures nobody has looked at.
 
@@ -1713,6 +1868,7 @@ async def render_composed(
     )
     brand_resolver.handed_to(context, composer.AGENT)
 
+    _look_read_when_due(session, tenant_id)
     kit = derive.load(session, tenant_id)
     titles, resolved = _catalogue_for_composer(session, tenant_id, message.goal or "")
 
@@ -1756,7 +1912,7 @@ async def render_composed(
         product_ids=titles,
         images=images,
         asset_pool=pool,
-        image_counts=image_counts,
+        image_counts=f"{image_counts}\n\n{available_block(kit, resolved, titles)}".strip(),
         destinations=destinations,
         requested_by=requested_by,
         title=(message.subject_variants[0] if message.subject_variants else ""),
@@ -1773,6 +1929,7 @@ async def render_composed(
         message.generated_at = datetime.now(UTC)
 
     legible = _hero_takes_a_photograph(composition.spec, pool)
+    legible += even_grids(composition.spec, session, resolved)
     legible += await make_heroes_readable(settings, session, composition.spec, pool, kit)
     legible += _finish(composition.spec)
     legible += _only_what_draws(composition.spec, kit, resolved)

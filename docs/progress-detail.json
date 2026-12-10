@@ -345,6 +345,10 @@
  "changelog": [
   {
    "date": "2026-12-10",
+   "note": "From a second production studio test. The shade behind a hero's words is now the lightest one at which they read (4.5:1), worked out from the photograph, and never heavier than half strength: where the words would need more they are tried at the other end of the picture and otherwise set on the brand's colour beside it. A brand's button is read from its own site (corner, case, weight, fill) and is the one button style in an email; a reference email no longer changes it. Three products are one row of three and a two-across grid always holds an even number, completed from the same kind of product where the catalogue has one. Product cards show up to six colour dots and count the rest. The shop's published rating and review count are read from its pages, exactly or not at all, and shown by a new proof block that draws both figures itself. The design pass is told what the brand has available (colours, rating, reassurances, photographs by kind). No line is written in the first person as a customer unless it is a real review in the brand's material."
+  },
+  {
+   "date": "2026-12-10",
    "note": "From a production studio test. Pictures are now described by kind when a shop is crawled and when an email is built: the step existed and was never called, so a brand with rooms in its product galleries was told it had no scenes and its hero was set in type. A hero carries the brand's photograph whenever one exists. A picture with an empty half, such as a website banner, is cropped to its subject or used behind the hero's words, never shown on its own. No line is put in quotation marks unless the brand's own material contains it. An email that is not about an offer shows no badge, no struck-through price and no sale wording. Three products are a grid of two and one. The design critic's rubric was tightened again and its calibration extended to six planted flaws: the clean email scores 16 and the flawed copies 12 to 15, each marked down for its flaw. The studio now resets its panels for each draft."
   },
   {

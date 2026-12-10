@@ -140,7 +140,12 @@ class Typography(BaseModel):
 
 
 class ButtonStyle(BaseModel):
-    """Square and shouting, or a soft pill. Both are one brand's whole voice."""
+    """Square and shouting, or a soft pill. Both are one brand's whole voice.
+
+    One style for every button in an email, read from the brand's own site
+    where it has been (`site_buttons`). A reference email shapes a layout and
+    never a button.
+    """
 
     radius: str = "0"
     inner_padding: str = "16px 20px"
@@ -148,10 +153,25 @@ class ButtonStyle(BaseModel):
     font_weight: str = "600"
     letter_spacing: str = "2px"
     uppercase: bool = True
-    # The closing call to action is often the one pill in an otherwise square
-    # email, so it gets its own values rather than a block inventing them.
+    # Kept for kits stored before a brand had one button: nothing reads it.
+    # The closing call to action is the same button as every other, larger.
     closing_radius: str = "30px"
     closing_inner_padding: str = "18px 48px"
+
+
+class Rating(BaseModel):
+    """The rating the shop itself publishes, exactly as it publishes it.
+
+    Read off its pages (`site_proof`) and never written by a model or
+    rounded. `subject` is empty for the shop's own rating and a product's
+    name where the figure belongs to one product.
+    """
+
+    value: float
+    count: int
+    best: float = 5.0
+    subject: str = ""
+    source: str = ""
 
 
 class Usp(BaseModel):
@@ -196,6 +216,8 @@ class BrandKit(BaseModel):
     announcement: str = ""
 
     usps: list[Usp] = Field(default_factory=list)
+    # None for a shop that publishes no exact rating, and then no block shows one.
+    rating: Rating | None = None
     footer_links: list[FooterLink] = Field(default_factory=list)
     # What a shop's own footer carries beyond its help pages, each read off
     # the brand's site and none of them written by a model: the categories it
