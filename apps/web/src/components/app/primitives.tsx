@@ -18,7 +18,7 @@ export function Figures({
       {items.map((item) => (
         <div key={item.label} className="panel flex flex-col gap-1.5 px-[1.125rem] py-4">
           <dt className="text-[0.8125rem] text-muted-foreground">{item.label}</dt>
-          <dd className="tabular text-[1.625rem] font-bold tracking-[-0.02em]">
+          <dd className="tabular text-[1.625rem] font-bold tracking-[-0.02em]" style={{ fontFamily: "var(--font-poppins), var(--font-inter), sans-serif" }}>
             {item.value}
           </dd>
           {item.hint && (
@@ -63,7 +63,7 @@ export function Section({
   }[tone];
 
   return (
-    <section className="px-8 pt-6">
+    <section className="px-4 sm:px-8 pt-6">
       {(title || description || action) && (
         <div className="mb-3.5 flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">
@@ -107,7 +107,7 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="panel flex flex-col items-center px-8 py-12 text-center">
+    <div className="panel flex flex-col items-center px-4 sm:px-8 py-12 text-center">
       <div className="grid size-12 place-items-center rounded-xl bg-teal-soft">
         <Icon className="size-5 text-teal" aria-hidden strokeWidth={2} />
       </div>
@@ -118,13 +118,17 @@ export function EmptyState({
   );
 }
 
-/** The design's badge: 11px, 600, a tonal fill with its own darker text — not a
- *  tint of the status colour, which goes illegible on white at small sizes. */
+/** The design's status chip: fully rounded, a dot in the status colour, and a
+ *  tonal fill with its own darker text. A tint of the status colour itself goes
+ *  illegible on white at this size. */
 export function Pill({
   tone = "neutral",
+  dot = true,
   children,
 }: {
   tone?: "neutral" | "positive" | "attention" | "critical" | "accent" | "teal" | "authored";
+  /** The leading dot. Off for a chip that carries its own icon. */
+  dot?: boolean;
   children: ReactNode;
 }) {
   const tones = {
@@ -138,8 +142,9 @@ export function Pill({
   } as const;
   return (
     <span
-      className={`inline-flex shrink-0 items-center rounded-md px-2 py-0.5 text-[0.6875rem] font-semibold ${tones[tone]}`}
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${tones[tone]}`}
     >
+      {dot && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current opacity-70" />}
       {children}
     </span>
   );
@@ -157,7 +162,7 @@ export function Button({
   disabled,
   children,
 }: {
-  variant?: "primary" | "quiet";
+  variant?: "primary" | "quiet" | "soft";
   type?: "button" | "submit";
   onClick?: () => void;
   disabled?: boolean;
@@ -168,13 +173,15 @@ export function Button({
       "bg-primary font-semibold text-primary-foreground hover:bg-primary-strong active:bg-primary-deep",
     quiet:
       "border border-input bg-card font-medium text-foreground hover:bg-surface-sunken",
+    // The tinted one: an action that matters but is not the one on the page.
+    soft: "bg-primary-soft font-semibold text-primary-soft-foreground hover:bg-[#e6f0cf]",
   } as const;
   return (
     <button
       type={type}
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex h-10 shrink-0 cursor-pointer items-center justify-center rounded-lg px-4 transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-40 ${styles[variant]}`}
+      className={`inline-flex h-10 shrink-0 cursor-pointer items-center justify-center rounded-full px-5 transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-40 ${styles[variant]}`}
     >
       {children}
     </button>

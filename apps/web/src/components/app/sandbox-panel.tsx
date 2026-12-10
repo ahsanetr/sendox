@@ -54,11 +54,11 @@ export function SandboxPanel() {
         </span>
         <div>
           <h3 className="font-semibold tracking-[-0.01em]">
-            Try the agents on a real brand
+            Add a brand from its website
           </h3>
           <p className="text-[0.8125rem] text-muted-foreground">
-            Reads a shop&rsquo;s public pages and catalogue, then runs every
-            agent.
+            Sendox reads the shop&rsquo;s public pages and products, learns
+            the brand, and drafts a first email.
           </p>
         </div>
       </div>
@@ -71,8 +71,7 @@ export function SandboxPanel() {
 
       {started && (
         <p className="rounded-lg bg-primary-soft px-3.5 py-2.5 text-[0.8125rem] text-primary-soft-foreground">
-          Building <strong>{started}</strong>. It takes a few minutes — the
-          crawl is deliberately slow, because that is somebody&rsquo;s shop.
+          Reading <strong>{started}</strong>. This takes a few minutes.
           Progress shows on Home.
         </p>
       )}
@@ -90,13 +89,13 @@ export function SandboxPanel() {
           className="h-11 min-w-[14rem] flex-1 rounded-lg border border-input bg-card px-3 outline-none transition placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/25"
         />
         <Button onClick={() => void start()} disabled={busy || !url.trim()}>
-          {busy ? "Starting…" : "Run the agents"}
+          {busy ? "Starting…" : "Add brand"}
         </Button>
       </div>
 
       <p className="text-xs text-muted-foreground text-pretty">
-        The workspace this creates can never send email, and no contacts are
-        imported. The brand was not asked, so nothing is written to anybody.
+        A brand added this way is for trying Sendox out: it has no contacts
+        and cannot send email.
       </p>
     </div>
   );

@@ -37,7 +37,7 @@ export default function TemplatesPage() {
           <EmptyState
             icon={BookOpen}
             headline="The library is empty"
-            body="Run `make seed-templates` to load the archetypes."
+            body="Email templates will appear here once they have been added."
           />
         ) : (
           <ul className="stagger grid gap-4 lg:grid-cols-2">

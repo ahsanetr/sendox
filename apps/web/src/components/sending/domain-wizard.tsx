@@ -13,7 +13,7 @@ import {
   removeSendingDomain,
   setSender,
 } from "@/lib/api";
-import { useSession } from "@/lib/session";
+import { useDeveloperView, useSession } from "@/lib/session";
 import { usePolledResource } from "@/lib/use-polled-resource";
 import { Button, EmptyState, Pill } from "@/components/app/primitives";
 
@@ -97,7 +97,7 @@ export function DomainWizard() {
         </p>
         {data?.configured === false && (
           <p className="mt-3 rounded-lg bg-attention-soft px-3 py-2 text-[0.8125rem] text-attention-soft-foreground">
-            No AWS credentials are configured, so no domain can be registered yet.
+            Email sending is not set up on this server yet, so no domain can be added.
           </p>
         )}
         {error && (
@@ -125,25 +125,31 @@ export function DomainWizard() {
 /** What Amazon will currently allow. Shown first because it bounds everything
  *  below it: a verified domain on an account that cannot send is not progress. */
 function Quota({ data }: { data: SendingOverview | null | undefined }) {
+  const developer = useDeveloperView();
   if (!data?.quota) return null;
   const { quota } = data;
   return (
     <div className="panel flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3.5">
       <span className="flex items-center gap-2 text-[0.8125rem] font-medium">
-        Amazon SES
+        Sending
         <Pill tone={quota.sandbox ? "attention" : "positive"}>
-          {quota.sandbox ? "Sandbox" : "Production"}
+          {quota.sandbox ? "Test mode" : "Live"}
         </Pill>
-        <span className="text-xs font-normal text-muted-foreground">{data.region}</span>
+        {developer && (
+          <span className="text-xs font-normal text-muted-foreground">
+            Amazon SES · {data.region}
+          </span>
+        )}
       </span>
       <span className="text-xs text-muted-foreground">
-        {quota.remaining_today.toLocaleString()} of {quota.max_per_day.toLocaleString()} left
-        today · {quota.max_per_second}/second
+        {quota.remaining_today.toLocaleString()} of {quota.max_per_day.toLocaleString()} emails
+        left today
+        {developer && ` · ${quota.max_per_second}/second`}
       </span>
       {quota.sandbox && (
         <span className="text-xs text-attention-soft-foreground">
-          Sandbox only delivers to verified addresses. Request production access in the
-          AWS console before sending to a real list.
+          In test mode, emails only reach addresses that have been verified.
+          {developer && " Request production access in the AWS console before sending to a real list."}
         </span>
       )}
     </div>
@@ -178,7 +184,7 @@ function DomainCard({
   const label = {
     verified: "Authenticated",
     pending: "Waiting on DNS",
-    failed: "Amazon gave up",
+    failed: "Could not be verified",
   } as const;
   const outstanding = entry.records.filter((r) => r.ok === false).length;
 

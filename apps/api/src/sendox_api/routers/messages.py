@@ -27,7 +27,7 @@ import structlog
 from fastapi import APIRouter, HTTPException, Response, status
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sendox_api.clients import claude
@@ -37,11 +37,14 @@ from sendox_api.db import tenant_session
 from sendox_api.dependencies import SettingsDep, Workspace
 from sendox_api.design import review
 from sendox_api.models import (
+    ConsentState,
+    Contact,
     EmailRender,
     MemberRole,
     Message,
     MessageChannel,
     PromptLog,
+    SendRun,
     Validation,
 )
 from sendox_api.services import (
@@ -54,6 +57,7 @@ from sendox_api.services import (
     offer,
     personalisation,
     prompts,
+    tracking,
     validation,
 )
 from sendox_api.services.copywriter import Brief
@@ -109,6 +113,61 @@ def _summary(message: Message) -> dict[str, Any]:
     }
 
 
+def _overview(session: Session, rows: list[Message]) -> dict[uuid.UUID, dict[str, Any]]:
+    """What the list shows beside each message: how it checked out and how it did.
+
+    The newest validation and the newest send of each, read in two queries
+    rather than two per row. Engagement is counted only for a run that has
+    left, since nothing can have been opened before then.
+
+    Nothing here is estimated. A message that was never checked has no
+    `checks`, and one that was never sent has no `send` — the list shows a
+    dash for those, which is the truth, where a made-up figure would not be.
+    """
+    out: dict[uuid.UUID, dict[str, Any]] = {
+        row.id: {
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "checks": None,
+            "send": None,
+        }
+        for row in rows
+    }
+    if not rows:
+        return out
+
+    for check in session.scalars(select(Validation).order_by(Validation.created_at)):
+        if check.message_id not in out:
+            continue
+        findings = check.findings or []
+        # Later rows overwrite earlier ones, which leaves the newest.
+        out[check.message_id]["checks"] = {
+            "verdict": check.verdict.value,
+            "confidence": round(check.confidence, 4),
+            "blockers": sum(1 for f in findings if f.get("severity") == "blocker"),
+            "warnings": sum(1 for f in findings if f.get("severity") == "warning"),
+        }
+
+    for run in session.scalars(select(SendRun).order_by(SendRun.created_at)):
+        if run.message_id not in out:
+            continue
+        sent: dict[str, Any] = {
+            "status": run.status.value,
+            "total": run.total,
+            "sent": run.sent_count,
+            "at": (run.finished_at or run.started_at or run.created_at).isoformat(),
+            "open_rate": None,
+            "click_rate": None,
+        }
+        if run.sent_count:
+            report = tracking.engagement(session, run.id)
+            if report.delivered:
+                sent["open_rate"] = round(report.open_rate, 4)
+                sent["click_rate"] = round(report.click_rate, 4)
+        out[run.message_id]["send"] = sent
+
+    return out
+
+
 def _detail(message: Message) -> dict[str, Any]:
     """The whole draft, with the copy shown as a reader would see it.
 
@@ -137,12 +196,20 @@ def _detail(message: Message) -> dict[str, Any]:
 async def list_messages(workspace: Workspace, settings: SettingsDep) -> dict[str, Any]:
     with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
         rows = list(session.scalars(select(Message).order_by(Message.created_at.desc())))
+        overview = _overview(session, rows)
         return {
             "ready": claude.is_configured(settings),
             "tokens": personalisation.catalogue(),
             "templates": prompts.catalogue(),
             "layouts": email_layouts.catalogue(),
-            "messages": [_summary(row) for row in rows],
+            # Everybody who has agreed to email: who a send would reach today.
+            "audience": session.scalar(
+                select(func.count())
+                .select_from(Contact)
+                .where(Contact.email_consent == ConsentState.SUBSCRIBED)
+            )
+            or 0,
+            "messages": [{**_summary(row), **overview.get(row.id, {})} for row in rows],
         }
 
 

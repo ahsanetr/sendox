@@ -337,7 +337,7 @@ export function BrandGuidelines() {
   const yourCount = countYours(draft, derived);
 
   return (
-    <div className="px-8 pt-5">
+    <div className="px-4 pt-5 sm:px-8">
       {/* What this page is, in the two sentences that make the rest of it
           unsurprising. */}
       <div className="panel mb-5 flex flex-wrap items-center gap-x-6 gap-y-3 px-5 py-4">
@@ -1286,7 +1286,7 @@ function ButtonsTab({
           color: colors.button_text,
           borderRadius: radius,
           padding: "9px 18px",
-          fontSize: 12,
+          fontSize: "0.75rem",
           fontWeight: 600,
           letterSpacing: button.uppercase ? "1.5px" : "0.3px",
           textTransform: button.uppercase ? "uppercase" : "none",
@@ -1620,7 +1620,7 @@ function Notice({
   children: ReactNode;
 }) {
   return (
-    <div className="px-8 pt-6">
+    <div className="px-4 pt-6 sm:px-8">
       <div
         className={`panel flex items-center gap-2.5 px-5 py-6 text-sm ${
           tone === "critical" ? "text-destructive" : "text-muted-foreground"

@@ -85,7 +85,7 @@ export function SiteFindings() {
       <EmptyState
         icon={Compass}
         headline="Nothing read yet"
-        body="Once your storefront has been indexed, the facts Sendox picked up from it — and the pages it could not find — are listed here."
+        body="Once Sendox has read your site, the facts Sendox picked up from it — and the pages it could not find — are listed here."
       />
     );
   }
@@ -151,7 +151,7 @@ export function SiteFindings() {
         </ul>
         {missing.length > 0 && (
           <p className="mt-4 rounded-lg bg-surface-sunken px-3 py-2.5 text-xs leading-relaxed text-subtle-foreground">
-            If your shop has one of these, link to it from your menu or footer and index
+            If your shop has one of these, link to it from your menu or footer and have Sendox read
             the storefront again. Sendox follows the links on your home page.
           </p>
         )}
@@ -198,7 +198,7 @@ export function SiteFindings() {
             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
               These are treated as temporary. An email only mentions one if you ask for an
               email about it, and only for a few days after your site was last read —
-              index your storefront again to keep a running promotion usable.
+              have Sendox read your site again to keep a running promotion usable.
             </p>
           </Finding>
         )}

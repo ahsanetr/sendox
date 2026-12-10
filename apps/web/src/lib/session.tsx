@@ -110,6 +110,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
+/** Whether to show how the product works inside, not only what it did.
+ *
+ *  Token counts, prompts, model names, layout ids, timings: all true, and all
+ *  noise to a shop owner, who needs to know what was made and whether it is
+ *  right. They are kept for the people who run Sendox — the operator
+ *  accounts the API names — and for nobody else, so the same screens serve
+ *  both without a second set of pages to keep in step.
+ */
+export function useDeveloperView(): boolean {
+  const context = useContext(SessionContext);
+  return Boolean(context?.me?.platform_admin);
+}
+
 export function useSession(): SessionState {
   const context = useContext(SessionContext);
   if (!context) throw new Error("useSession must be used inside SessionProvider");

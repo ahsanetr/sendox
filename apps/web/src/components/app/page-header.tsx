@@ -17,9 +17,9 @@ export function PageHeader({
   action?: ReactNode;
 }) {
   return (
-    <header className="flex flex-wrap items-end gap-4 px-8 pt-7 pb-1">
+    <header className="flex flex-wrap items-end gap-4 px-4 sm:px-8 pt-7 pb-1">
       <div className="min-w-0 flex flex-col gap-1">
-        <h1 className="text-[1.625rem] font-bold tracking-[-0.02em]">{title}</h1>
+        <h1 className="text-[1.8125rem] font-bold tracking-[-0.03em]">{title}</h1>
         {description && (
           <p className="max-w-prose leading-relaxed text-muted-foreground">
             {description}

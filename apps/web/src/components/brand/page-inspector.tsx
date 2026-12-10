@@ -134,7 +134,7 @@ export function PageInspector() {
 
       {reindexNeeded && (
         <p className="rounded-md bg-attention-soft px-3 py-2 text-sm text-attention-soft-foreground">
-          Your changes apply the next time the storefront is indexed. Nothing already
+          Your changes apply the next time Sendox reads your site. Nothing already
           learned is forgotten until then.
         </p>
       )}

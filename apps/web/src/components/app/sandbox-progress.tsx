@@ -44,7 +44,7 @@ export function SandboxProgress() {
           <FlaskConical className="size-4" />
         </span>
         <div className="min-w-0">
-          <h2 className="font-semibold tracking-[-0.01em]">Agent test-drive</h2>
+          <h2 className="font-semibold tracking-[-0.01em]">Setting up this brand</h2>
           <p className="truncate text-[0.8125rem] text-muted-foreground">
             Built from {data.source_url ?? "a public website"} · cannot send
             email

@@ -25,6 +25,10 @@ export function SignInScreen() {
   const [fullName, setFullName] = useState("");
   const [website, setWebsite] = useState("");
   const [pendingToken, setPendingToken] = useState<string | null>(null);
+  // Set once an account is made. On the live site there is no token to hand
+  // back, so without this the form simply sat there after "Create account"
+  // and nothing said an email was on its way.
+  const [registered, setRegistered] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resetSent, setResetSent] = useState(false);
@@ -41,6 +45,7 @@ export function SignInScreen() {
           website: website.trim() || undefined,
         });
         setPendingToken(created.dev_verification_token);
+        setRegistered(true);
       } else if (mode === "forgot") {
         await forgotPassword(email);
         // The endpoint answers identically whether or not the address exists,
@@ -64,6 +69,7 @@ export function SignInScreen() {
     try {
       await verifyEmail(pendingToken);
       setPendingToken(null);
+      setRegistered(false);
       refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -75,6 +81,7 @@ export function SignInScreen() {
   function switchTo(next: Mode) {
     setMode(next);
     setPendingToken(null);
+    setRegistered(false);
     setError(null);
     setResetSent(false);
   }
@@ -150,7 +157,7 @@ export function SignInScreen() {
         className="flex flex-[1_1_30rem] items-center justify-center px-6 py-12 sm:px-12"
       >
         <div className="flex w-full max-w-[25rem] flex-col gap-[1.375rem]">
-          {!pendingToken && mode !== "forgot" && (
+          {!registered && mode !== "forgot" && (
             <div
               role="tablist"
               aria-label="Account"
@@ -180,7 +187,7 @@ export function SignInScreen() {
             </div>
           )}
 
-          {pendingToken ? (
+          {registered ? (
             <div className="flex flex-col items-start gap-4">
               <span className="grid size-12 place-items-center rounded-xl bg-primary-soft">
                 <MailCheck
@@ -192,19 +199,24 @@ export function SignInScreen() {
                 Check your inbox
               </h2>
               <p className="leading-relaxed text-subtle-foreground">
-                Your account is created. Confirm your email address to finish —
-                in production this arrives as a link; locally the API hands it
-                straight back, so the button below stands in for the email.
+                Your account is created. We have sent a link to{" "}
+                <span className="font-semibold text-foreground">{email}</span>.
+                Open it to confirm your address and sign in. It can take a
+                minute, and may land in spam.
               </p>
               {error && <ErrorNote>{error}</ErrorNote>}
-              <button
-                type="button"
-                onClick={() => void confirm()}
-                disabled={busy}
-                className={PRIMARY}
-              >
-                {busy ? "Confirming…" : "Confirm email address"}
-              </button>
+              {/* Only where the API hands the link straight back, which it
+                  does on a developer's machine and never on the live site. */}
+              {pendingToken && (
+                <button
+                  type="button"
+                  onClick={() => void confirm()}
+                  disabled={busy}
+                  className={PRIMARY}
+                >
+                  {busy ? "Confirming…" : "Confirm email address"}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => switchTo("signin")}

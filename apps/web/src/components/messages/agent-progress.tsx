@@ -38,8 +38,8 @@ export const WRITING: Stage[] = [
     seconds: 3,
   },
   {
-    label: "Assembling the prompt",
-    detail: "Only what fits the budget, the rest trimmed",
+    label: "Gathering what matters",
+    detail: "The parts of your brand that fit this email",
     seconds: 2,
   },
   {
@@ -80,7 +80,7 @@ export const BUILDING: Stage[] = [
   },
   {
     label: "Building the email",
-    detail: "Blocks to MJML, checked, measured",
+    detail: "Putting it together and checking it",
     seconds: 6,
   },
 ];
@@ -220,8 +220,8 @@ export function AgentProgress({
       ) : (
         <p className="mt-2.5 text-xs text-muted-foreground">
           {overrunning
-            ? "Taking longer than usual. Still working — the model has not come back yet."
-            : "Roughly how long each part takes. The agent does not report progress, so these are estimates."}
+            ? "Taking a little longer than usual. Still working."
+            : "You can keep this page open while Sendox works."}
         </p>
       )}
     </div>

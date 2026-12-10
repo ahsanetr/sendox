@@ -61,8 +61,7 @@ export default function ContactsPage() {
                 ]}
                 footer={
                   <span>
-                    Showing the ten highest-spending contacts. Search, filtering and the
-                    per-contact timeline arrive with the rest of module 5.
+                    Showing your ten highest-spending contacts.
                   </span>
                 }
               >

@@ -91,7 +91,7 @@ export function KitPreview({ kit }: { kit: BrandKit }) {
               background: c.primary,
               color: c.on_primary,
               padding: "8px 16px",
-              fontSize: 10,
+              fontSize: "0.625rem",
               letterSpacing: t.eyebrow_tracking,
               textTransform: "uppercase",
               fontWeight: 500,
@@ -110,7 +110,7 @@ export function KitPreview({ kit }: { kit: BrandKit }) {
               style={{ width: logoWidth, maxWidth: "70%", height: "auto" }}
             />
           ) : (
-            <span style={{ fontFamily: heading, fontSize: 24, letterSpacing: "0.5px" }}>
+            <span style={{ fontFamily: heading, fontSize: "1.5rem", letterSpacing: "0.5px" }}>
               {kit.name}
             </span>
           )}
@@ -243,7 +243,7 @@ export function KitPreview({ kit }: { kit: BrandKit }) {
             color: c.on_primary_muted,
             borderTop: `1px solid ${c.on_primary_faint}`,
             padding: "28px 40px 32px",
-            fontSize: 12,
+            fontSize: "0.75rem",
           }}
         >
           <div style={{ paddingBottom: 14 }}>
@@ -255,7 +255,7 @@ export function KitPreview({ kit }: { kit: BrandKit }) {
                 style={{ width: logoWidth, maxWidth: "60%", height: "auto" }}
               />
             ) : (
-              <span style={{ fontFamily: heading, fontSize: 18, color: c.on_primary }}>
+              <span style={{ fontFamily: heading, fontSize: "1.125rem", color: c.on_primary }}>
                 {kit.name}
               </span>
             )}

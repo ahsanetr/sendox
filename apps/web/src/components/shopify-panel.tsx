@@ -13,7 +13,7 @@ import {
   type ImportedData,
   type ShopifyStatus,
 } from "@/lib/api";
-import { useSession } from "@/lib/session";
+import { useDeveloperView, useSession } from "@/lib/session";
 import { Button, EmptyState, Pill } from "@/components/app/primitives";
 
 const RANK = { viewer: 0, editor: 1, admin: 2, owner: 3 } as const;
@@ -22,6 +22,7 @@ const RANK = { viewer: 0, editor: 1, admin: 2, owner: 3 } as const;
 
 export function ShopifyPanel() {
   const { activeWorkspace, role } = useSession();
+  const developer = useDeveloperView();
   const [status, setStatus] = useState<ShopifyStatus | null>(null);
   const [shop, setShop] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -91,11 +92,15 @@ export function ShopifyPanel() {
 
       {status && !status.ready && (
         <div className="mb-3">
-          <p className="rounded-lg bg-destructive-soft px-3.5 py-2.5 text-sm text-destructive-soft-foreground">{status.hint}</p>
+          <p className="rounded-lg bg-destructive-soft px-3.5 py-2.5 text-sm text-destructive-soft-foreground">
+            {developer
+              ? status.hint
+              : "Connecting a Shopify store is not set up on this server yet."}
+          </p>
         </div>
       )}
 
-      {status && (
+      {status && developer && (
         <dl className="mb-4 flex flex-col gap-1 text-xs">
           <div className="flex flex-wrap gap-x-2">
             <dt className="w-28 shrink-0 text-muted-foreground">Redirect URL</dt>
@@ -134,7 +139,7 @@ export function ShopifyPanel() {
                       try {
                         await syncShopifyStore(activeWorkspace.id, store.id);
                         setOutcome(
-                          "Import queued. It runs in a worker — re-check in a few seconds.",
+                          "Import started. Your data will appear here shortly.",
                         );
                         // Give the worker a head start before reading counts back.
                         setTimeout(() => void load(activeWorkspace.id), 4000);
@@ -249,8 +254,9 @@ export function ShopifyPanel() {
       )}
 
       <p className="mt-3 text-xs text-muted-foreground">
-        You will be sent to your Shopify admin to approve the scopes above, then
-        returned here. The access token is encrypted per workspace before it is stored.
+        You will be sent to your Shopify admin to approve access, then brought
+        back here. Sendox only reads from your store, and its access is stored
+        encrypted.
       </p>
     </div>
   );

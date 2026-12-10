@@ -36,11 +36,18 @@ from sendox_api.models import (
 
 # In the order they run. The name is what a person reads while waiting, so it
 # says what is happening rather than which module is executing.
+_VERDICT_WORDS = {
+    "clean": "nothing found",
+    "review": "needs a look",
+    "blocked": "needs fixing",
+    "incomplete": "partly checked",
+}
+
 STAGE_ORDER = (
-    ("catalogue", "Reading the public catalogue"),
-    ("pages", "Reading the brand's own pages"),
+    ("catalogue", "Reading the products"),
+    ("pages", "Reading the website"),
     ("analysis", "Working out how it sounds"),
-    ("draft", "Writing a campaign"),
+    ("draft", "Writing a first email"),
     ("render", "Building the email"),
     ("validation", "Checking every claim"),
 )
@@ -97,11 +104,14 @@ def progress(session: Session, tenant_id: uuid.UUID) -> Progress:
     detail = {
         "catalogue": f"{products} products" if products else "no public catalogue",
         "pages": f"{pages} pages read" if pages else "",
-        "analysis": "voice and audience inferred" if analyses else "",
+        "analysis": "voice and audience worked out" if analyses else "",
         "draft": (message.subject_variants[0][:60] if message and message.subject_variants else ""),
-        "render": (f"{render.layout_id} layout" if render else ""),
+        # In words a shop owner would use. Which layout it was and the
+        # verdict's internal name are on the email itself, for whoever wants them.
+        "render": ("designed in the brand's style" if render else ""),
         "validation": (
-            f"{validation.verdict.value}, {round(validation.confidence * 100)}% confidence"
+            f"{_VERDICT_WORDS.get(validation.verdict.value, 'checked')}, "
+            f"{round(validation.confidence * 100)}% confidence"
             if validation
             else ""
         ),

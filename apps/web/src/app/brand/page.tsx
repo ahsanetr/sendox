@@ -57,7 +57,7 @@ export default function BrandPage() {
       <Section
         tone="neutral"
         title="What Sendox read"
-        description="Every page taken from your storefront, in full. If one of them does not represent you, exclude it and it will be left out the next time the site is indexed."
+        description="Every page taken from your storefront, in full. If one of them does not represent you, exclude it and it will be left out the next time Sendox reads your site."
       >
         <PageInspector />
       </Section>

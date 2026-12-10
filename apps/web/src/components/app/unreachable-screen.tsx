@@ -3,7 +3,6 @@
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 
-import { API_BASE } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
 /** Shown only once the client has retried and still got nothing.
@@ -33,12 +32,11 @@ export function UnreachableScreen() {
     <div className="grid min-h-screen place-items-center px-6">
       <div className="w-full max-w-md text-center">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          Cannot reach the API
+          Cannot reach Sendox
         </h1>
         <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">
-          The request was retried and still did not get through. You are most
-          likely still signed in — this is a connection problem, not a session
-          one.
+          We tried again and still could not connect. You are most likely
+          still signed in. Check your internet connection and try again.
         </p>
 
         <button
@@ -54,9 +52,6 @@ export function UnreachableScreen() {
           {retrying ? "Retrying…" : "Retry"}
         </button>
 
-        <p className="mt-6 text-xs text-subtle-foreground">
-          <span className="font-mono">{API_BASE}</span>
-        </p>
       </div>
     </div>
   );

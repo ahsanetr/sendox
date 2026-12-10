@@ -106,7 +106,7 @@ export function AuthPanel() {
   return (
     <Card
       title={mode === "register" ? "Create an account" : "Sign in"}
-      subtitle="Phase 1.1 / M1 — sessions are httpOnly cookies, so no token is visible to page scripts"
+      subtitle="Use the email address you signed up with."
       action={
         <Button onClick={() => setMode(mode === "register" ? "login" : "register")}>
           {mode === "register" ? "I have an account" : "Create one instead"}
@@ -118,8 +118,7 @@ export function AuthPanel() {
       {pendingToken && (
         <div className="mb-3 flex flex-col gap-2">
           <Note>
-            Account created but not yet confirmed. In production this link arrives by
-            email; locally the API hands it back so no mail server is needed.
+            Your account is created. Confirm your email address to finish.
           </Note>
           <div>
             <Button onClick={() => void confirm()} disabled={busy}>

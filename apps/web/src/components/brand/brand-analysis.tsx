@@ -16,7 +16,7 @@ import {
   startBrandAnalysis,
   type BrandAnalysisResult,
 } from "@/lib/api";
-import { useSession } from "@/lib/session";
+import { useDeveloperView, useSession } from "@/lib/session";
 import { Button, EmptyState, Pill } from "@/components/app/primitives";
 
 /** What the agent concluded from the brand's own data, and how sure it is.
@@ -36,6 +36,7 @@ const CONFIDENCE_TONE = {
 
 export function BrandAnalysis() {
   const { activeWorkspace } = useSession();
+  const developer = useDeveloperView();
   const workspaceId = activeWorkspace?.id ?? null;
 
   const [data, setData] = useState<BrandAnalysisResult | null>(null);
@@ -144,7 +145,8 @@ export function BrandAnalysis() {
         <div className="flex flex-wrap items-center gap-2">
           <Pill tone={tone}>{a.confidence ?? "unknown"} confidence</Pill>
           <span className="text-xs font-medium text-teal">
-            Version {data.version} · {data.model} ·{" "}
+            Version {data.version}
+            {developer && ` · ${data.model}`} ·{" "}
             {new Date(data.generated_at).toLocaleString()}
           </span>
         </div>
@@ -255,6 +257,7 @@ export function BrandAnalysis() {
 
       {/* The prompt, in full. If a conclusion is wrong, this is the only place
           that explains why without guessing. */}
+      {developer && (
       <div className="panel">
         <button
           type="button"
@@ -280,6 +283,7 @@ export function BrandAnalysis() {
           </pre>
         )}
       </div>
+      )}
     </div>
   );
 }

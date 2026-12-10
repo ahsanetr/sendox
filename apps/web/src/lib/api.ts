@@ -1018,6 +1018,23 @@ export type MessageSummary = {
   warnings: MessageWarning[];
   model: string;
   generated_at: string | null;
+  /** List only. How its newest check came out; null if never checked. */
+  created_at?: string | null;
+  checks?: {
+    verdict: "clean" | "review" | "confirm" | "blocked" | "incomplete";
+    confidence: number;
+    blockers: number;
+    warnings: number;
+  } | null;
+  /** List only. Its newest send; null if it has never been sent. */
+  send?: {
+    status: string;
+    total: number;
+    sent: number;
+    at: string;
+    open_rate: number | null;
+    click_rate: number | null;
+  } | null;
 };
 
 export type MessageBody = {
@@ -1069,6 +1086,8 @@ export type MessageList = {
   tokens: PersonalisationToken[];
   templates: PromptTemplateInfo[];
   layouts: EmailLayoutInfo[];
+  /** Contacts who have agreed to email: who a send would reach today. */
+  audience?: number;
   messages: MessageSummary[];
 };
 

@@ -20,7 +20,7 @@ import {
   type Member,
   type MemberRole,
 } from "@/lib/api";
-import { useSession } from "@/lib/session";
+import { useDeveloperView, useSession } from "@/lib/session";
 import {
   Button,
   Card,
@@ -54,6 +54,7 @@ export function WorkspacePanel() {
     role,
     refresh,
   } = useSession();
+  const developer = useDeveloperView();
 
   const [members, setMembers] = useState<Member[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
@@ -161,7 +162,7 @@ export function WorkspacePanel() {
     <>
       <Card
         title="Workspaces"
-        subtitle="Each workspace is a brand. Its data is isolated inside Postgres, not by application code."
+        subtitle="Each workspace is one brand, kept separate from the others."
       >
         {error && <ErrorNote>{error}</ErrorNote>}
 
@@ -265,15 +266,15 @@ export function WorkspacePanel() {
         >
           <div className="min-w-48 flex-1">
             <Field
-              label="Join with an invitation token"
-              hint="Paste the token an admin generated. It only works for your own address."
+              label="Join with an invitation code"
+              hint="Paste the code from your invitation. It only works for the address it was sent to."
             >
               <input
                 id="workspace-join"
                 value={joinToken}
                 onChange={(event) => setJoinToken(event.target.value)}
                 className={inputClass}
-                placeholder="token from the invitation email"
+                placeholder="code from the invitation email"
               />
             </Field>
           </div>
@@ -581,7 +582,7 @@ export function WorkspacePanel() {
       {activeWorkspace && manage && audit && (
         <Card
           title="Activity log"
-          subtitle="Every workspace change, scoped to this workspace alone"
+          subtitle="Who changed what in this workspace, and when"
         >
           {audit.length === 0 ? (
             <p className="text-xs text-muted-foreground">
@@ -597,15 +598,15 @@ export function WorkspacePanel() {
                   <span className="font-mono text-xs text-muted-foreground">
                     {new Date(entry.at).toLocaleString()}
                   </span>
-                  <span className="font-mono text-xs font-medium">
-                    {entry.action}
+                  <span className="text-xs font-medium">
+                    {developer ? entry.action : inWords(entry.action)}
                   </span>
                   {entry.target && (
                     <span className="min-w-0 truncate text-xs text-muted-foreground">
                       {entry.target}
                     </span>
                   )}
-                  {Object.keys(entry.meta).length > 0 && (
+                  {developer && Object.keys(entry.meta).length > 0 && (
                     <span className="font-mono text-xs text-muted-foreground/70">
                       {JSON.stringify(entry.meta)}
                     </span>
@@ -706,4 +707,10 @@ function DeleteWorkspace({
       </div>
     </div>
   );
+}
+
+/** "member.role_changed" as a person would say it: "Member role changed". */
+function inWords(action: string): string {
+  const words = action.replace(/[._]+/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : action;
 }

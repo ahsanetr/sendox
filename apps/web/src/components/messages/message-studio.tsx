@@ -2,7 +2,21 @@
 
 import {
   AlertTriangle,
+  BookOpen,
   CheckCircle2,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Users,
+  CircleAlert,
+  CircleCheck,
+  Clock,
+  Eye,
+  ListFilter,
+  type LucideIcon,
+  MessageSquare,
+  Palette,
+  Plus,
   ExternalLink,
   FileSearch,
   Info,
@@ -15,13 +29,14 @@ import {
   Sparkles,
   Square,
 } from "lucide-react";
-import { useState, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   type EmailLayoutInfo,
   type EmailRenderDetail,
   type MessageDetail,
   type MessageList,
+  type MessageSummary,
   type PromptRecord,
   type EngagementDetail,
   type SendRunDetail,
@@ -49,7 +64,7 @@ import {
   type OfferAnswer,
   type OfferQuestion,
 } from "@/lib/api";
-import { useSession } from "@/lib/session";
+import { useDeveloperView, useSession } from "@/lib/session";
 
 import {
   AgentProgress,
@@ -59,6 +74,7 @@ import {
 } from "./agent-progress";
 import { usePolledResource } from "@/lib/use-polled-resource";
 import { Button, EmptyState, Pill } from "@/components/app/primitives";
+import { Reveal } from "@/components/app/reveal";
 
 /** Write a draft, read it as an inbox would show it, and see the prompt behind it.
  *
@@ -101,7 +117,17 @@ export function MessageStudio() {
   const [selected, setSelected] = useState<MessageDetail | null>(null);
   const [prompt, setPrompt] = useState<PromptRecord | null>(null);
   const [showPrompt, setShowPrompt] = useState(false);
-  const [goal, setGoal] = useState("");
+  // Home hands a brief over in the address, so what was typed there is waiting
+  // in the box here. This screen only mounts in the browser, after sign-in.
+  const [goal, setGoal] = useState(() =>
+    typeof window === "undefined"
+      ? ""
+      : (new URLSearchParams(window.location.search).get("goal") ?? ""),
+  );
+  const goalInput = useRef<HTMLInputElement>(null);
+  const [channel, setChannel] = useState<Channel>("all");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<Sort>("newest");
   // The question the API asks before writing a sale email with no figure in
   // it, and what the merchant typed in answer. Held here rather than in the
   // brief so the brief stays exactly what they wrote.
@@ -117,7 +143,7 @@ export function MessageStudio() {
   const [subjectIndex, setSubjectIndex] = useState(0);
   const [render, setRender] = useState<EmailRenderDetail | null>(null);
   const [rendering, setRendering] = useState(false);
-  const [tab, setTab] = useState<"copy" | "email">("copy");
+  const [tab, setTab] = useState<DetailTab>("overview");
   const [validation, setValidation] = useState<ValidationDetail | null>(null);
   const [review, setReview] = useState<DesignReview | null>(null);
   const [checking, setChecking] = useState(false);
@@ -142,8 +168,9 @@ export function MessageStudio() {
     // The progress box is about the draft that was built, not this one.
     setBuildOutcome(null);
     setWriteOutcome(null);
-    setTab("copy");
+    setTab("overview");
     setSelected(await getMessage(workspaceId, messageId));
+    window.scrollTo({ top: 0 });
     // Separately, and after: a draft that has never been rendered or checked
     // is the normal case, and the copy should not wait on finding that out.
     const [built, checked, dispatched, looked] = await Promise.all([
@@ -328,9 +355,11 @@ export function MessageStudio() {
       const sections = built.design_plan?.sections?.length ?? 0;
       setBuildOutcome({
         status: "done",
+        // What was made, for the person who asked. How big it is and which
+        // layout it used are on the preview, for operators.
         summary: sections
-          ? `Designed from ${sections} blocks · ${Math.round(built.html_bytes / 1024)} KB`
-          : `Built with the ${built.layout.id} layout · ${Math.round(built.html_bytes / 1024)} KB`,
+          ? `Your email is ready — ${sections} sections, designed for this message.`
+          : "Your email is ready.",
       });
       setRender(built);
       // The build wrote the subject lines and preheader too.
@@ -385,7 +414,8 @@ export function MessageStudio() {
       setEngagement(null);
       setBuildOutcome(null);
       setRun(null);
-      setTab(written ? "copy" : "email");
+      // A brief with no words yet opens on the email being built.
+      setTab(written ? "overview" : "email");
       setGoal("");
       refresh();
       // One pass writes the envelope and the email, so there is nothing to
@@ -406,6 +436,20 @@ export function MessageStudio() {
     if (!prompt) setPrompt(await getMessagePrompt(workspaceId, selected.id));
   }
 
+  // A link from Home names the message to open. Deferred a tick, so the
+  // effect itself only schedules.
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  });
+  useEffect(() => {
+    if (!workspaceId) return;
+    const wanted = new URLSearchParams(window.location.search).get("open");
+    if (!wanted) return;
+    const timer = window.setTimeout(() => void openRef.current(wanted), 0);
+    return () => window.clearTimeout(timer);
+  }, [workspaceId]);
+
   if (!activeWorkspace) {
     return (
       <EmptyState
@@ -416,32 +460,185 @@ export function MessageStudio() {
     );
   }
 
+  const all = list?.messages ?? [];
+  const inChannel = channel === "all" ? all : all.filter((m) => m.channel === channel);
+  const counts: Record<Filter, number> = {
+    all: inChannel.length,
+    needs_review: inChannel.filter((m) => stateOf(m) === "needs_review").length,
+    approved: inChannel.filter((m) => stateOf(m) === "approved").length,
+    sent: inChannel.filter((m) => stateOf(m) === "sent" || stateOf(m) === "sending").length,
+    draft: inChannel.filter((m) => stateOf(m) === "draft").length,
+  };
+  const shown = inChannel
+    .filter((m) =>
+      filter === "all"
+        ? true
+        : filter === "sent"
+          ? stateOf(m) === "sent" || stateOf(m) === "sending"
+          : stateOf(m) === filter,
+    )
+    .sort((one, two) => {
+      if (sort === "confidence") {
+        // Least sure first: those are the ones that need a person.
+        return (one.checks?.confidence ?? 2) - (two.checks?.confidence ?? 2);
+      }
+      const order = (one.created_at ?? "").localeCompare(two.created_at ?? "");
+      return sort === "oldest" ? order : -order;
+    });
+
+  if (selected) {
+    const position = shown.findIndex((m) => m.id === selected.id);
+    return (
+      <Detail
+        message={selected}
+        summary={all.find((m) => m.id === selected.id) ?? null}
+        audience={list?.audience ?? 0}
+        position={position}
+        total={shown.length}
+        onStep={(by) => {
+          const next = shown[position + by];
+          if (next) void open(next.id);
+        }}
+        onBack={() => setSelected(null)}
+        tab={tab}
+        onTab={(next) => {
+          setTab(next);
+          if (next === "prompt") void openPrompt();
+        }}
+        subjectIndex={subjectIndex}
+        onPickSubject={setSubjectIndex}
+        prompt={showPrompt ? prompt : null}
+        render={render}
+        rendering={rendering}
+        buildOutcome={buildOutcome}
+        layouts={list?.layouts ?? []}
+        onBuild={(layout) => void build(layout)}
+        validation={validation}
+        checking={checking}
+        onDecide={(action, note) => void decide(action, note)}
+        run={run}
+        engagement={engagement}
+        sending={sending}
+        onDispatch={(action) => void dispatch(action)}
+        review={review}
+        error={error}
+      />
+    );
+  }
+
   return (
-    <div className="flex flex-col gap-4">
-      <div className="panel p-5">
-        <label htmlFor="message-goal" className="mb-1.5 block font-medium">
-          What should this email do?
-        </label>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            id="message-goal"
-            value={goal}
-            onChange={(event) => setGoal(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") void write();
-            }}
-            disabled={busy || list?.ready === false}
-            placeholder="The first cold snap has arrived — write to people who have never bought from us"
-            className="h-10 min-w-64 flex-1 rounded-lg border border-input bg-card px-3 outline-none transition placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/25 disabled:opacity-50"
-          />
-          <Button
-            onClick={() => void write()}
-            disabled={busy || goal.trim().length < 3}
-          >
-            {busy ? "Writing…" : "Write a draft"}
-          </Button>
+    <div className="flex flex-col gap-6 px-4 sm:px-8 pt-7 pb-10">
+      <header className="flex flex-wrap items-center gap-4">
+        <div className="min-w-0 flex flex-col gap-1">
+          <h1 className="text-[1.8125rem] font-bold tracking-[-0.03em]">Messages</h1>
         </div>
-        {question && (
+        <div className="ml-auto flex flex-wrap items-center gap-3">
+          <div
+            role="tablist"
+            aria-label="Channel"
+            className="flex items-center gap-0.5 rounded-full bg-surface-sunken p-1"
+          >
+            {CHANNELS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={channel === id}
+                onClick={() => setChannel(id)}
+                className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[0.8125rem] transition-colors duration-200 ${
+                  channel === id
+                    ? "bg-card font-semibold text-foreground shadow-sm"
+                    : "font-medium text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {Icon && <Icon className="size-3.5" aria-hidden />}
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => goalInput.current?.focus()}
+            className="flex h-10 cursor-pointer items-center gap-2 rounded-full bg-primary px-5 font-semibold text-primary-foreground shadow-sm transition-colors duration-200 hover:bg-primary-strong active:bg-primary-deep"
+          >
+            <Plus className="size-4" aria-hidden strokeWidth={2.5} />
+            New message
+          </button>
+        </div>
+      </header>
+
+      {/* The one thing this screen is for, given the room the design gives
+          it: say what to send, and see what happens to it on the way. */}
+      <Reveal>
+      <section
+        aria-label="Write a new message"
+        className="rounded-3xl border border-primary/25 p-6 sm:p-8"
+        style={{
+          background:
+            "linear-gradient(110deg, var(--primary-soft) 0%, var(--primary-wash) 55%, var(--accent) 100%)",
+        }}
+      >
+        <div>
+          <div className="min-w-0 max-w-[50rem]">
+            {list?.ready === false && (
+              <p className="mb-3 flex items-center gap-2 text-xs font-semibold text-attention-soft-foreground">
+                <span aria-hidden className="size-1.5 rounded-full bg-attention" />
+                The AI writer is not set up on this server yet
+              </p>
+            )}
+            <h2 className="text-[1.4375rem] leading-tight font-bold tracking-[-0.025em] text-balance">
+              What should we send next?
+            </h2>
+            <p className="mt-2 max-w-[44rem] leading-relaxed text-pretty text-subtle-foreground">
+              Describe in one line the email you want to send.
+            </p>
+
+            <div className="mt-5 flex items-center gap-2 rounded-full bg-card py-1.5 pr-1.5 pl-5 shadow-sm ring-1 ring-border focus-within:ring-2 focus-within:ring-ring/60">
+              <Sparkles className="size-4 shrink-0 text-primary-deep" aria-hidden />
+              <label htmlFor="message-goal" className="sr-only">
+                What should this message do?
+              </label>
+              <input
+                id="message-goal"
+                ref={goalInput}
+                value={goal}
+                onChange={(event) => setGoal(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void write();
+                }}
+                disabled={busy || list?.ready === false}
+                placeholder="First cold snap — write to people who have never bought from us"
+                className="h-10 min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground/80 disabled:opacity-50"
+              />
+              <button
+                type="button"
+                onClick={() => void write()}
+                disabled={busy || goal.trim().length < 3}
+                className="h-10 shrink-0 cursor-pointer rounded-full bg-primary px-5 font-semibold text-primary-foreground transition-colors duration-200 hover:bg-primary-strong active:bg-primary-deep disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {busy ? "Writing…" : "Write a draft"}
+              </button>
+            </div>
+
+            <div className="mt-3.5 flex flex-wrap items-center gap-2 text-[0.8125rem]">
+              <span className="text-muted-foreground">Try:</span>
+              {SUGGESTIONS.map((idea) => (
+                <button
+                  key={idea}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setGoal(idea);
+                    goalInput.current?.focus();
+                  }}
+                  className="cursor-pointer rounded-full border border-border bg-card px-3 py-1 font-medium text-subtle-foreground transition-colors duration-200 hover:border-border-strong hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {idea}
+                </button>
+              ))}
+            </div>
+
+            {question && (
           <div className="mt-3 rounded-lg bg-attention-soft px-3 py-3 text-[0.8125rem] text-attention-soft-foreground">
             <p className="font-medium">{question.ask}</p>
             <p className="mt-1 opacity-90">{question.why}</p>
@@ -472,212 +669,862 @@ export function MessageStudio() {
               </Button>
             </div>
           </div>
-        )}
-        {writeOutcome ? (
-          <AgentProgress stages={WRITING} outcome={writeOutcome} />
-        ) : (
-          <p className="mt-1.5 text-xs text-muted-foreground">
-            The agent reads your brand answers, what it learned from your
-            storefront and your catalogue, then writes. It takes about half a
-            minute.
-          </p>
-        )}
-        {list?.ready === false && (
-          <p className="mt-3 rounded-lg bg-attention-soft px-3 py-2 text-[0.8125rem] text-attention-soft-foreground">
-            No Anthropic API key is configured, so nothing can be written yet.
-          </p>
-        )}
-        {error && (
-          <p className="mt-3 rounded-lg bg-destructive-soft px-3 py-2 text-[0.8125rem] text-destructive-soft-foreground">
-            {error}
-          </p>
-        )}
-      </div>
+            )}
+            {writeOutcome && <AgentProgress stages={WRITING} outcome={writeOutcome} />}
+            {error && (
+              <p className="mt-3 rounded-lg bg-destructive-soft px-3 py-2 text-[0.8125rem] text-destructive-soft-foreground">
+                {error}
+              </p>
+            )}
+          </div>
 
-      <div className="stagger flex flex-wrap items-start gap-4">
-        <section
-          aria-label="Drafts"
-          className="panel min-w-0 flex-[1_1_15rem] overflow-hidden"
-          style={{ maxWidth: "20rem" }}
+        </div>
+      </section>
+      </Reveal>
+
+      <Reveal delay={80} className="flex flex-wrap items-center gap-2">
+        <div role="tablist" aria-label="Show" className="flex flex-wrap items-center gap-2">
+          {FILTERS.map(({ id, label }) => {
+            const active = filter === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setFilter(id)}
+                className={`flex h-9 cursor-pointer items-center gap-2 rounded-full px-4 text-[0.8125rem] font-medium transition-colors duration-200 ${
+                  active
+                    ? "bg-brand-deep text-brand-deep-foreground"
+                    : "border border-border bg-card text-subtle-foreground hover:border-border-strong hover:text-foreground"
+                }`}
+              >
+                {label}
+                <span
+                  className={`tabular grid h-5 min-w-5 place-items-center rounded-full px-1.5 text-xs font-semibold ${
+                    active ? "bg-primary text-primary-foreground" : "bg-surface-sunken text-subtle-foreground"
+                  }`}
+                >
+                  {counts[id]}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <label className="ml-auto flex h-9 items-center gap-2 rounded-full border border-border bg-card pr-2 pl-3.5 text-[0.8125rem] font-medium text-subtle-foreground">
+          <ListFilter className="size-3.5" aria-hidden />
+          <span className="sr-only">Order</span>
+          <select
+            value={sort}
+            onChange={(event) => setSort(event.target.value as Sort)}
+            className="cursor-pointer bg-transparent pr-1 outline-none"
+          >
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="confidence">Least sure first</option>
+          </select>
+        </label>
+      </Reveal>
+
+      <section aria-label="Messages" className="flex flex-col gap-2.5">
+        <div
+          aria-hidden
+          className={`hidden px-5 text-[0.6875rem] font-semibold tracking-[0.06em] text-muted-foreground uppercase xl:grid ${COLUMNS}`}
         >
-          <h3 className="border-b border-border bg-authored-soft px-4 py-3 text-xs font-semibold text-authored">
-            Drafts
-          </h3>
-          {(list?.messages.length ?? 0) === 0 ? (
-            <p className="px-4 py-6 text-[0.8125rem] text-muted-foreground">
-              Nothing written yet.
-            </p>
-          ) : (
-            <ul className="divide-y divide-muted">
-              {list?.messages.map((message) => (
-                <li key={message.id}>
-                  <button
-                    type="button"
-                    aria-pressed={selected?.id === message.id}
-                    onClick={() => void open(message.id)}
-                    className={`lift flex w-full cursor-pointer flex-col gap-1 px-4 py-3 text-left ${
-                      selected?.id === message.id
-                        ? "bg-primary-soft shadow-[inset_3px_0_0_var(--primary)]"
-                        : "hover:bg-surface-sunken"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Pill tone="neutral">{message.channel}</Pill>
-                      <Pill
-                        tone={message.warnings.length ? "attention" : "accent"}
-                      >
-                        {message.status}
-                      </Pill>
-                    </span>
-                    <span className="truncate text-[0.8125rem] font-semibold">
-                      {message.subject ?? "(no subject)"}
-                    </span>
-                    <span className="truncate text-xs text-muted-foreground">
-                      {message.goal}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+          <span>Message</span>
+          <span>Status</span>
+          <span>Checks</span>
+          <span>Confidence</span>
+          <span className="text-right">Audience</span>
+          <span className="text-right">Opens</span>
+          <span className="text-right">Clicks</span>
+          <span />
+        </div>
 
-        {selected ? (
-          <>
-            <Preview
-              message={selected}
-              subjectIndex={subjectIndex}
-              tab={tab}
-              onTab={setTab}
-              render={render}
-              rendering={rendering}
-              buildOutcome={buildOutcome}
-              onBuild={() => void build()}
-            />
-            <Rail
-              message={selected}
-              subjectIndex={subjectIndex}
-              onPickSubject={setSubjectIndex}
-              onOpenPrompt={() => void openPrompt()}
-              render={render}
-              rendering={rendering}
-              buildOutcome={buildOutcome}
-              layouts={list?.layouts ?? []}
-              onBuild={(layout) => void build(layout)}
-              validation={validation}
-              checking={checking}
-              onDecide={(action, note) => void decide(action, note)}
-              run={run}
-              engagement={engagement}
-              sending={sending}
-              onDispatch={(action) => void dispatch(action)}
-              review={review}
-            />
-          </>
-        ) : (
-          <div className="min-w-0 flex-[999_1_28rem]">
+        {shown.length === 0 ? (
+          <div className="panel">
             <EmptyState
-              icon={Sparkles}
-              headline="Nothing selected"
-              body="Write a draft above, or pick one from the list to read it as an inbox would show it."
+              icon={Mail}
+              headline={all.length === 0 ? "Nothing written yet" : "Nothing here"}
+              body={
+                all.length === 0
+                  ? "Describe a message above and Sendox writes the first draft."
+                  : "No messages match this view. Choose another one above."
+              }
             />
           </div>
+        ) : (
+          shown.map((message, index) => (
+            // Each row a beat after the one above, up to a point: a long
+            // list should not still be arriving a second later.
+            <Reveal key={message.id} delay={Math.min(index, 6) * 50}>
+              <MessageRow
+                message={message}
+                audience={list?.audience ?? 0}
+                onOpen={() => void open(message.id)}
+              />
+            </Reveal>
+          ))
         )}
-      </div>
-
-      {showPrompt && prompt && (
-        <PromptPanel record={prompt} onClose={() => setShowPrompt(false)} />
-      )}
+      </section>
     </div>
   );
 }
 
-/** The draft, as words or as the compiled email. */
-function Preview({
+// ------------------------------------------------------------- the list
+
+type Channel = "all" | MessageSummary["channel"];
+type Filter = "all" | "needs_review" | "approved" | "sent" | "draft";
+type Sort = "newest" | "oldest" | "confidence";
+type DetailTab =
+  | "overview"
+  | "copy"
+  | "email"
+  | "checks"
+  | "subjects"
+  | "layout"
+  | "send"
+  | "prompt";
+
+const CHANNELS: { id: Channel; label: string; icon?: LucideIcon }[] = [
+  { id: "all", label: "All" },
+  { id: "email", label: "Email", icon: Mail },
+  { id: "sms", label: "SMS", icon: MessageSquare },
+  { id: "whatsapp", label: "WhatsApp", icon: MessageSquare },
+];
+
+// The states a message can really be in. The design also draws "Scheduled";
+// nothing can be scheduled yet, and a tab that is always empty is a promise.
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "needs_review", label: "Needs review" },
+  { id: "approved", label: "Approved" },
+  { id: "sent", label: "Sent" },
+  { id: "draft", label: "Drafts" },
+];
+
+export const SUGGESTIONS = [
+  "Holiday gift guide",
+  "Welcome new subscribers",
+  "Win back last winter's customers",
+];
+
+export const STEPS: { label: string; icon: LucideIcon; tint: string }[] = [
+  { label: "Read your brand", icon: BookOpen, tint: "bg-primary-soft text-primary-soft-foreground" },
+  { label: "Write the copy", icon: Mail, tint: "bg-teal-soft text-teal" },
+  { label: "Design the email", icon: Palette, tint: "bg-authored-soft text-authored" },
+  { label: "Check every fact", icon: CircleCheck, tint: "bg-positive-soft text-positive" },
+  { label: "Look at it, fix it", icon: Eye, tint: "bg-attention-soft text-attention" },
+];
+
+/** One grid for the header and every row, so the columns line up. */
+const COLUMNS =
+  "xl:grid-cols-[minmax(0,1fr)_8.5rem_8.5rem_7rem_5rem_4.5rem_4.5rem_1.5rem] xl:items-center xl:gap-x-5";
+
+/** Where a message has got to, as one word.
+ *
+ *  A send is the newest fact about a message, so it wins over the status the
+ *  review left behind: an approved message that has gone out is "sent".
+ */
+export function stateOf(message: MessageSummary): string {
+  const sent = message.send?.status;
+  if (sent === "sent") return "sent";
+  if (sent && sent !== "stopped" && sent !== "failed") return "sending";
+  return message.status;
+}
+
+/** A subject as a reader sees it: `{first_name|there}` is "there". */
+export function asRead(text: string | null): string {
+  if (!text) return "(no subject)";
+  return text.replace(/\{[a-z_]+\|([^}]*)\}/g, "$1").replace(/\{[a-z_]+\}/g, "").trim();
+}
+
+export function ago(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 60 * 24) return `${Math.round(minutes / 60)} h ago`;
+  if (minutes < 60 * 48) return "yesterday";
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+function MessageRow({
   message,
-  subjectIndex,
+  audience,
+  onOpen,
+}: {
+  message: MessageSummary;
+  audience: number;
+  onOpen: () => void;
+}) {
+  const state = stateOf(message);
+  const { checks, send } = message;
+  const Icon = message.channel === "email" ? Mail : MessageSquare;
+
+  const stateTone = {
+    draft: "bg-surface-sunken text-subtle-foreground",
+    validating: "bg-surface-sunken text-subtle-foreground",
+    needs_review: "bg-attention-soft text-attention-soft-foreground",
+    approved: "bg-primary-soft text-primary-soft-foreground",
+    rejected: "bg-destructive-soft text-destructive-soft-foreground",
+    failed: "bg-destructive-soft text-destructive-soft-foreground",
+    sending: "bg-teal-soft text-teal",
+    sent: "bg-positive-soft text-positive-soft-foreground",
+  }[state] ?? "bg-surface-sunken text-subtle-foreground";
+
+  const when =
+    state === "sent" || state === "sending"
+      ? `sent ${ago(send?.at)}`
+      : `written ${ago(message.created_at ?? message.generated_at)}`;
+
+  // Who it went to once it has gone; who it would reach before that.
+  const reach = send ? send.total : audience;
+  const percent = (rate: number | null | undefined) =>
+    rate === null || rate === undefined ? "—" : `${(rate * 100).toFixed(1)}%`;
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className={`lift grid w-full cursor-pointer gap-x-4 gap-y-3 rounded-2xl border border-border bg-card px-5 py-4 text-left hover:border-border-strong ${COLUMNS}`}
+    >
+      <span className="flex min-w-0 items-center gap-3.5">
+        <span
+          aria-hidden
+          className="grid size-9 shrink-0 place-items-center text-foreground"
+        >
+          <Icon className="size-[1.375rem]" strokeWidth={1.8} />
+        </span>
+        <span className="min-w-0">
+          <span className="block truncate font-semibold">{asRead(message.subject)}</span>
+          <span className="block truncate text-xs text-muted-foreground">
+            {inWords(message.channel)} · {when}
+          </span>
+        </span>
+      </span>
+
+      <span>
+        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${stateTone}`}>
+          <span aria-hidden className="size-1.5 rounded-full bg-current opacity-70" />
+          {inWords(state).toLowerCase()}
+        </span>
+      </span>
+
+      <CheckSummary checks={checks} />
+
+      <span className="flex flex-col gap-1.5">
+        {checks ? (
+          <>
+            <span className="tabular text-[0.875rem] font-semibold">
+              {Math.round(checks.confidence * 100)}%
+            </span>
+            <span aria-hidden className="block h-1 w-20 overflow-hidden rounded-full bg-muted">
+              <span
+                className={`block h-full rounded-full ${
+                  checks.confidence < 0.6
+                    ? "bg-destructive"
+                    : checks.confidence < 0.8
+                      ? "bg-attention"
+                      : "bg-primary"
+                }`}
+                style={{ width: `${Math.round(checks.confidence * 100)}%` }}
+              />
+            </span>
+          </>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        )}
+      </span>
+
+      <span className="tabular font-semibold xl:text-right">
+        <span className="mr-1.5 text-xs font-normal text-muted-foreground xl:hidden">Audience</span>
+        {reach > 0 ? reach.toLocaleString() : <span className="font-normal text-muted-foreground">—</span>}
+      </span>
+      <span className="tabular xl:text-right">
+        <span className="mr-1.5 text-xs text-muted-foreground xl:hidden">Opens</span>
+        {percent(send?.open_rate)}
+      </span>
+      <span className="tabular xl:text-right">
+        <span className="mr-1.5 text-xs text-muted-foreground xl:hidden">Clicks</span>
+        {percent(send?.click_rate)}
+      </span>
+      <ChevronRight aria-hidden className="hidden size-4 text-muted-foreground xl:block" />
+    </button>
+  );
+}
+
+function CheckSummary({ checks }: { checks: MessageSummary["checks"] }) {
+  if (!checks) {
+    return (
+      <span className="flex items-center gap-1.5 text-[0.8125rem] font-medium text-muted-foreground">
+        <Clock className="size-4" aria-hidden />
+        Not checked
+      </span>
+    );
+  }
+  if (checks.blockers > 0) {
+    return (
+      <span className="flex items-center gap-1.5 text-[0.8125rem] font-semibold text-destructive">
+        <CircleAlert className="size-4" aria-hidden />
+        {checks.blockers} blocked
+      </span>
+    );
+  }
+  if (checks.warnings > 0 || checks.verdict === "review" || checks.verdict === "confirm") {
+    return (
+      <span className="flex items-center gap-1.5 text-[0.8125rem] font-semibold text-attention">
+        <CircleAlert className="size-4" aria-hidden />
+        {checks.verdict === "confirm"
+          ? "Please confirm"
+          : checks.warnings > 0
+            ? `${checks.warnings} to check`
+            : "Needs a look"}
+      </span>
+    );
+  }
+  if (checks.verdict === "incomplete") {
+    return (
+      <span className="flex items-center gap-1.5 text-[0.8125rem] font-medium text-attention">
+        <Clock className="size-4" aria-hidden />
+        Partly checked
+      </span>
+    );
+  }
+  return (
+    <span className="flex items-center gap-1.5 text-[0.8125rem] font-semibold text-positive">
+      <CircleCheck className="size-4" aria-hidden />
+      All clear
+    </span>
+  );
+}
+
+/** One message, on a screen of its own.
+ *
+ *  The list answers "what is there"; this answers "is this one ready". It
+ *  opens on the overview — the email itself beside what a send would use —
+ *  and keeps each deeper question on its own tab, so the checks are not
+ *  competing for room with the layout and the subject lines.
+ */
+function Detail({
+  message,
+  summary,
+  audience,
+  position,
+  total,
+  onStep,
+  onBack,
   tab,
   onTab,
+  subjectIndex,
+  onPickSubject,
+  prompt,
   render,
   rendering,
   buildOutcome,
+  layouts,
   onBuild,
+  validation,
+  checking,
+  onDecide,
+  run,
+  engagement,
+  sending,
+  onDispatch,
+  review,
+  error,
 }: {
   message: MessageDetail;
+  summary: MessageSummary | null;
+  audience: number;
+  position: number;
+  total: number;
+  onStep: (by: 1 | -1) => void;
+  onBack: () => void;
+  tab: DetailTab;
+  onTab: (tab: DetailTab) => void;
   subjectIndex: number;
-  tab: "copy" | "email";
-  onTab: (tab: "copy" | "email") => void;
+  onPickSubject: (index: number) => void;
+  prompt: PromptRecord | null;
   render: EmailRenderDetail | null;
   rendering: boolean;
   buildOutcome: Outcome | null;
-  onBuild: () => void;
+  layouts: EmailLayoutInfo[];
+  onBuild: (layout?: string) => void;
+  validation: ValidationDetail | null;
+  checking: boolean;
+  onDecide: (action: Decision, note?: string) => void;
+  run: SendRunDetail | null;
+  engagement: EngagementDetail | null;
+  sending: boolean;
+  onDispatch: (action: "start" | "pause" | "resume" | "stop") => void;
+  review: DesignReview | null;
+  error: string | null;
 }) {
   const { activeWorkspace } = useSession();
+  const developer = useDeveloperView();
+  const Icon = message.channel === "email" ? Mail : MessageSquare;
+  const subject =
+    message.subject_previews[subjectIndex] ??
+    message.subject_previews[0] ??
+    "Subject lines are written when the email is built";
   const parts: [keyof MessageDetail["body_preview"], string][] = [
     ["hook", message.body_preview.hook],
     ["value", message.body_preview.value],
     ["proof", message.body_preview.proof],
     ["close", message.body_preview.close],
   ];
+  const approved = message.status === "approved";
+  const found = validation
+    ? validation.findings.filter((finding) => finding.severity !== "note").length
+    : 0;
+
+  const tabs: { id: DetailTab; label: string; count?: number; alert?: boolean }[] = [
+    { id: "overview", label: "Overview" },
+    { id: "copy", label: "Copy" },
+    { id: "email", label: "Email preview" },
+    { id: "checks", label: "Checks", count: found, alert: found > 0 },
+    { id: "subjects", label: "Subject lines", count: message.subject_previews.length },
+    { id: "layout", label: "Layout" },
+    { id: "send", label: "Send" },
+    ...(developer ? [{ id: "prompt" as const, label: "Prompt" }] : []),
+  ];
+
+  // The one thing to do next, which is a different thing at each stage.
+  const next: { label: string; icon: LucideIcon; run: () => void; busy?: boolean } = !render
+    ? {
+        label: rendering ? "Building…" : "Build the email",
+        icon: LayoutTemplate,
+        run: () => onBuild(),
+        busy: rendering,
+      }
+    : !validation
+      ? {
+          label: checking ? "Checking…" : "Run the checks",
+          icon: ShieldAlert,
+          run: () => {
+            onTab("checks");
+            onDecide("check");
+          },
+          busy: checking,
+        }
+      : approved || run
+        ? { label: run ? "See the send" : "Send", icon: SendIcon, run: () => onTab("send") }
+        : { label: "Review & approve", icon: CircleCheck, run: () => onTab("checks") };
+  const NextIcon = next.icon;
+
+  const reach = run ? run.total : audience;
 
   return (
-    <section
-      aria-label="Preview"
-      className="panel min-w-0 flex-[999_1_26rem] overflow-hidden"
-    >
-      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-authored-soft px-4 py-2.5">
-        <div
-          role="tablist"
-          aria-label="How to view this draft"
-          className="flex gap-1"
+    <div className="flex flex-col gap-6 px-4 pt-7 pb-10 sm:px-8">
+      <nav aria-label="Where you are" className="flex flex-wrap items-center gap-3 text-[0.8125rem]">
+        <button
+          type="button"
+          onClick={onBack}
+          className="flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card pr-3.5 pl-2.5 font-medium text-foreground transition-colors duration-200 hover:border-border-strong"
         >
-          {(
-            [
-              ["copy", "Copy"],
-              ["email", "Email"],
-            ] as const
-          ).map(([value, label]) => (
+          <ChevronLeft className="size-4" aria-hidden />
+          Messages
+        </button>
+        <span aria-hidden className="text-muted-foreground">
+          /
+        </span>
+        <span className="min-w-0 flex-1 truncate text-subtle-foreground">{subject}</span>
+        {position >= 0 && total > 1 && (
+          <span className="flex items-center gap-2 text-muted-foreground">
             <button
-              key={value}
+              type="button"
+              aria-label="Previous message"
+              disabled={position === 0}
+              onClick={() => onStep(-1)}
+              className="grid size-9 cursor-pointer place-items-center rounded-full border border-border bg-card text-foreground transition-colors duration-200 hover:border-border-strong disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronLeft className="size-4" aria-hidden />
+            </button>
+            <span className="tabular">
+              {position + 1} of {total}
+            </span>
+            <button
+              type="button"
+              aria-label="Next message"
+              disabled={position === total - 1}
+              onClick={() => onStep(1)}
+              className="grid size-9 cursor-pointer place-items-center rounded-full border border-border bg-card text-foreground transition-colors duration-200 hover:border-border-strong disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronRight className="size-4" aria-hidden />
+            </button>
+          </span>
+        )}
+      </nav>
+
+      <header className="flex flex-wrap items-center gap-4">
+        <span
+          aria-hidden
+          className="grid size-12 shrink-0 place-items-center rounded-2xl bg-primary-soft text-primary-soft-foreground"
+        >
+          <Icon className="size-6" strokeWidth={1.8} />
+        </span>
+        <h1 className="min-w-0 flex-[1_1_16rem] text-[1.5rem] leading-tight font-bold tracking-[-0.025em] text-balance">
+          {subject}
+        </h1>
+        <div className="flex flex-wrap items-center gap-2">
+          {render && activeWorkspace && (
+            <a
+              href={renderViewUrl(activeWorkspace.id, render.message_id)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex h-10 items-center gap-2 rounded-full border border-input bg-card px-4 font-medium transition-colors duration-200 hover:bg-surface-sunken"
+            >
+              <ExternalLink className="size-4" aria-hidden />
+              Open full preview
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={next.run}
+            disabled={next.busy}
+            className="flex h-10 cursor-pointer items-center gap-2 rounded-full bg-primary px-5 font-semibold text-primary-foreground shadow-sm transition-colors duration-200 hover:bg-primary-strong active:bg-primary-deep disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <NextIcon className="size-4" aria-hidden />
+            {next.label}
+          </button>
+        </div>
+      </header>
+
+      <div role="tablist" aria-label="Parts of this message" className="flex flex-wrap gap-2">
+        {tabs.map(({ id, label, count, alert }) => {
+          const active = tab === id;
+          return (
+            <button
+              key={id}
               type="button"
               role="tab"
-              aria-selected={tab === value}
-              onClick={() => onTab(value)}
-              className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                tab === value
-                  ? "bg-primary font-semibold text-primary-foreground"
-                  : "text-muted-foreground hover:bg-muted"
+              aria-selected={active}
+              onClick={() => onTab(id)}
+              className={`flex h-9 cursor-pointer items-center gap-2 rounded-full px-4 text-[0.8125rem] font-medium transition-colors duration-200 ${
+                active
+                  ? "bg-brand-deep text-brand-deep-foreground"
+                  : "border border-border bg-card text-foreground hover:border-border-strong"
               }`}
             >
               {label}
+              {count !== undefined && count > 0 && (
+                <span
+                  className={`tabular grid h-5 min-w-5 place-items-center rounded-full px-1.5 text-xs font-semibold ${
+                    alert
+                      ? "bg-destructive-soft text-destructive-soft-foreground"
+                      : "bg-surface-sunken text-subtle-foreground"
+                  }`}
+                >
+                  {count}
+                </span>
+              )}
             </button>
-          ))}
-        </div>
-        <Pill tone="authored">
-          <Sparkles className="mr-1 size-3" aria-hidden />
-          AI-generated
-        </Pill>
-        <span className="text-xs text-muted-foreground">
-          Tokens shown as a reader with no name on file would see them
-        </span>
+          );
+        })}
       </div>
 
-      {tab === "email" ? (
-        <EmailPreview
-          render={render}
-          rendering={rendering}
-          buildOutcome={buildOutcome}
-          onBuild={onBuild}
-        />
-      ) : (
-        <CopyPreview
-          message={message}
-          subjectIndex={subjectIndex}
-          parts={parts}
-          brandName={activeWorkspace?.name ?? "Your brand"}
-        />
+      {error && (
+        <p className="rounded-xl bg-destructive-soft px-4 py-3 text-[0.8125rem] text-destructive-soft-foreground">
+          {error}
+        </p>
       )}
+
+      {tab === "overview" && (
+        <div className="rise flex flex-wrap items-start gap-5">
+          <section aria-label="Email preview" className="panel min-w-0 flex-[999_1_26rem] overflow-hidden">
+            <h2 className="px-5 pt-5 pb-3 text-[0.9375rem] font-semibold">Email preview</h2>
+            <EmailPreview
+              render={render}
+              rendering={rendering}
+              buildOutcome={buildOutcome}
+              onBuild={() => onBuild()}
+            />
+          </section>
+
+          <aside
+            aria-label="Ready to send?"
+            className="panel flex min-w-0 flex-[1_1_19rem] flex-col gap-3 p-5"
+            style={{ maxWidth: "26rem" }}
+          >
+            <h2 className="text-[0.9375rem] font-semibold">Ready to send?</h2>
+
+            <ReadyCard icon={Mail} title="Subject line">
+              <p className="rounded-xl border border-input bg-card px-3.5 py-2.5 leading-snug">
+                {subject}
+              </p>
+              <div className="mt-2 flex items-center gap-3 text-xs">
+                {message.subject_previews.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => onTab("subjects")}
+                    className="prose-link flex cursor-pointer items-center gap-1"
+                  >
+                    {message.subject_previews.length - 1} other{" "}
+                    {message.subject_previews.length === 2 ? "option" : "options"}
+                    <ArrowRight className="size-3.5" aria-hidden />
+                  </button>
+                )}
+                <span className="tabular ml-auto text-muted-foreground">
+                  {subject.length} characters
+                </span>
+              </div>
+            </ReadyCard>
+
+            <ReadyCard icon={FileSearch} title="Preview text">
+              <p className="rounded-xl border border-input bg-card px-3.5 py-2.5 leading-relaxed">
+                {message.preheader_preview || "—"}
+              </p>
+              <p className="tabular mt-2 text-right text-xs text-muted-foreground">
+                {message.preheader_preview.length} characters
+              </p>
+            </ReadyCard>
+
+            <ReadyCard icon={Users} title="Audience">
+              <p className="rounded-xl border border-input bg-card px-3.5 py-2.5">
+                <span className="block font-semibold">
+                  {run ? "People this was sent to" : "All subscribers"}
+                </span>
+                <span className="tabular block text-xs text-muted-foreground">
+                  {reach.toLocaleString()} {reach === 1 ? "person" : "people"}
+                </span>
+              </p>
+            </ReadyCard>
+
+            <ReadyCard icon={ShieldAlert} title="Checks">
+              <div className="flex flex-wrap items-center gap-3">
+                <CheckSummary checks={summary?.checks ?? null} />
+                <button
+                  type="button"
+                  onClick={() => onTab("checks")}
+                  className="prose-link ml-auto flex cursor-pointer items-center gap-1 text-xs"
+                >
+                  See the checks
+                  <ArrowRight className="size-3.5" aria-hidden />
+                </button>
+              </div>
+            </ReadyCard>
+
+            <p className="text-xs leading-relaxed text-pretty text-muted-foreground">
+              {approved
+                ? "This message is approved. Sending starts only when you press Send."
+                : "Sending unlocks once the checks pass and you approve. Nothing is sent without your approval."}
+            </p>
+          </aside>
+        </div>
+      )}
+
+      {tab === "copy" && (
+        <div className="rise flex flex-wrap items-start gap-5">
+          <section aria-label="Copy" className="panel min-w-0 flex-[999_1_26rem] overflow-hidden">
+            <div className="flex flex-wrap items-center gap-2 border-b border-border bg-authored-soft px-5 py-2.5">
+              <Pill tone="authored" dot={false}>
+                <Sparkles className="size-3" aria-hidden />
+                Written by AI
+              </Pill>
+              <span className="text-xs text-muted-foreground">
+                Shown as a subscriber whose name is not on file would see it
+              </span>
+            </div>
+            <CopyPreview
+              message={message}
+              subjectIndex={subjectIndex}
+              parts={parts}
+              brandName={activeWorkspace?.name ?? "Your brand"}
+            />
+          </section>
+
+          <aside className="panel min-w-0 flex-[1_1_19rem] p-5" style={{ maxWidth: "26rem" }}>
+            <h2 className="text-[0.9375rem] font-semibold">Why this message</h2>
+            {message.notes && (
+              <p className="mt-2 text-[0.8125rem] leading-relaxed text-subtle-foreground">
+                {message.notes}
+              </p>
+            )}
+            {message.sources.length > 0 && (
+              <>
+                <p className="mt-3 text-xs font-medium text-muted-foreground">Facts taken from</p>
+                <ul className="mt-1 flex flex-col gap-1">
+                  {message.sources.map((source) => (
+                    <li key={source} className="truncate text-xs text-subtle-foreground">
+                      {source}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {message.tokens_used.length > 0 && (
+              <p className="mt-3 text-xs text-muted-foreground">
+                Personalised with{" "}
+                {message.tokens_used.map((token) => inWords(token).toLowerCase()).join(", ")}
+              </p>
+            )}
+          </aside>
+        </div>
+      )}
+
+      {tab === "email" && (
+        <section aria-label="Email preview" className="panel rise overflow-hidden">
+          <EmailPreview
+            render={render}
+            rendering={rendering}
+            buildOutcome={buildOutcome}
+            onBuild={() => onBuild()}
+          />
+        </section>
+      )}
+
+      {tab === "checks" && (
+        <div className="rise flex max-w-[52rem] flex-col gap-4">
+          <ValidationPanel
+            message={message}
+            render={render}
+            validation={validation}
+            checking={checking}
+            onDecide={onDecide}
+            run={run}
+            engagement={engagement}
+            sending={sending}
+            onDispatch={onDispatch}
+          />
+          <ReviewPanel review={review} />
+        </div>
+      )}
+
+      {tab === "subjects" && (
+        <fieldset className="panel rise max-w-[52rem] p-5">
+          <legend className="sr-only">Subject lines</legend>
+          <h2 className="text-[0.9375rem] font-semibold">
+            Subject lines · {message.subject_previews.length}
+          </h2>
+          <p className="mt-1 text-[0.8125rem] text-muted-foreground">
+            Choose the one to read the message with.
+          </p>
+          <div className="mt-4 flex flex-col gap-2">
+            {message.subject_previews.map((option, index) => (
+              <label
+                key={option}
+                className={`flex cursor-pointer gap-3 rounded-xl border p-3.5 transition-colors duration-200 ${
+                  index === subjectIndex
+                    ? "border-primary bg-primary-soft"
+                    : "border-border hover:bg-surface-sunken"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="subject"
+                  checked={index === subjectIndex}
+                  onChange={() => onPickSubject(index)}
+                  className="mt-0.5 accent-[var(--primary)]"
+                />
+                <span className="leading-snug">{option}</span>
+                <span className="tabular ml-auto shrink-0 text-xs text-muted-foreground">
+                  {option.length}
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+
+      {tab === "layout" && (
+        <div className="rise max-w-[52rem]">
+          {render ? (
+            <LayoutPanel
+              render={render}
+              rendering={rendering}
+              buildOutcome={buildOutcome}
+              layouts={layouts}
+              onBuild={onBuild}
+            />
+          ) : (
+            <TabNote
+              icon={LayoutTemplate}
+              text="There is no layout yet. Build the email first and its design appears here."
+              action={
+                <Button onClick={() => onBuild()} disabled={rendering}>
+                  {rendering ? "Building…" : "Build the email"}
+                </Button>
+              }
+            />
+          )}
+        </div>
+      )}
+
+      {tab === "send" && (
+        <div className="rise max-w-[52rem]">
+          {approved || run ? (
+            <DispatchPanel
+              approved={approved}
+              run={run}
+              engagement={engagement}
+              sending={sending}
+              onDispatch={onDispatch}
+            />
+          ) : (
+            <TabNote
+              icon={SendIcon}
+              text="This message is not approved yet. Run the checks and approve it, then it can be sent from here."
+              action={
+                <Button variant="soft" onClick={() => onTab("checks")}>
+                  Go to the checks
+                </Button>
+              }
+            />
+          )}
+        </div>
+      )}
+
+      {tab === "prompt" &&
+        developer &&
+        (prompt ? (
+          <PromptPanel record={prompt} onClose={() => onTab("overview")} />
+        ) : (
+          <p className="text-[0.8125rem] text-muted-foreground">Loading the prompt…</p>
+        ))}
+    </div>
+  );
+}
+
+/** One of the boxed facts in the "Ready to send?" column. */
+function ReadyCard({
+  icon: Icon,
+  title,
+  children,
+}: {
+  icon: LucideIcon;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="rounded-2xl border border-border p-3.5">
+      <h3 className="mb-2.5 flex items-center gap-2.5 text-[0.875rem] font-semibold">
+        <Icon className="size-[1.125rem] text-primary-deep" aria-hidden strokeWidth={1.9} />
+        {title}
+      </h3>
+      {children}
     </section>
+  );
+}
+
+/** What a tab says when there is nothing in it yet, with the way forward. */
+function TabNote({
+  icon: Icon,
+  text,
+  action,
+}: {
+  icon: LucideIcon;
+  text: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="panel flex flex-col items-center px-5 py-10 text-center">
+      <Icon className="size-6 text-muted-foreground" aria-hidden />
+      <p className="mt-3 max-w-md text-[0.8125rem] leading-relaxed text-pretty text-muted-foreground">
+        {text}
+      </p>
+      {action && <div className="mt-4">{action}</div>}
+    </div>
   );
 }
 
@@ -756,8 +1603,13 @@ function EmailPreview({
   buildOutcome: Outcome | null;
   onBuild: () => void;
 }) {
-  const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
+  // On a phone the phone rendering is the one that fits, and the one the
+  // reader is about to see anyway. This only mounts in the browser.
+  const [viewport, setViewport] = useState<"desktop" | "mobile">(() =>
+    typeof window !== "undefined" && window.innerWidth < 640 ? "mobile" : "desktop",
+  );
   const { activeWorkspace } = useSession();
+  const developer = useDeveloperView();
 
   if (!render) {
     return (
@@ -767,9 +1619,9 @@ function EmailPreview({
           aria-hidden
         />
         <p className="mt-3 text-[0.8125rem] text-pretty text-muted-foreground">
-          This draft has not been built into an email yet. The Design Agent
-          designs it from the block library, inspired by the reference designs,
-          then fills the products and prices from your catalogue.
+          This draft has not been built into an email yet. Sendox designs it
+          in your brand&rsquo;s style, then fills in the products and prices
+          from your catalogue.
         </p>
         <div className="mt-4 flex justify-center">
           <Button onClick={onBuild} disabled={rendering}>
@@ -813,8 +1665,12 @@ function EmailPreview({
           ))}
         </div>
         <span className="ml-auto text-xs text-muted-foreground">
-          {width}px · {(render.html_bytes / 1024).toFixed(0)}KB ·{" "}
-          {render.layout.id} v{render.layout.version}
+          {developer && (
+            <>
+              {width}px · {(render.html_bytes / 1024).toFixed(0)}KB ·{" "}
+              {render.layout.id} v{render.layout.version}
+            </>
+          )}
         </span>
         {activeWorkspace && (
           <a
@@ -845,148 +1701,9 @@ function EmailPreview({
           email cut off mid-sentence with no explanation reads as a bug in
           the email rather than a bounded preview. */}
       <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
-        Scroll inside the frame to see the rest. It is a sandboxed preview, so
-        it cannot resize itself to the email.
+        Scroll inside the preview to see the rest of the email.
       </p>
     </>
-  );
-}
-
-/** Subject variants, the layout, what was flagged, and where the facts came from. */
-function Rail({
-  message,
-  subjectIndex,
-  onPickSubject,
-  onOpenPrompt,
-  render,
-  rendering,
-  buildOutcome,
-  layouts,
-  onBuild,
-  validation,
-  checking,
-  onDecide,
-  run,
-  engagement,
-  sending,
-  onDispatch,
-  review,
-}: {
-  message: MessageDetail;
-  subjectIndex: number;
-  onPickSubject: (index: number) => void;
-  onOpenPrompt: () => void;
-  render: EmailRenderDetail | null;
-  rendering: boolean;
-  buildOutcome: Outcome | null;
-  layouts: EmailLayoutInfo[];
-  onBuild: (layout?: string) => void;
-  validation: ValidationDetail | null;
-  checking: boolean;
-  onDecide: (action: Decision, note?: string) => void;
-  run: SendRunDetail | null;
-  engagement: EngagementDetail | null;
-  sending: boolean;
-  onDispatch: (action: "start" | "pause" | "resume" | "stop") => void;
-  review: DesignReview | null;
-}) {
-  return (
-    <aside
-      aria-label="Checks and sources"
-      className="stagger flex min-w-0 flex-[1_1_18rem] flex-col gap-4"
-      style={{ maxWidth: "24rem" }}
-    >
-      {/* First in the rail, because it answers the reviewer's first question.
-          Everything below it — which subject, which layout, where the facts
-          came from — only matters if this email can go at all. */}
-      <ValidationPanel
-        message={message}
-        render={render}
-        validation={validation}
-        checking={checking}
-        onDecide={onDecide}
-        run={run}
-        engagement={engagement}
-        sending={sending}
-        onDispatch={onDispatch}
-      />
-
-      <ReviewPanel review={review} />
-
-      <fieldset className="panel p-4">
-        <legend className="px-1 text-[0.8125rem] font-semibold">
-          Subject lines · {message.subject_variants.length}
-        </legend>
-        <div className="mt-2 flex flex-col gap-1.5">
-          {message.subject_previews.map((subject, index) => (
-            <label
-              key={subject}
-              className={`flex cursor-pointer gap-2.5 rounded-lg border p-2.5 transition-colors ${
-                index === subjectIndex
-                  ? "border-primary bg-primary-soft"
-                  : "border-border hover:bg-surface-sunken"
-              }`}
-            >
-              <input
-                type="radio"
-                name="subject"
-                checked={index === subjectIndex}
-                onChange={() => onPickSubject(index)}
-                className="mt-0.5 accent-[var(--primary)]"
-              />
-              <span className="text-[0.8125rem] leading-snug">{subject}</span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-
-      {render && (
-        <LayoutPanel
-          render={render}
-          rendering={rendering}
-          buildOutcome={buildOutcome}
-          layouts={layouts}
-          onBuild={onBuild}
-        />
-      )}
-
-      <div className="panel p-4">
-        <h3 className="text-[0.8125rem] font-semibold">Why this message</h3>
-        {message.notes && (
-          <p className="mt-2 text-[0.8125rem] leading-relaxed text-subtle-foreground">
-            {message.notes}
-          </p>
-        )}
-        {message.sources.length > 0 && (
-          <>
-            <p className="mt-3 text-xs font-medium text-muted-foreground">
-              Facts taken from
-            </p>
-            <ul className="mt-1 flex flex-col gap-1">
-              {message.sources.map((source) => (
-                <li
-                  key={source}
-                  className="truncate text-xs text-subtle-foreground"
-                >
-                  {source}
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-        {message.tokens_used.length > 0 && (
-          <p className="mt-3 text-xs text-muted-foreground">
-            Personalised with {message.tokens_used.join(", ")}
-          </p>
-        )}
-        <div className="mt-4">
-          <Button variant="quiet" onClick={onOpenPrompt}>
-            <FileSearch className="mr-2 size-4" aria-hidden />
-            See the exact prompt
-          </Button>
-        </div>
-      </div>
-    </aside>
   );
 }
 
@@ -1116,12 +1833,13 @@ function LayoutPanel({
   onBuild: (layout?: string) => void;
 }) {
   const composed = (render.design_plan?.sections ?? []).length > 0;
+  const developer = useDeveloperView();
   const chose = composed
-    ? "The Design Agent designed this from blocks"
+    ? "Sendox designed this for this email"
     : {
-        agent: "The Design Agent chose this",
-        rule: "Chosen by rule — the model was not used",
-        merchant: "You chose this",
+        agent: "Sendox chose this layout",
+        rule: "A standard layout was used",
+        merchant: "You chose this layout",
       }[render.chosen_by];
   const { styling } = render;
 
@@ -1130,8 +1848,8 @@ function LayoutPanel({
       <div className="flex items-center gap-2">
         <LayoutTemplate className="size-4 text-muted-foreground" aria-hidden />
         <h3 className="text-[0.8125rem] font-semibold">
-          {composed ? "Designed" : render.layout.id}
-          {!composed && (
+          {composed ? "Designed" : developer ? render.layout.id : "Layout"}
+          {!composed && developer && (
             <span className="font-normal text-muted-foreground">
               {" "}
               v{render.layout.version}
@@ -1197,7 +1915,8 @@ function LayoutPanel({
               {styling.sources?.primary === "merchant"
                 ? "from your brand"
                 : "our default"}
-              {styling.cta_contrast !== undefined &&
+              {developer &&
+                styling.cta_contrast !== undefined &&
                 ` · ${styling.cta_contrast.toFixed(1)}:1 on the button`}
             </span>
           </div>
@@ -1222,10 +1941,10 @@ function LayoutPanel({
           }}
           className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-card px-2 text-[0.8125rem] outline-none focus:border-ring focus:ring-2 focus:ring-ring/25 disabled:opacity-50"
         >
-          <option value="">Let the agent choose</option>
+          <option value="">Let Sendox choose</option>
           {layouts.map((layout) => (
             <option key={layout.id} value={layout.id}>
-              {layout.id} — {layout.purpose}
+              {developer ? `${layout.id} — ${layout.purpose}` : layout.purpose}
             </option>
           ))}
         </select>
@@ -1361,7 +2080,7 @@ function ReviewPanel({ review }: { review: DesignReview | null }) {
                       rel="noreferrer"
                       className="text-xs underline decoration-dotted"
                     >
-                      {shot.width === 375 ? "phone" : "desktop"} ({shot.height}px)
+                      {shot.width === 375 ? "On a phone" : "On a desktop"}
                     </a>
                   ))}
               </div>
@@ -1423,7 +2142,7 @@ function ValidationPanel({
           </Pill>
         )}
         {message.status !== "draft" && (
-          <Pill tone="neutral">{message.status}</Pill>
+          <Pill tone="neutral">{inWords(message.status)}</Pill>
         )}
       </div>
 
@@ -1646,6 +2365,7 @@ function FindingRow({
  *  should be legible.
  */
 function Confidence({ validation }: { validation: ValidationDetail }) {
+  const developer = useDeveloperView();
   const rows: [string, number, number][] = [
     ["Claims stand up", validation.scores.claims, validation.weights.claims],
     ["Sounds like you", validation.scores.voice, validation.weights.voice],
@@ -1675,14 +2395,17 @@ function Confidence({ validation }: { validation: ValidationDetail }) {
               />
             </span>
             <span className="tabular w-20 shrink-0 text-right whitespace-nowrap text-muted-foreground">
-              {(score * 100).toFixed(0)}% · ×{weight}
+              {(score * 100).toFixed(0)}%
+              {developer && ` · ×${weight}`}
             </span>
           </li>
         ))}
       </ul>
       {validation.checks_skipped.length > 0 && (
         <p className="mt-2 text-xs text-attention-soft-foreground">
-          Did not run: {validation.checks_skipped.join(", ")}
+          {developer
+            ? `Did not run: ${validation.checks_skipped.join(", ")}`
+            : "Some checks could not run this time."}
         </p>
       )}
     </div>
@@ -1753,7 +2476,7 @@ function DispatchPanel({
     <div className="mt-4 border-t border-border pt-3">
       <div className="flex flex-wrap items-center gap-2">
         <p className="text-xs font-medium text-muted-foreground">Send</p>
-        <Pill tone={tone[run.status]}>{run.status}</Pill>
+        <Pill tone={tone[run.status]}>{inWords(run.status)}</Pill>
         <span className="tabular ml-auto text-xs text-muted-foreground">
           {run.done} of {run.total}
         </span>
@@ -1943,6 +2666,7 @@ function Figure({
  *  flattering its own prompt.
  */
 function Borrowings({ plan }: { plan: DesignPlan }) {
+  const developer = useDeveloperView();
   const sections = plan.sections ?? [];
   const borrowed = new Set(
     sections
@@ -1958,7 +2682,9 @@ function Borrowings({ plan }: { plan: DesignPlan }) {
         </p>
       )}
       <p className="mt-3 text-xs font-medium text-muted-foreground">
-        Inspired by {borrowed.size} reference{borrowed.size === 1 ? "" : "s"}
+        {borrowed.size > 0
+          ? `Inspired by ${borrowed.size} reference design${borrowed.size === 1 ? "" : "s"}`
+          : "How it is laid out"}
       </p>
       <ol className="mt-1.5 flex flex-col gap-1.5">
         {sections.map((section, index) => {
@@ -1970,7 +2696,7 @@ function Borrowings({ plan }: { plan: DesignPlan }) {
               className="text-xs leading-relaxed"
             >
               <span className="font-medium text-foreground">
-                {section.block}
+                {developer ? section.block : inWords(section.block)}
               </span>
               <span className="text-muted-foreground">
                 {" "}
@@ -1982,7 +2708,13 @@ function Borrowings({ plan }: { plan: DesignPlan }) {
                   "designed for this email"
                 ) : (
                   <>
-                    after <span className="font-medium text-teal">{from}</span>
+                    {developer ? (
+                      <>
+                        after <span className="font-medium text-teal">{from}</span>
+                      </>
+                    ) : (
+                      "inspired by a reference design"
+                    )}
                     {section.borrowed_from?.element
                       ? `: ${section.borrowed_from.element}`
                       : ""}
@@ -2000,4 +2732,10 @@ function Borrowings({ plan }: { plan: DesignPlan }) {
       )}
     </>
   );
+}
+
+/** A stored code as a person would say it: "needs_review" is "Needs review". */
+function inWords(code: string): string {
+  const words = code.replace(/[._-]+/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : code;
 }
