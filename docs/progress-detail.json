@@ -108,7 +108,7 @@
    "release": "R1",
    "phase": "1.8",
    "state": "partial",
-   "works": "Composes each email from a library of responsive blocks, inspired by a shared reference library; produces a design plan that the Copywriting Agent fills. A real brief on a real brand now runs end to end through the deployed service — twelve sections from six references, the shop's own sale prices struck through, a call to action resolved to the shop's own collection page. The visual QA loop is built and calibrated. The evaluation ran over five brands and three brief types (11 runs): two met the pass bar, nine were blocked by the claim checker, mostly for a discount the catalogue cannot back up. The two remaining brands have no workspace, and hears.com's crawl finds no catalogue."
+   "works": "Composes each email from a library of responsive blocks, inspired by a shared reference library. One creative pass plans the story, chooses the blocks and writes every line including the subject; the hero is drawn as a picture from the brand's own fonts, colours and photograph and measured before it is kept. Visual QA runs in two layers and the critic is calibrated against emails with known flaws. Five briefs of five kinds for brands outside the library: four passed at 16 of 16 and one was held at 15. Not built: verified emails going back into the library."
   },
   {
    "id": "M12",
@@ -266,9 +266,9 @@
    {
     "id": "CP4",
     "title": "Visual QA loop, and verified emails back into the library",
-    "state": "todo",
-    "date": "",
-    "note": ""
+    "state": "partial",
+    "date": "2026-12-10",
+    "note": "The QA loop is live: measured checks that repair what they find, then one calibrated look beside the nearest reference whose fixes are made by code. Nothing passes with an issue open. Putting verified emails back into the library is not built."
    }
   ]
  },
@@ -293,12 +293,12 @@
    {
     "step": "Design plan",
     "state": "live",
-    "note": "Composed from blocks, inspired by the library"
+    "note": "Story first, then blocks, inspired by the library"
    },
    {
     "step": "Copy",
     "state": "live",
-    "note": "Subject, preheader, body, CTA"
+    "note": "Subject, preheader and body, written in the same pass as the design"
    },
    {
     "step": "EmailSpec",
@@ -312,8 +312,8 @@
    },
    {
     "step": "Visual QA",
-    "state": "todo",
-    "note": "Checkpoint 4"
+    "state": "live",
+    "note": "Measured checks with repairs, then one calibrated look beside a reference"
    },
    {
     "step": "Content validation",
@@ -343,6 +343,10 @@
   ]
  },
  "changelog": [
+  {
+   "date": "2026-12-10",
+   "note": "Design quality, second round. The subject lines and preheader are now written by the same pass that designs the email, so the envelope and the email state one offer in one voice; a draft opens without a model call. Words over a photograph are measured for what is behind each line as well as for contrast: a stronger shade, then the other end of the picture, then the words beside it. The design critic was calibrated on one passing email and four copies with a planted flaw each: it had marked down one of four, and now marks down all four on the right criterion while the clean one scores 16. Near-duplicate photographs are not offered twice or shown twice. A section can say which half a phone shows first. Timing a merchant states in the brief is theirs in any language and is no longer asked about. Grid cards carry a quiet link instead of a button each, and every email opens with a hook. The worker that builds an email now draws its hero itself, in about eight seconds, so the first view has it. Five emails for brands with nothing in the reference library (sale, launch, newsletter, product story, welcome): four passed at 16 of 16, one was held at 15 for a price the catalogue does not state. Cost per email $0.26 to $0.47."
+  },
   {
    "date": "2026-12-10",
    "note": "Design quality. One creative pass now plans the story first, each section with one job, then chooses the blocks and writes the words; the assembled email is read for a section repeating an earlier one, and the close has to give a reason to buy. The hero is composed in HTML and CSS from the brand's own fonts, colours and photograph, drawn at twice its size and sent as one linked picture, kept only if its type reads against what is behind it and at phone size. Every picture is checked before it is designed around and stored, cropped around its subject, when the email is built; one that cannot be shown is replaced or its band left out, never an empty box. Four or more products are a two-column grid that stays two across on a phone, with the badge on the photograph and names without what every card repeats. A design may choose spacing, type step and tile shape, within limits. QA is two layers: a browser measures and repairs what it can, then one look beside the nearest reference returns fixes that code makes, and nothing passes with an issue open. A merchant's stated offer is shown as stated, with a one-line note where the catalogue differs. Four evaluation emails: three passed at 15 to 16 of 16 on one look (14, 13 and 14 before); the fourth scored 13 and was held for a picture that did not load. Cost per email $0.29 to $0.41."
@@ -479,9 +483,9 @@
    },
    {
     "n": 5,
-    "name": "Design plan",
-    "what": "Ordered sections, each with a purpose, a borrowing and its copy slots.",
-    "where": "design/composer.py:design",
+    "name": "One creative pass",
+    "what": "Plans the story first, each section with one job, then chooses the blocks and writes every line, including the subject lines and preheader, so the envelope and the email are one voice stating one offer.",
+    "where": "design/composer.py:create",
     "state": "live"
    },
    {
@@ -500,9 +504,9 @@
    },
    {
     "n": 8,
-    "name": "Copy fills the slots",
-    "what": "A second pass writes to the slots the design declared.",
-    "where": "design/composer.py:fill",
+    "name": "Story and figures read back",
+    "what": "The assembled email is read for a section repeating an earlier one, two headings back to back, and any figure nobody can source. The merchant's own offer and timing are theirs in any language.",
+    "where": "design/story.py:repeats · services/figure_guard.py",
     "state": "live"
    },
    {
@@ -514,10 +518,10 @@
    },
    {
     "n": 10,
-    "name": "Hero readability",
-    "what": "Computes the WCAG ratio between the type and the third of the photograph it sits on, moves the words, darkens behind them, and re-measures. The ratio is now handed to the critic rather than judged by it. Fired on 1 of 7 December runs — hero_overlay is the only block in the vocabulary that sets words over a picture, and the composer rarely chooses it. Darkening is skipped on this laptop: the assets are local and TRACKING_BASE_URL names the deployed host, which cannot serve them.",
-    "where": "services/assets.py:darkened_url",
-    "state": "built-but-unproven"
+    "name": "Hero drawn and measured",
+    "what": "Composed in HTML and CSS from the brand's fonts, colours and photograph and sent as one picture, drawn by the worker that builds the email. Kept only if its type clears the contrast bar, sits on a calm part of the photograph and reads at phone size; otherwise a stronger shade, the other end of the picture, then the words beside it.",
+    "where": "design/hero_art.py:draw",
+    "state": "live"
    },
    {
     "n": 11,
@@ -529,8 +533,8 @@
    {
     "n": 12,
     "name": "Visual QA",
-    "what": "Photographs the email at 600px and 375px, scores it against the rubric, repairs what is mechanical and redesigns from the critique, up to three rounds, keeping the best. Ran end to end on all 11 evaluation runs. Calibrated: on the measured criteria (spacing, hero, images) it scores emails these brands sent 6/6 and an early broken render of our own 4-5/6, with no overlap across repeats. The totals out of 16 do overlap and are not the discriminator.",
-    "where": "services/designer.py:review_render · design/review.py:critique",
+    "what": "Two layers. A browser measures the email at 600px and 375px and repairs what it can: missing pictures, wrapped buttons, faint type, words on a busy photograph, length. Then one look beside the nearest approved design returns fixes that code makes. Nothing passes with an issue open.",
+    "where": "design/checks.py:find · design/review.py:critique",
     "state": "live"
    },
    {
