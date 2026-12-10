@@ -516,7 +516,13 @@ def _price(kit: BrandKit, product: Resolved) -> str:
 MAX_DOTS = 6
 
 
-def _swatches(kit: BrandKit, product: Resolved, *, small: bool = False) -> str:
+# A section that is about the colours shows more of them than a card does.
+STRIP_DOTS = 18
+
+
+def _swatches(
+    kit: BrandKit, product: Resolved, *, small: bool = False, most: int = MAX_DOTS
+) -> str:
     """Linked colour dots, or the colours' names where a dot would be a guess.
 
     A colour is read off the photograph of that colourway, and some
@@ -533,8 +539,8 @@ def _swatches(kit: BrandKit, product: Resolved, *, small: bool = False) -> str:
     if not product.swatches:
         if len(names) < 2:
             return ""
-        shown = " · ".join(names[: 3 if small else MAX_DOTS])
-        left = len(names) - (3 if small else MAX_DOTS)
+        shown = " · ".join(names[: 3 if small else most])
+        left = len(names) - (3 if small else most)
         more = f" +{left}" if left > 0 else ""
         return (
             f'<mj-text align="center" font-size="{size}"'
@@ -555,8 +561,8 @@ def _swatches(kit: BrandKit, product: Resolved, *, small: bool = False) -> str:
             f'margin:0 2px;{border}"></a>'
         )
 
-    dots = "".join(dot(hex_value, url) for hex_value, url in product.swatches[:MAX_DOTS])
-    left = total - min(len(product.swatches), MAX_DOTS)
+    dots = "".join(dot(hex_value, url) for hex_value, url in product.swatches[:most])
+    left = total - min(len(product.swatches), most)
     more = (
         f'<span style="font-size:11px;color:{kit.colors.muted};padding-left:4px;'
         f'vertical-align:1px">+{left}</span>'
@@ -1254,7 +1260,7 @@ def swatch_strip(section: SwatchStrip, kit: BrandKit, products: list[Resolved]) 
     # or colours nobody could read off a photograph or name — what is left is
     # a heading promising a range over an empty band, which the design critic
     # read, correctly, as content that failed to load.
-    colours = _swatches(kit, products[0])
+    colours = _swatches(kit, products[0], most=STRIP_DOTS)
     if not colours:
         return ""
     return f"""<mj-section background-color="{kit.colors.tile}" padding="34px 40px"
@@ -1497,7 +1503,15 @@ def rating_row(section: RatingRow, kit: BrandKit, _: list[Resolved]) -> str:
         f"{_figure(rating.value, kit.language)}"
         f'<span style="font-size:15px;color:{on.colors.muted}"> / {rating.best:g}</span>'
     )
-    caption = " ".join([_counted(rating.count, kit.language), section.caption.strip()]).strip()
+    caption = " ".join(
+        [_counted(rating.count, kit.language), section.word_for_reviews.strip()]
+    ).strip()
+    note = (
+        f'<mj-text align="center" font-size="{kit.type.body_size}" color="{on.colors.body}"'
+        f' padding="12px 20px 0">{esc(section.note)}</mj-text>'
+        if section.note.strip()
+        else ""
+    )
     subject = (
         f'<mj-text align="center" font-size="12px" color="{on.colors.muted}" padding="4px 0 0">'
         f"{esc(rating.subject)}</mj-text>"
@@ -1518,6 +1532,7 @@ def rating_row(section: RatingRow, kit: BrandKit, _: list[Resolved]) -> str:
     <mj-text align="center" font-size="{kit.type.meta_size}" color="{on.colors.body}"
              padding="0">{esc(caption)}</mj-text>
     {subject}
+    {note}
   </mj-column>
 </mj-section>"""
 

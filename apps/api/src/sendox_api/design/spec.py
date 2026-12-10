@@ -479,18 +479,20 @@ class IconUspRow(BaseModel):
 
 
 class RatingRow(BaseModel):
-    """The shop's own published star rating and review count, as proof.
+    """The shop's published rating, drawn from its site; `word_for_reviews` follows the count.
 
-    The score and the count are drawn from the shop's site: you never type
-    them. Only for a brand whose context states a published rating.
+    Proof a reader can check. The score and the review count are never
+    typed: only for a brand whose context states a published rating.
     """
 
     block: Literal["rating_row"] = "rating_row"
     # A short line above the figure, or nothing.
     eyebrow: str = Field(default="", max_length=40)
-    # The words after the count, in the brand's language: "reviews",
-    # "anmeldelser fra kunder". No figures.
-    caption: str = Field(..., max_length=60)
+    # The brand's language's word for "reviews", as it follows a number:
+    # "8,704 reviews", "8 704 anmeldelser". No figures, not a sentence.
+    word_for_reviews: str = Field(..., max_length=24)
+    # A line under the figures, in the brand's voice, or nothing.
+    note: str = Field(default="", max_length=90)
     surface: Surface = "page"
 
 

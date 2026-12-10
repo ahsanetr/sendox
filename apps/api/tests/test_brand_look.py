@@ -130,12 +130,12 @@ def test_the_rating_block_draws_the_shops_figures_and_never_rounds() -> None:
             "language": "nb",
         }
     )
-    markup = blocks.render_section(RatingRow(caption="anmeldelser"), kit, [])
+    markup = blocks.render_section(RatingRow(word_for_reviews="anmeldelser"), kit, [])
     assert "4,75" in markup and "4,8" not in markup
     assert "8\xa0704 anmeldelser" in markup and 'href="https://s.test/p"' in markup
     # A shop that publishes no rating shows none, whatever the design asked for.
     bare = reference_kits.LOUVERA.model_copy(update={"rating": None})
-    assert blocks.render_section(RatingRow(caption="reviews"), bare, []) == ""
+    assert blocks.render_section(RatingRow(word_for_reviews="reviews"), bare, []) == ""
 
 
 def test_the_look_is_read_again_only_when_it_is_old() -> None:

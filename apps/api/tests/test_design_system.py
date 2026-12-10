@@ -122,7 +122,7 @@ def every_block() -> list[Section]:
         m.UspRow(),
         m.IconUspRow(),
         m.IconUspRow(on_dark=True),
-        m.RatingRow(eyebrow="Loved", caption="reviews"),
+        m.RatingRow(eyebrow="Loved", word_for_reviews="reviews"),
         m.Footer(),
     ]
 
