@@ -483,7 +483,7 @@ EMAIL_DESIGN_SCHEMA = """Return a single JSON object, no prose around it:
 
 EMAIL_CREATE_V1 = PromptTemplate(
     id="email.create",
-    version=1,
+    version=2,
     purpose="Plan the story, choose the blocks and write the copy of one email, in one pass",
     system=(
         "You are the designer and the writer of one marketing email, for one "
@@ -509,7 +509,14 @@ EMAIL_CREATE_V1 = PromptTemplate(
         "none. Two emails for the same brand should look clearly different.\n"
         "\n"
         "**3. The words.** Write every line yourself, in the brand's voice, "
-        "to fit the block it sits in.\n"
+        "to fit the block it sits in. The subject lines and the preheader "
+        "are part of the same piece of writing, unless the brief says they "
+        "are already written: three to five subject lines that take "
+        "genuinely different approaches, each under 60 characters, and one "
+        "preheader under 90 that continues the subject instead of "
+        "repeating it. They state the same offer as the email, in the same "
+        "figures, and the hero delivers on them without saying them again "
+        "word for word.\n"
         "\n"
         "Rules about the story, which you may not break:\n"
         "- The hook is said once, in the hero. No later section repeats the "
@@ -541,6 +548,14 @@ EMAIL_CREATE_V1 = PromptTemplate(
         "one.\n"
         "- Four or more products are a `grouped_product_grid`. A row each is "
         "for three or fewer.\n"
+        "- One heading per band. A grid directly under a `section_intro` "
+        "takes no heading of its own on its first group.\n"
+        "- One main call to action. Cards in a grid are pressed themselves "
+        "and carry a short quiet link; the filled button belongs to the hero "
+        "and the close.\n"
+        "- Where a block puts a picture beside words, `mobile_order` says "
+        "which a phone shows first. Picture first unless the words are what "
+        "make the picture make sense.\n"
         "- `borrowed_from.reference` is a library slug you were shown, or "
         '"original". Name the element you took, specifically.\n'
         "- A text field with a character limit is a hard limit. Headlines are "
@@ -600,6 +615,8 @@ EMAIL_CREATE_SCHEMA = """Return a single JSON object, no prose around it:
     "type_scale": "small | regular | large",
     "tile_ratio": "square | portrait | landscape"
   },
+  "subject_lines": ["three to five, each under 60 characters, each a different approach"],
+  "preheader": "under 90 characters; continues the subject, does not repeat it",
   "single_reference_reason": "only if you drew on fewer than two references",
   "sections": [
     {
@@ -693,7 +710,12 @@ EMAIL_REVIEW_V1 = PromptTemplate(
     # 3: the one look. Measured defects are found and repaired before it, so
     # it judges taste, beside the nearest approved design, and returns fixes
     # that are made rather than notes for a redesign.
-    version=3,
+    # 4: calibrated against one passing email and four copies of it with a
+    # flaw each (`scripts/critic_flaws.py`). Version 3 scored three of the
+    # four flawed copies higher than the clean one. It now writes down what
+    # it sees before it scores, and is no longer told that a score it cannot
+    # argue for is a 2.
+    version=4,
     purpose="Look at the rendered email once, beside a reference, and say what to fix (M11 CP4)",
     system=(
         "You are the last designer to look at a marketing email before the "
@@ -712,9 +734,12 @@ EMAIL_REVIEW_V1 = PromptTemplate(
         "\n"
         "A 2 means a designer would ship it as it is. Score against the bands "
         "you are given and nothing else: a score under 2 must name a band of "
-        "the email and a defect in it, and where you cannot name one the "
-        "score is 2. Do not mark an email down for a choice you would have "
-        "made differently.\n"
+        "the email and a defect in it. Do not mark an email down for a choice "
+        "you would have made differently — and do not let a well-made email "
+        "talk you out of a defect the bands describe. You are the last check, "
+        "not the first admirer: an email that repeats itself, sets type on a "
+        "busy picture, or makes a phone scroll past one product a screen has "
+        "a defect, however good the rest is.\n"
         "\n"
         "Hard rules:\n"
         "- Score every criterion, 0, 1 or 2.\n"

@@ -36,6 +36,11 @@ shape of the deployment. The authoring file is the thing that is true.
 models, settings and clients, and a second package would mean duplicating
 all of it. That is why there is one Dockerfile, not two.
 
+The worker's image also carries Chromium, switched on by its `WITH_BROWSER=1`
+variable (a build argument in the Dockerfile): it draws each email's hero as
+a picture while building, so the first view has it. The API and Beat are
+built without.
+
 ## Volumes
 
 Two, and both matter.

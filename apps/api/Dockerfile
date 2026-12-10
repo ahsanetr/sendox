@@ -22,9 +22,8 @@ ENV PYTHONUNBUFFERED=1 \
 # distribution client. The major must track the server's, not the base
 # image's.
 #
-# Playwright is deliberately absent. Nothing at runtime uses it; the
-# screenshot scripts and the mobile check are development tools. It arrives
-# with CP4's visual QA and would otherwise be 400MB of idle image.
+# The browser is opt-in: see `WITH_BROWSER` at the end of this file. The API
+# and Beat never open one and are built without it.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl ca-certificates gnupg \
     && install -d /usr/share/postgresql-common/pgdg \
@@ -63,6 +62,27 @@ RUN uv run python -c "\
 from chromadb.api.types import DefaultEmbeddingFunction; \
 DefaultEmbeddingFunction()(['warmup']); \
 print('embedding model cached')"
+
+# A browser, for the one service built from this file that draws: the worker
+# that builds an email composes its hero as a picture, so the first view a
+# merchant gets already has it. Before this only the QA worker could draw,
+# and the first view showed a plain hero that was swapped a minute later.
+#
+# Opt-in by build argument, which Railway fills from the service's variable
+# of the same name. Set `WITH_BROWSER=1` on `worker` and nowhere else: the
+# API and Beat stay a few hundred megabytes smaller, and one Dockerfile still
+# builds all three. The steps are the ones `Dockerfile.qa` uses.
+ARG WITH_BROWSER=""
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN if [ -n "$WITH_BROWSER" ]; then \
+        apt-get update \
+        && apt-get install -y --no-install-recommends nodejs npm \
+        && cd scripts \
+        && npm install --omit=dev --no-audit --no-fund \
+        && npx playwright install --with-deps chromium \
+        && npm cache clean --force \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
 
 EXPOSE 8000
 CMD ["uvicorn", "sendox_api.main:app", "--host", "0.0.0.0", "--port", "8000"]

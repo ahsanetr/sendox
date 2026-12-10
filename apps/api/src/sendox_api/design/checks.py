@@ -44,7 +44,7 @@ DENSER = {"airy": "regular", "regular": "compact"}
 # Defects no explanation makes acceptable: a reader sees a broken email.
 # The look may argue for a soft picture or a long email; it may not argue
 # for a missing one.
-NEVER_EXPLAINED = ("image_broken", "image_blank", "overflow")
+NEVER_EXPLAINED = ("image_broken", "image_blank", "overflow", "text_on_busy")
 
 
 @dataclass
@@ -139,6 +139,32 @@ def find(shots: list[Shot], spec: Any) -> list[Issue]:
             if pixels >= GAP_BROKEN:
                 add("gap", 0, shot.width, f"a {pixels}px empty gap after stripe {after} {at}")
 
+    # Words over a busy part of a photograph. Measured when the hero was
+    # drawn — the variation behind each line, with the words hidden — and
+    # read back here, so a hero drawn before the limit existed, or kept
+    # after every shade failed, is still caught.
+    from sendox_api.design import hero_art
+
+    for band, section in enumerate(getattr(spec, "sections", None) or [], start=1):
+        art = getattr(section, "art", None)
+        if art is None or not art.url or art.layout != "overlay":
+            continue
+        if art.busy > hero_art.MAX_BUSY:
+            add(
+                "text_on_busy",
+                band,
+                600,
+                f"the hero's words sit on a busy part of its photograph: what is behind "
+                f"one line varies {art.busy}:1",
+            )
+        elif 0 < art.contrast < hero_art.MIN_CONTRAST:
+            add(
+                "contrast",
+                band,
+                600,
+                f"the hero's words read at only {art.contrast}:1 on its photograph",
+            )
+
     phone = next((shot for shot in shots if shot.width <= 400), None)
     if phone is not None:
         screens = phone.height / PHONE_SCREEN
@@ -221,6 +247,21 @@ def repair(spec: Any, issues: list[Issue]) -> list[str]:
                 spec.look.tight_buttons = True
                 done.append("set the buttons a step tighter so no label breaks across two lines")
             issue.status = "fixed"
+            continue
+
+        if issue.code == "text_on_busy" or (
+            issue.code == "contrast" and bool(getattr(getattr(section, "art", None), "url", ""))
+        ):
+            # Every shade and both ends of the picture were tried when it was
+            # drawn. What is left is the words beside the photograph.
+            if section is not None and block == "hero_overlay":
+                section.composition = "split"
+                section.art = None
+                issue.status = "fixed"
+                done.append(
+                    "moved the hero's words off the photograph, onto the brand's colour: "
+                    + issue.detail
+                )
             continue
 
         if issue.code == "contrast":

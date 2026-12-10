@@ -72,9 +72,12 @@ RUBRIC: dict[str, str] = {
         "compete to be first. "
         "1: the subject is clear, but the offer or the single most important fact has to "
         "be hunted for. "
-        "2: the first thing is unmistakable and the order after it holds. "
-        "An offer set in a smaller band under the headline is a convention, not a fault: "
-        "mark this down only where a reader would actually miss it."
+        "1 also where the email says one thing twice: a later band whose headline is the "
+        "hero's headline or its offer again, reworded or not. That band costs the reader a "
+        "screen and tells them nothing; a mention of the offer in a body line or on a button "
+        "is not this. "
+        "2: the first thing is unmistakable, the order after it holds, and every band says "
+        "something the reader has not been told."
     ),
     "spacing": (
         "Is the vertical rhythm even, with no band that reads as a mistake? Read this off "
@@ -91,15 +94,19 @@ RUBRIC: dict[str, str] = {
         "carries type — use that number, do not judge brightness by eye. "
         f"0: a contrast below {HERO_FAIL}:1, or a portrait shot stretched into a band. "
         f"1: a contrast between {HERO_FAIL}:1 and {HERO_PASS}:1, or a crop that cuts the "
-        "subject awkwardly. "
+        "subject awkwardly, or words set over a part of the photograph that has a pattern "
+        "or detail of its own — stripes, folds, foliage, a face — so the lines of type "
+        "compete with what is behind them. That is a 1 whatever the contrast number says: "
+        "the number is about brightness, and this is about two patterns in one place. "
         f"2: {HERO_PASS}:1 or better — or no type over a photograph — and a shape that "
         "suits a hero."
     ),
     "images": (
         "Are the photographs sharp, sensibly cropped, and of what the email is about? "
-        "0: measured as stretched, or pixelated, or a picture of something else. "
-        "1: sharp and relevant, but one photograph repeats another or a crop loses its "
-        "subject. "
+        "0: measured as stretched, or pixelated, or a picture of something else, or the "
+        "same photograph shown more than once. "
+        "1: sharp and relevant, but two photographs are near-twins of each other or a crop "
+        "loses its subject. "
         "2: sharp, distinct from each other, sensibly cropped."
     ),
     "price": (
@@ -134,9 +141,11 @@ RUBRIC: dict[str, str] = {
         "At 375px, does it still work — nothing cut off, nothing shrunk to unreadable, the "
         "order still sensible? Read this off the measurements at 375px. "
         "0: measured horizontal overflow, or type that has shrunk below legibility. "
-        "1: no overflow, but a button wraps to two lines or a grid stacks into an awkward "
-        "order. "
-        "2: no overflow, no wrapped button, the order holds. "
+        "1: no overflow, but a button wraps to two lines, or a band stacks into an awkward "
+        "order, or four or more products each take the full width of the phone, so the "
+        "products alone are several screens of scrolling where a grid would be one or two. "
+        "2: no overflow, no wrapped button, the order holds, and the products can be taken "
+        "in without a long scroll. "
         "If no 375px photograph was supplied, score 1 and say so: an unseen phone is not a "
         "working one, and it is not a broken one either."
     ),
@@ -163,6 +172,7 @@ FIXES = (
     "darken_hero",
     "set_surface",
     "set_composition",
+    "set_mobile_order",
     "set_density",
     "set_type_scale",
     "set_tile_ratio",
@@ -371,16 +381,23 @@ def rubric_block() -> str:
         "",
         "Score each criterion 0, 1 or 2 against the bands below.",
         "",
+        "Look before you score. `seen` comes first in your answer and is filled in from "
+        "the pictures, not from the list of bands: every headline in the order a reader "
+        "meets it; what is behind the hero's words; how many phone screens the products "
+        "take at 375px; and any two photographs that are the same or nearly so. The scores "
+        "have to agree with what you wrote there — if two headlines in `seen` say the same "
+        "thing, `hierarchy` is not a 2.",
+        "",
         "A score under 2 has to name the band of the email it is about, the defect in "
         "it, and what the defect costs the reader — a misread, a missed offer, a click "
-        "they cannot find, something they cannot see. If you cannot say what it costs, "
-        "it is not a defect and the score is 2.",
+        "they cannot find, a screen of scrolling that tells them nothing. A defect the "
+        "bands below describe is a defect: score it as the band says, even where the "
+        "email is otherwise well made.",
         "",
-        "You are judging emails against emails that real brands send, which are full of "
-        "conventions a critic could argue with: repeated section buttons, offers in a "
-        "strip under the headline, a second typeface for display. None of those are "
-        "faults. Marking them down is how a scale stops telling a sent email from a "
-        "broken one.",
+        "You are judging emails against emails that real brands send, which have "
+        "conventions a critic could argue with: a button under each product section, a "
+        "second typeface for display. Those are not faults. Sixteen of sixteen is an "
+        "email you would change nothing in, and most emails are not that.",
         "",
         "1 is one defect a reader would notice and act anyway. 0 is a defect that stops "
         "the email working — it misleads, cannot be read, or looks broken.",
@@ -397,6 +414,12 @@ def rubric_block() -> str:
         "```json",
         json.dumps(
             {
+                "seen": {
+                    "headlines_in_order": ["each band's headline, as written"],
+                    "behind_the_hero_words": "flat colour, or what in the photograph",
+                    "product_screens_on_a_phone": 1.5,
+                    "photographs_alike": "none, or which bands",
+                },
                 "scores": dict.fromkeys(RUBRIC, 2),
             },
             indent=2,
@@ -412,6 +435,8 @@ def rubric_block() -> str:
         "- `swap_image` — the photograph in band `band` is the wrong shape or subject",
         "- `set_surface` — put band `band` on `value`: page, soft or dark",
         "- `set_composition` — draw the hero in band `band` as `value`: overlay, split or framed",
+        "- `set_mobile_order` — band `band` puts a picture beside words; on a phone show",
+        "  `value` first: image or text",
         "- `set_density` — the whole email, `value`: compact, regular or airy",
         "- `set_type_scale` — the whole email's headings, `value`: small, regular or large",
         "- `set_tile_ratio` — every product photograph, `value`: square, portrait or landscape",
@@ -884,6 +909,15 @@ def apply(
                 section.surface = value
                 finding.status = "fixed"
                 done.append(f"put the {block} band on the {value} surface")
+        elif kind == "set_mobile_order":
+            if (
+                "mobile_order" in type(section).model_fields
+                and value in ("image", "text")
+                and section.mobile_order != value
+            ):
+                section.mobile_order = value
+                finding.status = "fixed"
+                done.append(f"on a phone the {block} band now shows its {value} first")
         elif kind == "set_composition":
             if block == "hero_overlay" and value in ("overlay", "split", "framed"):
                 section.composition = value
@@ -898,6 +932,24 @@ def apply(
                 section.art = None
                 finding.status = "fixed"
                 done.append("moved the hero's words off the photograph, onto the brand's colour")
+        elif kind == "swap_image" and getattr(section, "product", None) is not None:
+            # One product shown large: another photograph of the same
+            # product, if the brand has one. Two products photographed the
+            # same way are different pictures to a hash and twins to a
+            # reader, so this is the look's call, and this is what it gets.
+            ref = section.product
+            theirs = [
+                row.url
+                for row in pool
+                if str(getattr(row, "product_id", "") or "") == str(ref.product_id)
+                and bool(getattr(row, "url", ""))
+            ]
+            # The first is the catalogue's own, which is what is showing.
+            other = next((url for url in theirs[1:] if url != ref.photo), None)
+            if other is not None:
+                ref.photo, ref.image_url, ref.badged = other, "", False
+                finding.status = "fixed"
+                done.append(f"showed another photograph of the product in the {block} band")
         elif kind == "swap_image":
             current = str(getattr(section, "photo", "") or getattr(section, "image_url", ""))
             better = next(

@@ -276,8 +276,10 @@ export function MessageStudio() {
   }
 
   /** Build the email. `layout` set means the merchant overrode the agent. */
-  async function build(layout?: string) {
-    if (!workspaceId || !selected) return;
+  async function build(layout?: string, draft?: MessageDetail) {
+    // `draft` is a brief saved a moment ago: state has not caught up with it.
+    const target = draft ?? selected;
+    if (!workspaceId || !target) return;
     setRendering(true);
     setError(null);
     setBuildOutcome({ status: "running" });
@@ -290,9 +292,9 @@ export function MessageStudio() {
       // The request key is derived from the message and the chosen layout, so
       // a double-click or a retry after a dropped connection joins the
       // existing job instead of starting a second seven-minute model call.
-      const job = await buildMessage(workspaceId, selected.id, {
+      const job = await buildMessage(workspaceId, target.id, {
         layout,
-        requestKey: `build:${selected.id}:${layout ?? "agent"}`,
+        requestKey: `build:${target.id}:${layout ?? "agent"}`,
       });
       const finished = await waitForJob(workspaceId, job.id);
       if (finished.state !== "done") {
@@ -300,7 +302,7 @@ export function MessageStudio() {
       }
 
       // The job carries ids, not the render, so it is fetched once at the end.
-      const { render: result } = await getRender(workspaceId, selected.id);
+      const { render: result } = await getRender(workspaceId, target.id);
       if (!result) throw new Error("The build finished but produced no email.");
       const built = result;
       const sections = built.design_plan?.sections?.length ?? 0;
@@ -311,10 +313,12 @@ export function MessageStudio() {
           : `Built with the ${built.layout.id} layout · ${Math.round(built.html_bytes / 1024)} KB`,
       });
       setRender(built);
+      // The build wrote the subject lines and preheader too.
+      setSelected(await getMessage(workspaceId, target.id));
       setTab("email");
       // The email is on screen now; the checks and the design review are
       // still running behind it and will change what is shown.
-      void follow(selected.id);
+      void follow(target.id);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       setBuildOutcome({ status: "failed", error: message });
@@ -341,18 +345,24 @@ export function MessageStudio() {
       setQuestion(null);
       setDiscount("");
       const draft = outcome.draft;
+      const written = draft.subject_variants.length > 0;
       setWriteOutcome({
         status: "done",
-        summary: `Draft written — ${draft.subject_variants.length} subject lines to choose from.`,
+        summary: written
+          ? `Draft written — ${draft.subject_variants.length} subject lines to choose from.`
+          : "Brief saved. The subject lines and the email are being written together.",
       });
       setSelected(draft);
       setSubjectIndex(0);
       setRender(null);
       setValidation(null);
       setRun(null);
-      setTab("copy");
+      setTab(written ? "copy" : "email");
       setGoal("");
       refresh();
+      // One pass writes the envelope and the email, so there is nothing to
+      // read until it is built.
+      if (!written) void build(undefined, draft);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       setWriteOutcome({ status: "failed", error: message });
@@ -663,7 +673,8 @@ function CopyPreview({
         </p>
         <p className="mt-1 text-base font-semibold">
           {message.subject_previews[subjectIndex] ??
-            message.subject_previews[0]}
+            message.subject_previews[0] ??
+            "Subject lines are written when the email is built"}
         </p>
         <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">
           {message.preheader_preview}

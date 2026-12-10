@@ -112,7 +112,7 @@ def written(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         seen.append(brief.goal)
         raise RuntimeError("stop here: the brief is what this test is about")
 
-    monkeypatch.setattr(route.copywriter, "write", fake_write)
+    monkeypatch.setattr(route.copywriter, "open_draft", fake_write)
     return seen
 
 

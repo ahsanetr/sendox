@@ -210,6 +210,56 @@ def audience_block(session: Session) -> str:
 # ----------------------------------------------------------------- the pipeline
 
 
+async def open_draft(
+    settings: Settings,
+    session: Session,
+    tenant_id: uuid.UUID,
+    brief: Brief,
+    *,
+    requested_by: uuid.UUID | None = None,
+) -> Message:
+    """A draft that is a brief and nothing else yet. No model is asked.
+
+    The email's words are written by the pass that designs it — subject
+    lines, preheader and every line in the body, by one hand, stating one
+    offer. A draft written first by a separate call was a second voice: its
+    subject line could advertise what the email then did not show, and its
+    body, which nobody was ever sent, was claim-checked beside the email
+    that was. So the draft is opened here and written when it is built.
+
+    The products the brief is about are still looked up on the shop now,
+    because the design needs them in the catalogue before it starts.
+    """
+    context = brand_resolver.resolve(
+        session, tenant_id, focus=brief.goal, named=brief.product_titles, limit=MAX_PRODUCTS
+    )
+    looked_up = await product_lookup.ensure_for_brief(
+        session, tenant_id, brief.goal, context.language, context.where.currency
+    )
+    # What the merchant named and what the brief was found to be about: the
+    # design is shown these first.
+    named = list(dict.fromkeys([*brief.product_titles, *(looked_up or [])[:6]]))
+    message = Message(
+        tenant_id=tenant_id,
+        channel=brief.channel,
+        status=MessageStatus.DRAFT,
+        goal=brief.goal,
+        subject_variants=[],
+        preheader="",
+        body={},
+        cta={},
+        tokens_used=[],
+        sources=named,
+        notes="",
+        warnings=[],
+        created_by=requested_by,
+    )
+    session.add(message)
+    session.flush()
+    log.info("copywriter.opened", tenant=str(tenant_id), message=str(message.id))
+    return message
+
+
 async def write(
     settings: Settings,
     session: Session,
@@ -218,8 +268,13 @@ async def write(
     *,
     requested_by: uuid.UUID | None = None,
     existing_log: PromptLog | None = None,
+    into: Message | None = None,
 ) -> Message:
     """Retrieve, assemble, generate, check, store. Raises on failure.
+
+    `into` is a draft opened without words (`open_draft`) whose email could
+    not be designed: the fixed layouts need copy to lay out, so it is
+    written into that draft instead of a second one being made.
 
     Raising rather than storing a broken draft is deliberate: the Celery task
     above this retries, and a `failed` row that looks like an email is worse
@@ -287,6 +342,17 @@ async def write(
             + "; ".join(removed[:4])
         )
         log.info("copywriter.figures_removed", tenant=str(tenant_id), removed=removed[:8])
+
+    if into is not None:
+        into.subject_variants = parsed["subject_variants"]
+        into.preheader = parsed["preheader"]
+        into.body, into.cta = parsed["body"], parsed["cta"]
+        into.tokens_used, into.sources = parsed["tokens_used"], parsed["sources"]
+        into.notes, into.warnings = parsed["notes"], warnings
+        into.prompt_log_id, into.model = row.id, row.model
+        into.generated_at = datetime.now(UTC)
+        session.flush()
+        return into
 
     message = Message(
         tenant_id=tenant_id,

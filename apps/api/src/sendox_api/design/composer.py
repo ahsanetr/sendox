@@ -157,6 +157,10 @@ class Composition:
     rejected: list[str] = field(default_factory=list)
     similarity: float = 0.0
     closest: str = ""
+    # What the same pass wrote for the envelope. Empty when the email was
+    # designed for a subject line that already existed.
+    subjects: list[str] = field(default_factory=list)
+    preheader: str = ""
 
 
 # ------------------------------------------------------------------ parsing
@@ -462,7 +466,17 @@ def images_block(images: dict[str, str], pool: list[Any] | None = None) -> str:
 
 # How much of a reference's spec to show. Enough to see how a block was
 # used; not so much that six of them crowd out the brief.
-SKETCH_FIELDS = ("block", "align", "style", "on_dark", "pill", "badge", "joiner", "image_side")
+SKETCH_FIELDS = (
+    "block",
+    "align",
+    "style",
+    "on_dark",
+    "pill",
+    "badge",
+    "joiner",
+    "image_side",
+    "mobile_order",
+)
 
 
 def _spec_sketch(spec: EmailSpec) -> str:
@@ -640,14 +654,50 @@ def brief_block(
         lines += [
             "",
             "This email is sent under a subject line and preheader that are already",
-            "written. Deliver on them; do not repeat them word for word:",
+            "written. Deliver on them; do not repeat them word for word, and leave",
+            "`subject_lines` and `preheader` empty:",
         ]
         if title.strip():
             lines.append(f"- Subject: {title.strip()}")
         if preview.strip():
             lines.append(f"- Preheader: {preview.strip()}")
+    else:
+        lines += [
+            "",
+            "Nothing is written yet. The subject lines and the preheader are yours,",
+            "with the rest.",
+        ]
     lines += ["", guard.rule()]
     return "\n".join(lines)
+
+
+SUBJECT_MAX = 5
+PREHEADER_MAX_CHARS = 140
+
+
+def envelope(design_plan: DesignPlan, guard: figure_guard.Guard) -> tuple[list[str], str]:
+    """The subject lines and preheader the pass wrote, held to the same rules.
+
+    The merchant's own figure is put back where another replaced it. A
+    subject line that still states a figure nobody can source, or has a gap
+    left in it for somebody to fill, is dropped — unless that would leave
+    none, when the ones with gaps cut out are kept and the claim check asks.
+    """
+    from sendox_api.services import copy_guard
+
+    lines = [
+        copy_guard.mend(str(figure_guard.restate_within(str(line).strip(), guard)))
+        for line in design_plan.subject_lines
+        if str(line).strip()
+    ]
+    lines = list(dict.fromkeys(lines))
+    sound = [s for s in lines if not guard.unsourced(s) and not copy_guard.problems(s)]
+    if not sound:
+        sound = [cleaned for cleaned in (copy_guard.clean(s)[0] for s in lines) if cleaned]
+    preheader = str(figure_guard.restate_within(design_plan.preheader.strip(), guard))
+    preheader, _ = guard.clean(preheader)
+    preheader, _ = copy_guard.clean(preheader)
+    return sound[:SUBJECT_MAX], preheader[:PREHEADER_MAX_CHARS].strip()
 
 
 # ------------------------------------------------- plan plus copy to a spec
@@ -1150,10 +1200,10 @@ async def compose(
     by the same sentence; reading the request again cost eleven seconds a
     round to arrive at the same brief.
 
-    `title` and `preview` are the subject and preheader the copywriter has
-    already chosen, when there are any. The spec needs both, and deriving
-    them from the brief instead would mean the draft a merchant approved and
-    the email that renders from it disagree about their own subject line.
+    `title` and `preview` are the subject and preheader, when a draft
+    already has them: an email is designed to deliver on the subject line a
+    merchant has seen. With neither, the same pass writes them, so the
+    envelope and the email are one voice stating one offer.
     """
     if brief is None:
         brief, _ = await analyse(
@@ -1281,6 +1331,8 @@ async def compose(
             filled, removed = _scrubbed(filled, guard)
             figures_removed = len(removed)
         design_plan.rewrite(filled)
+        subjects, preheader = ([], "") if title.strip() else envelope(design_plan, guard)
+        design_plan.subject_lines, design_plan.preheader = subjects, preheader
 
         try:
             built: list[int] = []
@@ -1291,8 +1343,8 @@ async def compose(
                 product_ids=product_ids,
                 images=images,
                 destinations=destinations,
-                title=(title or brief.goal)[:200],
-                preview=(preview or brief.offer or brief.goal)[:200],
+                title=(title or (subjects[0] if subjects else "") or brief.goal)[:200],
+                preview=(preview or preheader or brief.offer or brief.goal)[:200],
                 built=built,
             )
             spec.look = look_of(design_plan)
@@ -1320,6 +1372,7 @@ async def compose(
 
         # The story, read off the email. A section that only restates is
         # taken out here; anything else that repeats is written again, once.
+        story.one_heading(spec)
         again = story.repeats(spec)
         gone = {repeat.index for repeat in again if repeat.block in story.RESTATEMENTS}
         if gone:
@@ -1369,4 +1422,6 @@ async def compose(
         rejected=rejected,
         similarity=score,
         closest=closest,
+        subjects=list(design_plan.subject_lines),
+        preheader=design_plan.preheader,
     )

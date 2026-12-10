@@ -675,7 +675,19 @@ def test_a_photo_panel_is_a_message_beside_a_picture_and_nothing_without_one() -
         image_side="right",
     )
     markup = blocks.render_section(panel, sentinel_kit(), [])
-    assert markup.index("Some are deep grey.") < markup.index("grey.jpg"), "words first on the left"
+    # The picture is written first, which is what a phone shows first, and
+    # the row is laid out right to left so it sits on the right at full width.
+    assert markup.index("grey.jpg") < markup.index("Some are deep grey.")
+    assert 'direction="rtl"' in markup
+    words_first = blocks.render_section(
+        panel.model_copy(update={"mobile_order": "text"}), sentinel_kit(), []
+    )
+    assert words_first.index("Some are deep grey.") < words_first.index("grey.jpg")
+    assert 'direction="rtl"' not in words_first
+    left = blocks.render_section(
+        panel.model_copy(update={"image_side": "left"}), sentinel_kit(), []
+    )
+    assert 'direction="rtl"' not in left
     assert "I am grey" in markup and "https://shop.test/grey" in markup
     assert (
         blocks.render_section(panel.model_copy(update={"image_url": ""}), sentinel_kit(), []) == ""
@@ -696,7 +708,7 @@ def test_steps_as_cards_carry_a_number_and_a_name_each() -> None:
     assert markup.count(f'inner-background-color="{sentinel_kit().colors.tile}"') == 3
 
 
-def test_a_grouped_grid_can_put_a_button_under_every_product() -> None:
+def test_a_grid_card_is_pressed_itself_and_carries_a_quiet_link_not_a_button() -> None:
     from sendox_api.design import spec as m
 
     grid = m.GroupedProductGrid(
@@ -706,8 +718,10 @@ def test_a_grouped_grid_can_put_a_button_under_every_product() -> None:
     asked = blocks.render_section(
         grid.model_copy(update={"button_label": "Pick me"}), sentinel_kit(), resolved()
     )
-    assert "<mj-button" not in plain
-    assert asked.count("<mj-button") == 1 and "Pick me" in asked
+    assert "<mj-button" not in plain and "<mj-button" not in asked
+    # The name and the photograph go to the product; the label is a link.
+    assert "Pick me</a>" in asked and "Pick me" not in plain
+    assert plain.count('href="') >= 2
 
 
 @pytest.mark.parametrize("surface", ["dark", "accent"])

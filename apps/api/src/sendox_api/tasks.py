@@ -700,7 +700,8 @@ def write_message(
     async def run() -> dict[str, Any]:
         with tenant_session(settings, tenant) as session:
             existing = session.get(PromptLog, _uuid.UUID(prompt_log_id)) if prompt_log_id else None
-            message = await copywriter.write(
+            del existing  # a draft is opened without a model call; nothing to resume
+            message = await copywriter.open_draft(
                 settings,
                 session,
                 tenant,
@@ -710,7 +711,6 @@ def write_message(
                     product_titles=list(product_titles or []),
                 ),
                 requested_by=_uuid.UUID(requested_by) if requested_by else None,
-                existing_log=existing,
             )
             return {
                 "status": "ok",
@@ -973,7 +973,7 @@ def run_sandbox_pipeline(self: Any, tenant_id: str) -> dict[str, Any]:
         # 4-6. The three agents, each reading what the one before it wrote.
         with tenant_session(settings, tenant) as session:
             brief = copywriter.Brief(goal=sandbox.DEFAULT_BRIEF)
-            message = await copywriter.write(settings, session, tenant, brief)
+            message = await copywriter.open_draft(settings, session, tenant, brief)
             message_id = message.id
         done.append("draft")
 

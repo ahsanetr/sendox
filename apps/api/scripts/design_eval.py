@@ -299,7 +299,7 @@ async def _generate(
                 # figure on a real brand's behalf.
                 brief_text = offer.without_figures(run.brief)
                 run.offer_answer = "without_figures"
-            message = await copywriter.write(
+            message = await copywriter.open_draft(
                 settings, session, tenant, copywriter.Brief(goal=brief_text)
             )
             run.message_id = str(message.id)

@@ -15,6 +15,7 @@ on a button — which is how a reader who scrolled past the top learns it.
 
 from __future__ import annotations
 
+import itertools
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -124,6 +125,31 @@ def without_restatements(spec: Any, found: list[Repeat]) -> tuple[list[Repeat], 
     spec.sections = [s for index, s in enumerate(spec.sections) if index not in gone]
     # The positions of what is left have moved; read them again.
     return repeats(spec), removed
+
+
+# A band that is only a heading and a line under it.
+HEADING_BANDS = ("section_intro",)
+
+
+def one_heading(spec: Any) -> list[str]:
+    """Take out a heading set directly under another heading.
+
+    A heading band followed by a grid whose first group has a heading of its
+    own is two headings back to back: "Finn fargen som fullender soverommet"
+    and, an inch below it, "Hele putetrekk-sortimentet". The band above has
+    already introduced what follows, so the group's own is the one that goes.
+    Returns what was removed.
+    """
+    removed: list[str] = []
+    sections = getattr(spec, "sections", None) or []
+    for above, below in itertools.pairwise(sections):
+        if above.block not in HEADING_BANDS or not str(getattr(above, "heading", "")).strip():
+            continue
+        groups = getattr(below, "groups", None) or []
+        if groups and str(getattr(groups[0], "heading", "")).strip():
+            removed.append(groups[0].heading)
+            groups[0].heading = ""
+    return removed
 
 
 def correction(found: list[Repeat]) -> str:

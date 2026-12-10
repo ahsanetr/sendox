@@ -856,6 +856,22 @@ def product_grid_3(section: ProductGrid3, kit: BrandKit, products: list[Resolved
 </mj-section>"""
 
 
+def _beside(section: Any, image: str, words: str) -> tuple[tuple[str, str], str]:
+    """Two halves in the order a phone stacks them, and how a desktop lays them out.
+
+    A phone shows the columns one under another in the order they are
+    written, so that order is the design's `mobile_order`. Which side the
+    picture sits on at full width is a separate choice, and where the two
+    disagree the row is laid out right to left — each column still reads
+    left to right. A client that ignores the direction shows the phone's
+    order side by side, which is a layout, not a fault.
+    """
+    first_is_image = getattr(section, "mobile_order", "image") == "image"
+    order = (image, words) if first_is_image else (words, image)
+    image_on_left = section.image_side == "left"
+    return order, "" if first_is_image == image_on_left else ' direction="rtl"'
+
+
 def product_feature(section: ProductFeature, kit: BrandKit, products: list[Resolved]) -> str:
     """Image one side, words the other.
 
@@ -898,9 +914,9 @@ def product_feature(section: ProductFeature, kit: BrandKit, products: list[Resol
         f' letter-spacing="{kit.button.letter_spacing}"'
         f' text-transform="{transform}">{esc(section.button_label)}</mj-button></mj-column>'
     )
-    order = (image, words) if section.image_side == "left" else (words, image)
+    order, direction = _beside(section, image, words)
     return (
-        f'<mj-section background-color="{kit.colors.bg}" padding="10px 38px 0"'
+        f'<mj-section background-color="{kit.colors.bg}" padding="10px 38px 0"{direction}'
         f' css-class="mob-pad">{"".join(order)}</mj-section>'
     )
 
@@ -943,9 +959,9 @@ def photo_panel(section: PhotoPanel, kit: BrandKit, _: list[Resolved]) -> str:
         f"{esc(section.heading)}</mj-text>"
         f"{body}{button}</mj-column>"
     )
-    order = (image, words) if section.image_side == "left" else (words, image)
+    order, direction = _beside(section, image, words)
     return (
-        f'<mj-section background-color="{kit.colors.bg}" padding="28px 30px"'
+        f'<mj-section background-color="{kit.colors.bg}" padding="28px 30px"{direction}'
         f' css-class="mob-pad">{"".join(order)}</mj-section>'
     )
 
@@ -1221,9 +1237,6 @@ def product_card_stack(section: ProductCardStack, kit: BrandKit, products: list[
 
 # A card in a two-across grid on a phone: 375 wide, 20 either side, two
 # columns, 6 either side of each card.
-GRID_BUTTON_ROOM = 150
-
-
 def grouped_product_grid(
     section: GroupedProductGrid, kit: BrandKit, products: list[Resolved]
 ) -> str:
@@ -1235,7 +1248,7 @@ def grouped_product_grid(
     `mj-group` holds the pair together at 375px. Without it six products were
     six screens: each card took the full width of the phone and its
     photograph with it. A card is half a screen wide and says three things —
-    what, how much, and where to press.
+    what, how much, and a quiet link; the email's one button is elsewhere.
 
     Products arrive flat in group order and are sliced back out here, so a
     block that takes groups needs no second resolution path.
@@ -1245,21 +1258,19 @@ def grouped_product_grid(
     cursor = 0
 
     def action(product: Resolved) -> str:
+        """A small link, never a button.
+
+        Six cards with a filled button each were six calls to action shouting
+        over the one the email is built around. The card itself is the thing
+        to press — its photograph and its name both go to the product — and
+        what is left is a quiet line saying so.
+        """
         if not label:
             return ""
-        button = Button(label=label, url=product.url)
-        *_, fits = _fitted(kit.button, label, GRID_BUTTON_ROOM)
-        if fits:
-            return _button(kit, button, width="100%", room=GRID_BUTTON_ROOM).replace(
-                "<mj-button ", '<mj-button padding="0" ', 1
-            )
-        # Too long for half a phone at any setting: a link reads, where a
-        # button would break across two lines.
         return (
-            f'<mj-text align="center" font-size="12px" letter-spacing="1px"'
-            f' text-transform="uppercase" padding="0">'
-            f'<a href="{esc(product.url)}" style="color:{kit.colors.text}">'
-            f"{esc(label)} &#8594;</a></mj-text>"
+            f'<mj-text align="center" font-size="12px" padding="0">'
+            f'<a href="{esc(product.url)}" style="color:{kit.colors.muted};'
+            f'text-decoration:underline">{esc(label)}</a></mj-text>'
         )
 
     def card(product: Resolved) -> str:
@@ -1267,8 +1278,10 @@ def grouped_product_grid(
             f'<mj-column width="50%" padding="0 6px 18px" vertical-align="top">'
             f"{_tile_image(kit, product, '0', section.badge)}"
             f'<mj-text align="center" font-size="13px" line-height="1.3"'
-            f' color="{kit.colors.text}" padding="8px 2px 3px">{esc(product.title)}</mj-text>'
-            f'<mj-text align="center" font-size="13px" padding="0 0 8px">'
+            f' color="{kit.colors.text}" padding="8px 2px 3px">'
+            f'<a href="{esc(product.url)}" style="color:{kit.colors.text};'
+            f'text-decoration:none">{esc(product.title)}</a></mj-text>'
+            f'<mj-text align="center" font-size="13px" padding="0 0 6px">'
             f"{_price(kit, product)}</mj-text>"
             f"{action(product)}</mj-column>"
         )

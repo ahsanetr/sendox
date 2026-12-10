@@ -201,7 +201,7 @@ async def write_message(
 
     with tenant_session(settings, workspace.tenant_id, workspace.user_id) as session:
         try:
-            message = await copywriter.write(
+            message = await copywriter.open_draft(
                 settings,
                 session,
                 workspace.tenant_id,

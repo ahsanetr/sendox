@@ -70,6 +70,13 @@ Probe = Callable[[str], Awaitable[bool]]
 # Section fields that hold one photograph, and blocks whose pictures are a row.
 PICTURE_BLOCKS = ("hero_overlay", "lifestyle_image", "photo_panel")
 
+# How many of a perceptual hash's 64 bits two photographs in one email may
+# share before they are the same photograph to a reader. Looser than the
+# library's own bar (`assets.NEAR_DUPLICATE_BITS`): two frames of one made
+# bed are worth keeping as a choice, and are not worth showing twice in one
+# scroll.
+TWIN_BITS = 10
+
 
 @dataclass
 class Opened:
@@ -440,10 +447,51 @@ def _ours(url: str, preparer: Preparer) -> bool:
     )
 
 
+def twin_of(mark: str, shown: Iterable[str]) -> bool:
+    """Whether a picture with this hash is one already in the email, near enough.
+
+    A hash with no bits set is a picture with nothing in it to compare — a
+    flat panel, a plain backdrop — and says nothing about being a twin.
+    """
+    if not mark or not int(mark, 16):
+        return False
+    return any(assets.hamming(mark, other) <= TWIN_BITS for other in shown)
+
+
+def without_twins(pool: list[Any]) -> list[Any]:
+    """The pool, best first, without a second frame of a photograph already in it.
+
+    For what the designer is offered: two near-identical pictures on the
+    list are an invitation to use both. Compared within a kind only — a
+    product on white and the same product in a room are different pictures
+    that can hash alike.
+    """
+    kept: list[Any] = []
+    marks: dict[str, list[str]] = {}
+    for row in pool:
+        mark = str(getattr(row, "phash", "") or "")
+        kind = assets.shot_of(row)
+        if twin_of(mark, marks.get(kind, [])):
+            continue
+        if mark:
+            marks.setdefault(kind, []).append(mark)
+        kept.append(row)
+    return kept
+
+
 async def _band_picture(
-    preparer: Preparer, url: str, *, ratio: float | None = None
+    preparer: Preparer,
+    url: str,
+    *,
+    ratio: float | None = None,
+    shown: list[str] | None = None,
 ) -> tuple[str, str]:
-    """(the address to show, why not) for one full-width photograph."""
+    """(the address to show, why not) for one full-width photograph.
+
+    `shown` is the hashes of the photographs already in this email. One that
+    is nearly the same picture again is refused like one that did not load,
+    and what is shown is added to it.
+    """
     if _ours(url, preparer):
         return url, ""
     picture = await preparer.open(url)
@@ -451,6 +499,11 @@ async def _band_picture(
         return "", "it did not load"
     if picture.width < MIN_BAND:
         return "", f"it is only {picture.width}px wide"
+    if shown is not None:
+        mark = assets.perceptual_hash(picture.image)
+        if twin_of(mark, shown):
+            return "", "it is nearly the same photograph as one already in the email"
+        shown.append(mark)
     if preparer.unservable:
         return url, ""
     panel = preparer.kit.colors.tile
@@ -512,15 +565,19 @@ async def prepare(
         if getattr(section, "image_url", "")
     }
     kept: list[Any] = []
+    # The hashes of the photographs already placed, so no band shows a
+    # near-twin of one above it. Product cards are not held to this: two
+    # colours of one pillowcase are meant to look alike.
+    marks: list[str] = []
 
     for section in spec.sections:
         # ---- one photograph
         first = str(getattr(section, "image_url", "") or "")
         if section.block in PICTURE_BLOCKS and first:
-            shown, why = await _band_picture(preparer, first)
+            shown, why = await _band_picture(preparer, first, shown=marks)
             if not shown:
                 for other in _other_picture(pool, used, first):
-                    shown, _ = await _band_picture(preparer, other)
+                    shown, _ = await _band_picture(preparer, other, shown=marks)
                     if shown:
                         used.add(other)
                         notes.append(
@@ -549,7 +606,7 @@ async def prepare(
         if section.block == "image_row":
             good = []
             for one in section.images:
-                shown, _ = await _band_picture(preparer, one.image_url, ratio=1.0)
+                shown, _ = await _band_picture(preparer, one.image_url, ratio=1.0, shown=marks)
                 if shown:
                     good.append(one.model_copy(update={"image_url": shown}))
             if len(good) >= 2:
@@ -569,7 +626,9 @@ async def prepare(
             badge = str(getattr(section, "badge", "") or "")
             for ref in refs:
                 product = products.get(ref.product_id)
-                source = (getattr(product, "image_url", "") or "") if product else ""
+                source = getattr(ref, "photo", "") or (
+                    (getattr(product, "image_url", "") or "") if product else ""
+                )
                 picture = await preparer.open(source, TILE_WIDTH * 2) if source else None
                 if picture is None or picture.width < MIN_TILE:
                     ref.image_missing = True

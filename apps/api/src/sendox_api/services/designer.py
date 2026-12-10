@@ -968,16 +968,22 @@ async def _draw_heroes(settings: Settings, tenant_id: uuid.UUID, spec: Any, kit:
     from sendox_api.design import hero_art, shots
 
     origin = settings.tracking_origin.rstrip("/")
-    if spec is None or shots.available(settings) or assets.servable(settings, origin):
+    if spec is None:
         return []
     hero = next((s_ for s_ in spec.sections[:4] if s_.block in HERO_BLOCKS), None)
     if hero is None or (hero.art is not None and hero.art.url):
         return []
+    cannot = shots.available(settings) or assets.servable(settings, origin)
+    if cannot:
+        return await _undrawn_hero(spec, hero)
     try:
         drawn = await asyncio.to_thread(hero_art.draw, settings, hero, kit)
     except (RuntimeError, OSError, ValueError) as exc:
         log.info("designer.hero_not_drawn", error=str(exc)[:200])
-        return [f"the hero could not be drawn as a picture ({str(exc)[:80]}), so it is set in type"]
+        return [
+            f"the hero could not be drawn as a picture ({str(exc)[:80]}), so it is set in type",
+            *await _undrawn_hero(spec, hero),
+        ]
     url = assets.store_derived(
         settings,
         tenant_id,
@@ -995,6 +1001,42 @@ async def _draw_heroes(settings: Settings, tenant_id: uuid.UUID, spec: Any, kit:
         bytes=len(drawn.data),
     )
     return [f"drew the hero as a composed picture ({drawn.art.layout})"]
+
+
+async def _undrawn_hero(spec: Any, hero: Any) -> list[str]:
+    """A hero left as markup still may not set its words on a busy photograph.
+
+    A drawn hero is shaded until what is behind every line is calm. One that
+    could not be drawn has no shade of its own, so the third of the
+    photograph its words sit in is measured directly, and if that is stripes
+    or leaves the words are set under the picture instead of over it.
+    """
+    import httpx
+
+    from sendox_api.design import hero_art
+
+    if hero.block != "hero_overlay":
+        return []
+    photo = str(getattr(hero, "photo", "") or hero.image_url or "")
+    try:
+        async with httpx.AsyncClient(
+            timeout=assets.REQUEST_TIMEOUT,
+            follow_redirects=True,
+            headers={"User-Agent": assets.USER_AGENT},
+        ) as client:
+            data = await assets.fetch(client, photo)
+        busy = hero_art.busy_third(data, str(hero.align or "bottom")) if data else 0.0
+    except (httpx.HTTPError, OSError, ValueError) as exc:
+        log.info("designer.hero_not_measured", error=str(exc)[:160])
+        return []
+    if busy <= hero_art.MAX_BUSY_BARE:
+        return []
+    _words_off_the_photograph(spec, [hero])
+    log.info("designer.hero_words_moved", busy=busy)
+    return [
+        "the hero's words would have sat on a busy part of its photograph "
+        f"(it varies {busy}:1 there), so they are set under the picture instead"
+    ]
 
 
 def _nearest_reference(settings: Settings, spec: Any) -> tuple[Any, str]:
@@ -1498,7 +1540,13 @@ async def _only_reachable(
 
     alive = {name: images[name] for name in shown if answers.get(images[name], False)}
     gone = [name for name in shown if name not in alive]
-    kept_pool = [row for row in pool if getattr(row, "name", "") in alive]
+    kept_pool = image_guard.without_twins(
+        [row for row in pool if getattr(row, "name", "") in alive]
+    )
+    twins = set(alive) - {getattr(row, "name", "") for row in kept_pool}
+    if twins:
+        log.info("designer.near_twins_not_offered", count=len(twins))
+        alive = {name: url for name, url in alive.items() if name not in twins}
     pictured = 0
     for product in about:
         if product.image_url and answers.get(product.image_url, False):
@@ -1623,6 +1671,15 @@ async def render_composed(
         title=(message.subject_variants[0] if message.subject_variants else ""),
         preview=message.preheader,
     )
+
+    # A draft opened without words takes its envelope from the pass that
+    # just wrote the email. One with a subject line already is left alone:
+    # the email was designed to deliver on it.
+    if not message.subject_variants and composition.subjects:
+        message.subject_variants = composition.subjects
+        message.preheader = composition.preheader
+        message.model = settings.anthropic_model
+        message.generated_at = datetime.now(UTC)
 
     legible = await make_heroes_readable(settings, session, composition.spec, pool, kit)
     legible += _finish(composition.spec)
@@ -1751,6 +1808,21 @@ async def render(
                 message=str(message.id),
                 error=str(exc)[:300],
             )
+
+    if not message.subject_variants:
+        # Opened to be written by the design, and the design could not be
+        # made. The fixed layouts lay out copy, so it is written now.
+        from sendox_api.models import MessageChannel
+        from sendox_api.services import copywriter
+
+        await copywriter.write(
+            settings,
+            session,
+            tenant_id,
+            copywriter.Brief(goal=message.goal or "", channel=MessageChannel.EMAIL),
+            requested_by=requested_by,
+            into=message,
+        )
 
     styling = email_styling.compose(session, tenant_id)
     copy = copy_for(message, brand_name=styling.brand_name)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -276,7 +277,7 @@ def _camera(
 
     def take(html: str) -> tuple[dict[str, Any], bytes, bytes]:
         seen.append(html)
-        shade = next((s for s in hero_art.SHADES if f",{s}) 0%" in html), 0.0)
+        shade = next((s for s in hero_art.SHADES if f",{s}) 0," in html), 0.0)
         split = "position:absolute;left:0;right:0" not in html
         size = 22.0 * (
             1.25 if "font-size:28px" in html else 1.12 if "font-size:25px" in html else 1.0
@@ -340,7 +341,7 @@ def test_the_hero_is_composed_from_the_brand_kit_and_nothing_else() -> None:
 
 
 def test_the_shade_is_strengthened_until_the_words_read() -> None:
-    camera = _camera({0.38: (200, 200, 200), 0.56: (150, 150, 150), 0.74: (60, 60, 60)})
+    camera = _camera({0.38: (200, 200, 200), 0.6: (150, 150, 150), 0.8: (60, 60, 60)})
     drawn = hero_art.draw(Settings(env="test"), _hero(), KIT, photograph=camera)
     assert drawn.art.layout == "overlay"
     assert drawn.art.contrast >= hero_art.MIN_CONTRAST
@@ -397,3 +398,115 @@ def test_a_drawn_hero_is_a_linked_picture_that_still_says_its_words() -> None:
     assert "x-hero.png" in blocks.render_section(typed, KIT, [])
     # Without the picture, the hero is still an email's hero.
     assert "mj-hero" in renderer.to_mjml(EmailSpec(title="t", sections=[_hero()]), KIT, {})
+
+
+# ------------------------------------------------- words on a busy picture
+
+
+def _striped(dark: int, light: int) -> bytes:
+    """What is behind the words: stripes, as wide apart as the two shades."""
+    image = Image.new("RGB", (120, 128), (dark, dark, dark))
+    for x in range(0, 120, 8):
+        image.paste((light, light, light), (x, 0, x + 4, 128))
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _busy_camera(behind: dict[tuple[float, bool], bytes]) -> Any:
+    seen: list[tuple[str, float, bool]] = []
+
+    def take(html: str) -> tuple[dict[str, Any], bytes, bytes]:
+        shade = next((s for s in hero_art.SHADES if f",{s}) 0," in html), 0.0)
+        split = "position:absolute;left:0;right:0" not in html
+        flipped = "left:0;right:0;top:0" in html
+        seen.append(("split" if split else "overlay", shade, flipped))
+        line = {
+            "kind": "headline",
+            "box": [60, 300, 480, 120],
+            "size": 54,
+            "color": "rgb(255, 255, 255)",
+            "over": "ground" if split else "photo",
+        }
+        bare = behind.get((shade, flipped), _striped(10, 120))
+        return {"height": 640, "type": [line], "photo": True}, _png((9, 9, 9)), bare
+
+    take.seen = seen  # type: ignore[attr-defined]
+    return take
+
+
+def test_words_that_read_but_sit_on_stripes_get_a_stronger_shade() -> None:
+    """Every pixel clears the contrast bar and the line still sits on a pattern."""
+    stripes = _striped(10, 60)
+    assert hero_art.lowest_contrast(stripes, [{"over": "photo", "box": [0, 0, 60, 64]}]) >= 4.5
+    assert hero_art.busiest(stripes, [{"over": "photo", "box": [0, 0, 60, 64]}]) > hero_art.MAX_BUSY
+    camera = _busy_camera({(0.38, False): stripes, (0.6, False): _striped(10, 22)})
+    drawn = hero_art.draw(Settings(env="test"), _hero(), KIT, photograph=camera)
+    assert camera.seen == [("overlay", 0.38, False), ("overlay", 0.6, False)]
+    assert drawn.art.layout == "overlay" and drawn.art.busy <= hero_art.MAX_BUSY
+
+
+def test_the_other_end_of_the_photograph_is_tried_before_the_words_come_off() -> None:
+    camera = _busy_camera({(0.6, True): _striped(10, 16)})
+    drawn = hero_art.draw(Settings(env="test"), _hero(), KIT, photograph=camera)
+    assert camera.seen[-1] == ("overlay", 0.6, True)
+    assert drawn.art.layout == "overlay"
+    # Busy everywhere, at every shade: the words are set beside the picture.
+    nowhere = _busy_camera({})
+    assert hero_art.draw(Settings(env="test"), _hero(), KIT, photograph=nowhere).art.layout == (
+        "split"
+    )
+    assert len(nowhere.seen) == len(hero_art.SHADES) + len(hero_art.FLIPPED) + 1
+
+
+def test_qa_moves_a_drawn_heros_words_off_a_busy_photograph(tmp_path: Path) -> None:
+    built = EmailSpec.model_validate(
+        {
+            "title": "t",
+            "sections": [
+                {"block": "logo_header"},
+                _hero(
+                    art=HeroArt(url="https://ours.test/a-hero.jpg", layout="overlay", busy=2.4)
+                ).model_dump(),
+                {"block": "footer"},
+            ],
+        }
+    )
+    issues = checks.find([shot(tmp_path)], built)
+    assert [issue.code for issue in issues] == ["text_on_busy"]
+    assert "text_on_busy" in checks.NEVER_EXPLAINED
+    done = checks.repair(built, issues)
+    hero = built.sections[1]
+    assert hero.composition == "split" and hero.art is None  # type: ignore[union-attr]
+    assert issues[0].status == "fixed" and done
+
+
+def test_the_look_can_set_what_a_phone_shows_first_and_swap_a_products_photograph() -> None:
+    built = EmailSpec.model_validate(
+        {
+            "title": "t",
+            "sections": [
+                {"block": "logo_header"},
+                {"block": "hero_text", "headline": "Hello"},
+                {
+                    "block": "product_feature",
+                    "product": {"product_id": "7"},
+                    "image_side": "right",
+                },
+                {"block": "footer"},
+            ],
+        }
+    )
+    pool = [
+        SimpleNamespace(url="https://shop.test/7-a.jpg", product_id="7", name="a"),
+        SimpleNamespace(url="https://shop.test/7-b.jpg", product_id="7", name="b"),
+    ]
+    findings = [
+        review.Finding("mobile", 1, "words first reads better", "set_mobile_order:3", value="text"),
+        review.Finding("images", 1, "a near-twin of the band above", "swap_image:3"),
+    ]
+    done = review.apply(built, findings, pool)
+    feature = built.sections[2]
+    assert feature.mobile_order == "text"  # type: ignore[union-attr]
+    assert feature.product.photo == "https://shop.test/7-b.jpg"  # type: ignore[union-attr]
+    assert [finding.status for finding in findings] == ["fixed", "fixed"] and len(done) == 2

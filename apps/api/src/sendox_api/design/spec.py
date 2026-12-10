@@ -49,6 +49,10 @@ class ProductRef(BaseModel):
     # serve it. Written by the image guard when the email is built, never by
     # a model. Empty means the catalogue's own picture.
     image_url: str = Field(default="", max_length=600)
+    # Another of the brand's photographs of this product, to show instead of
+    # the catalogue's first. Set by QA when two products photographed the
+    # same way sit one above the other; never by a model.
+    photo: str = Field(default="", max_length=600)
     # True when the band's badge is already drawn on that photograph.
     badged: bool = False
     # True when the product's photograph was asked for and could not be
@@ -95,6 +99,10 @@ class HeroArt(BaseModel):
     layout: str = Field(default="", max_length=20)
     # The lowest contrast between any line of type and what is behind it.
     contrast: float = 0.0
+    # How much the picture varies behind the busiest line: the contrast
+    # between the lighter and darker parts of what the words sit on. 1.0 is
+    # flat colour; 0 is a hero drawn before this was measured.
+    busy: float = 0.0
     # The smallest type in it, in pixels as a 375px phone shows it.
     smallest_on_phone: float = 0.0
 
@@ -290,6 +298,11 @@ class ProductFeature(BaseModel):
     heading: str = Field(default="", max_length=120)
     body: str = Field(default="", max_length=300)
     image_side: Literal["left", "right"] = "left"
+    # Which half a phone shows first, where the two halves become one column.
+    # Separate from the side: the picture can sit on the right on a desktop
+    # and still come first on a phone, which is where a reader expects it
+    # unless the words are what make the picture make sense.
+    mobile_order: Literal["image", "text"] = "image"
     button_label: str = Field(default="Shop now", max_length=40)
     surface: Surface = "page"
 
@@ -355,6 +368,11 @@ class PhotoPanel(BaseModel):
     body: str = Field(default="", max_length=300)
     button: Button | None = None
     image_side: Literal["left", "right"] = "left"
+    # Which half a phone shows first, where the two halves become one column.
+    # Separate from the side: the picture can sit on the right on a desktop
+    # and still come first on a phone, which is where a reader expects it
+    # unless the words are what make the picture make sense.
+    mobile_order: Literal["image", "text"] = "image"
     surface: Surface = "page"
 
 

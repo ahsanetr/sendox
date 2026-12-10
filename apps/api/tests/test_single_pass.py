@@ -257,3 +257,112 @@ def test_the_single_pass_fits_a_brand_with_a_long_context() -> None:
         budget=composer.CREATE_TOKEN_BUDGET,
     )
     assert assembled.estimated_tokens > prompt_assembly.DEFAULT_TOKEN_BUDGET
+
+
+# ------------------------------------------------- the envelope, in one pass
+
+
+def test_the_same_pass_writes_the_subject_lines_and_the_preheader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan = _plan("Sertifisert etter OEKO-TEX Standard 100")
+    plan["subject_lines"] = [
+        "30 % på alle putetrekk i helgen",
+        "Spar 64 % nå",  # a figure nobody stated
+        "Helgen starter mykt",
+    ]
+    plan["preheader"] = "Seks rolige farger i bambus."
+    result, asked = _compose(monkeypatch, [plan])
+    assert asked.count(composer.AGENT) == 1
+    assert result.subjects == ["30 % på alle putetrekk i helgen", "Helgen starter mykt"]
+    assert result.preheader == "Seks rolige farger i bambus."
+    assert result.spec.title == "30 % på alle putetrekk i helgen"
+    assert result.spec.preview == "Seks rolige farger i bambus."
+
+
+def test_a_subject_line_that_already_exists_is_delivered_on_not_replaced() -> None:
+    guard = _Guard()
+    told = composer.brief_block(
+        composer.Brief(goal="sell"), "30% off", guard, title="Helgens tilbud", preview="Kun nå"
+    )
+    assert "already" in told and "Helgens tilbud" in told
+    fresh = composer.brief_block(composer.Brief(goal="sell"), "30% off", guard)
+    assert "subject lines and the preheader are yours" in fresh
+
+
+def test_a_draft_is_opened_without_asking_a_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from sendox_api.services import copywriter
+
+    added: list[Any] = []
+    session = SimpleNamespace(add=added.append, flush=lambda: None)
+
+    async def looked_up(*_: Any, **__: Any) -> list[str]:
+        return ["Putetrekk i bambus"]
+
+    async def never(*_: Any, **__: Any) -> Any:
+        raise AssertionError("no model is asked to open a draft")
+
+    monkeypatch.setattr(
+        copywriter.brand_resolver,
+        "resolve",
+        lambda *_, **__: SimpleNamespace(language="nb", where=SimpleNamespace(currency="NOK")),
+    )
+    monkeypatch.setattr(copywriter.product_lookup, "ensure_for_brief", looked_up)
+    monkeypatch.setattr(generation, "run", never)
+    message = asyncio.run(
+        copywriter.open_draft(
+            Settings(env="test"),
+            session,  # type: ignore[arg-type]
+            uuid.uuid4(),
+            copywriter.Brief(goal="30% off all putetrekk this weekend"),
+        )
+    )
+    assert added == [message]
+    assert message.subject_variants == [] and message.body == {}
+    assert message.sources == ["Putetrekk i bambus"]
+
+
+# ---------------------------------------- what a production build got wrong
+
+
+def test_the_recap_under_a_hero_that_states_the_offer_is_dropped() -> None:
+    """The studio build of 9 December, as it was stored."""
+    built = EmailSpec.model_validate(
+        {
+            "title": "t",
+            "sections": [
+                {"block": "logo_header"},
+                {
+                    "block": "hero_text",
+                    "eyebrow": "Kun denne helgen",
+                    "headline": "30 % avslag på putetrekk",
+                    "body": "Denne helgen får du 30 % avslag på alle putetrekk.",
+                },
+                {
+                    "block": "offer_recap",
+                    "eyebrow": "Putetrekk",
+                    "detail": "30 % avslag på putetrekk, kun denne helgen.",
+                },
+                {"block": "section_intro", "heading": "Finn fargen som fullender soverommet"},
+                {
+                    "block": "grouped_product_grid",
+                    "groups": [
+                        {
+                            "heading": "Hele putetrekk-sortimentet",
+                            "products": [{"product_id": str(n)} for n in range(4)],
+                        }
+                    ],
+                },
+                {"block": "footer"},
+            ],
+        }
+    )
+    again, removed = story.without_restatements(built, story.repeats(built))
+    assert removed == ["offer_recap"] and again == []
+    # And one heading over the grid, not two back to back.
+    assert story.one_heading(built) == ["Hele putetrekk-sortimentet"]
+    grid = next(s for s in built.sections if s.block == "grouped_product_grid")
+    assert grid.groups[0].heading == ""  # type: ignore[union-attr]
+    assert story.one_heading(built) == []

@@ -255,3 +255,79 @@ def test_only_pictures_that_answer_are_reachable() -> None:
         )
     )
     assert answers == {"https://a.test/ok.jpg": True, "https://a.test/gone.jpg": False}
+
+
+# ------------------------------------------------------------ near-twins
+
+
+def _scene(seed: int, width: int = 900, height: int = 600) -> bytes:
+    """A picture with something in it, different for each seed."""
+    import random
+
+    rng = random.Random(seed)
+    image = Image.new("RGB", (width, height), (120, 120, 120))
+    for _ in range(40):
+        x, y = rng.randrange(width), rng.randrange(height)
+        shade = rng.randrange(256)
+        image.paste((shade, shade, shade), (x, y, min(x + 160, width), min(y + 120, height)))
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _brighter(data: bytes) -> bytes:
+    """The same photograph as a CDN might serve it again: resized, lighter."""
+    image = Image.open(io.BytesIO(data)).resize((1200, 800)).point(lambda v: min(v + 12, 255))
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def test_a_second_frame_of_the_same_photograph_is_not_shown_twice(monkeypatch: Any) -> None:
+    monkeypatch.setattr(image_guard.assets, "shot_of", lambda row: row.meta["shot"])
+    one = _scene(1)
+    spec = _spec(
+        {"block": "lifestyle_image", "image_url": "https://shop.test/bed.jpg"},
+        {"block": "lifestyle_image", "image_url": "https://shop.test/bed-again.jpg"},
+    )
+    pool = [
+        _row("https://shop.test/bed.jpg"),
+        _row("https://shop.test/bed-again.jpg"),
+        _row("https://shop.test/window.jpg"),
+    ]
+    pictures = {
+        "https://shop.test/bed.jpg": one,
+        "https://shop.test/bed-again.jpg": _brighter(one),
+        "https://shop.test/window.jpg": _scene(2),
+    }
+    notes, kept = prepared(spec, pictures, pool=pool, products={})
+    assert any("nearly the same photograph" in note for note in notes)
+    assert len(kept) == 2  # the bed once, and the window in place of its twin
+    # With no other picture to use, the twin's band goes instead.
+    alone = _spec(
+        {"block": "lifestyle_image", "image_url": "https://shop.test/bed.jpg"},
+        {"block": "lifestyle_image", "image_url": "https://shop.test/bed-again.jpg"},
+    )
+    prepared(alone, pictures, pool=pool[:2], products={})
+    assert [s.block for s in alone.sections].count("lifestyle_image") == 1
+
+
+def test_the_designer_is_not_offered_two_frames_of_one_photograph(monkeypatch: Any) -> None:
+    monkeypatch.setattr(image_guard.assets, "shot_of", lambda row: row.meta["shot"])
+
+    def row(name: str, mark: str, shot: str = "scene") -> Any:
+        return SimpleNamespace(url=name, name=name, phash=mark, meta={"shot": shot})
+
+    pool = [
+        row("bed", "ffff0000ffff0000"),
+        row("bed-again", "ffff0000ffff0003"),  # two bits away
+        row("window", "0f0f0f0f0f0f0f0f"),
+        row("bed-on-white", "ffff0000ffff0000", "product"),  # another kind of picture
+        row("unmeasured", ""),
+    ]
+    assert [r.name for r in image_guard.without_twins(pool)] == [
+        "bed",
+        "window",
+        "bed-on-white",
+        "unmeasured",
+    ]

@@ -143,6 +143,10 @@ class DesignPlan(BaseModel):
     # where it is used (`design/spec.Look`), so a step that does not exist
     # is the default rather than a failed plan.
     look: dict[str, Any] = Field(default_factory=dict)
+    # What the email is sent under, written in the same pass as what is in
+    # it: the envelope and the letter by one hand, stating one offer.
+    subject_lines: list[str] = Field(default_factory=list, max_length=8)
+    preheader: str = Field(default="", max_length=300)
     sections: list[PlannedSection] = Field(..., min_length=3, max_length=20)
     # Required only when fewer than two references were drawn on, which the
     # agent is allowed to do if it can say why.

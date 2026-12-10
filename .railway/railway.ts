@@ -328,6 +328,11 @@ export default defineRailway((ctx) => {
       ...backups,
       // Darkened heroes and recoloured logos are written here.
       ...assets,
+      // Read by the Dockerfile as a build argument: this image is built with
+      // Chromium, because the worker that builds an email draws its hero as
+      // a picture and the first view should already have it. The API and
+      // Beat are built from the same file without it.
+      WITH_BROWSER: "1",
       SENTRY_DSN: ctx.shared.SENTRY_DSN_WORKER,
     },
   });

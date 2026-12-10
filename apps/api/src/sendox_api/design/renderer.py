@@ -201,7 +201,9 @@ def _resolved_for(
             replace(
                 product,
                 title=name,
-                image_url=None if missing else (prepared or product.image_url),
+                image_url=None
+                if missing
+                else (prepared or getattr(ref, "photo", "") or product.image_url),
                 badged=bool(prepared and getattr(ref, "badged", False)),
             )
         )

@@ -244,6 +244,22 @@ def patterns_for(found: locale.Locale | None = None) -> Patterns:
     )
 
 
+def _timing() -> re.Pattern[str]:
+    """Any language's word for when an offer runs, on its own.
+
+    Wider than `deadline`, which wants a lead before the moment: a brief says
+    "30% off this weekend", not "ends this weekend", and it has still said
+    when.
+    """
+    vocab = locale.every_vocabulary()
+    return re.compile(
+        rf"\b(?:{_any([*vocab.deadline_point, *vocab.deadline_phrase, *vocab.deadline_lead])})\b",
+        re.IGNORECASE,
+    )
+
+
+_TIMING = _timing()
+
 # The locale-unknown patterns, kept as module constants because that is what
 # this module has always exposed. They match a superset of the English-only
 # versions they replace, so nothing caught before is missed now.
@@ -548,6 +564,11 @@ class Evidence:
     # theirs to state, and may be one the catalogue will not show until it
     # starts — or ever, when it runs through a discount code.
     stated_percents: set[str] = field(default_factory=set)
+    # Whether the merchant's brief says when: "this weekend", "until Friday",
+    # "siste sjanse". The email will say it again in its own language and its
+    # own words — "kun denne helgen", "før helgen er omme" — and none of those
+    # share a word with the brief.
+    stated_timing: bool = False
     markdown_amounts: set[str] = field(default_factory=set)
     # Claims the merchant has confirmed, normalised, for the exact match: a
     # confirmed "40%" has no words in it for `supports` to count.
@@ -806,6 +827,7 @@ def gather(session: Session, brief: str = "", confirmed: Iterable[str] = ()) -> 
         from sendox_api.services import figure_guard
 
         evidence.stated_percents = set(figure_guard.stated_percents(brief))
+        evidence.stated_timing = bool(_TIMING.search(brief))
     for claim in confirmed:
         if claim and claim.strip():
             evidence.add(CONFIRMED, claim)
@@ -1133,6 +1155,20 @@ def _verify_one(claim: Claim, evidence: Evidence) -> Finding | None:
 
         named = set(figure_guard.stated_percents(claim.text))
         if named and named <= evidence.stated_percents:
+            return None
+
+    # The merchant's own timing, restated. A brief that says "this weekend"
+    # has given the deadline, and "Kun denne helgen" is that deadline in the
+    # brand's language: three of these on one email locked its approval for
+    # words the merchant had typed themselves. Only where the email adds no
+    # figure of its own — a date or an hour the brief does not name is still
+    # the email's claim, and is still asked about.
+    if claim.kind == "deadline" and evidence.stated_timing:
+        theirs: set[str] = set()
+        for sentence in evidence.sentences:
+            if sentence.label in MERCHANT:
+                theirs |= sentence.numbers
+        if numbers_in(claim.text) <= theirs:
             return None
 
     if claim.kind in UNHOLDABLE:

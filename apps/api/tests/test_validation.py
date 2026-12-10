@@ -1097,3 +1097,25 @@ def test_a_catalogue_that_disagrees_with_the_offer_is_a_note_and_nothing_more() 
     assert claim_check.offer_note(_stated("new pillowcases", marked_down={29})) is None
     assert claim_check.offer_note(_stated("30% off", marked_down={30})) is None
     assert claim_check.offer_note(_stated("30% off")) is None
+
+
+def test_timing_the_merchant_gave_is_theirs_in_any_words() -> None:
+    """A brief that says "this weekend" has given the deadline. Three of
+    these on one email locked its approval for words the merchant typed."""
+    said = _stated("30% off all putetrekk this weekend")
+    theirs = [
+        Claim("Kun denne helgen", "deadline"),
+        Claim("Før helgen er omme", "deadline"),
+        Claim("Tilbudet gjelder bare denne helgen", "deadline"),
+    ]
+    assert claim_check._TIMING.search("30% off all putetrekk this weekend")
+    said.stated_timing = True
+    assert claim_check.verify(theirs, said) == []
+    # A date or an hour the brief does not name is still the email's claim.
+    added = claim_check.verify([Claim("Slutter søndag kl. 23", "deadline")], said)
+    assert [finding.severity for finding in added] == [Severity.CONFIRM]
+    # And a brief that gave no timing has given no deadline.
+    silent = _stated("30% off all putetrekk")
+    assert not claim_check._TIMING.search("30% off all putetrekk")
+    asked = claim_check.verify([Claim("Kun denne helgen", "deadline")], silent)
+    assert [finding.severity for finding in asked] == [Severity.CONFIRM]
