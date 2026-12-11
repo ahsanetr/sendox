@@ -118,9 +118,10 @@ export function EmptyState({
   );
 }
 
-/** The design's status chip: fully rounded, a dot in the status colour, and a
- *  tonal fill with its own darker text. A tint of the status colour itself goes
- *  illegible on white at this size. */
+/** The design's status chip: a quiet grey pill for every state, and only the
+ *  dot inside it takes the status colour — green for approved, amber for
+ *  something to look at, red for a failure. A chip without the dot carries
+ *  its own icon, and keeps the tonal fill so it still reads as a kind. */
 export function Pill({
   tone = "neutral",
   dot = true,
@@ -131,7 +132,7 @@ export function Pill({
   dot?: boolean;
   children: ReactNode;
 }) {
-  const tones = {
+  const fills = {
     neutral: "bg-muted text-subtle-foreground",
     positive: "bg-positive-soft text-positive-soft-foreground",
     attention: "bg-attention-soft text-attention-soft-foreground",
@@ -140,11 +141,22 @@ export function Pill({
     teal: "bg-teal-soft text-teal",
     authored: "bg-authored-soft text-authored",
   } as const;
+  const dots = {
+    neutral: "bg-muted-foreground",
+    positive: "bg-primary",
+    attention: "bg-attention",
+    critical: "bg-destructive",
+    accent: "bg-primary",
+    teal: "bg-teal",
+    authored: "bg-authored",
+  } as const;
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${tones[tone]}`}
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${
+        dot ? fills.neutral : fills[tone]
+      }`}
     >
-      {dot && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current opacity-70" />}
+      {dot && <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${dots[tone]}`} />}
       {children}
     </span>
   );

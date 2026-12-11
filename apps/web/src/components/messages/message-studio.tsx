@@ -801,9 +801,18 @@ function MessageRow({
   const { checks, send } = message;
   const Icon = message.channel === "email" ? Mail : MessageSquare;
 
-  // The design's status chip is one quiet grey for every state: the word
-  // says which, and colour is kept for the checks beside it.
-  const stateTone = "bg-surface-sunken text-subtle-foreground";
+  // The chip is grey for every state; only its dot says which.
+  const stateTone =
+    (
+      {
+        needs_review: "attention",
+        approved: "positive",
+        sent: "positive",
+        sending: "teal",
+        rejected: "critical",
+        failed: "critical",
+      } as const
+    )[state as string] ?? "neutral";
 
   const when =
     state === "sent" || state === "sending"
@@ -837,10 +846,7 @@ function MessageRow({
       </span>
 
       <span>
-        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${stateTone}`}>
-          <span aria-hidden className="size-1.5 rounded-full bg-current opacity-70" />
-          {inWords(state).toLowerCase()}
-        </span>
+        <Pill tone={stateTone}>{inWords(state).toLowerCase()}</Pill>
       </span>
 
       <CheckSummary checks={checks} />
@@ -1176,7 +1182,7 @@ function Detail({
 
           <aside
             aria-label="Ready to send?"
-            className="panel flex min-w-0 flex-[1_1_19rem] flex-col gap-3 p-5"
+            className="panel flex min-w-0 flex-[1_1_19rem] flex-col gap-3 p-5 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto"
             style={{ maxWidth: "26rem" }}
           >
             <h2 className="text-[0.9375rem] font-semibold">Ready to send?</h2>
@@ -1616,26 +1622,51 @@ function EmailPreview({
           </a>
         )}
       </div>
-      <div className="flex justify-center overflow-auto bg-surface-sunken p-4">
-        <iframe
-          key={`${render.id}-${viewport}`}
-          title="The email as an inbox renders it"
-          sandbox=""
-          srcDoc={render.html}
-          style={{ width, height: 820 }}
-          className="rounded-lg border border-border bg-white"
-        />
+      <div className="flex justify-center overflow-x-auto bg-surface-sunken p-4">
+        <WholeEmail key={`${render.id}-${viewport}`} html={render.html} width={width} />
       </div>
-      {/* A sandboxed frame cannot report its own height, and removing the
-          sandbox to find out would mean running the email's markup with
-          access to this page — the exact thing nobody has reviewed yet. So
-          the frame is a fixed height that scrolls, and says so, because an
-          email cut off mid-sentence with no explanation reads as a bug in
-          the email rather than a bounded preview. */}
-      <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
-        Scroll inside the preview to see the rest of the email.
-      </p>
     </>
+  );
+}
+
+/** The email at its full length, so the page scrolls and the preview does not.
+ *
+ *  The frame runs no scripts — `allow-same-origin` alone only lets this page
+ *  look at the document it was handed, which is how its height is read. The
+ *  height is read again as pictures arrive, since they are what makes an
+ *  email long.
+ */
+function WholeEmail({ html, width }: { html: string; width: number }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState(820);
+
+  function watch() {
+    const page = frame.current?.contentDocument;
+    if (!page?.body) return;
+    const measure = () => {
+      const tall = Math.max(page.body.scrollHeight, page.documentElement.scrollHeight);
+      if (tall > 0) setHeight(tall);
+    };
+    measure();
+    for (const picture of Array.from(page.images))
+      if (!picture.complete) {
+        picture.addEventListener("load", measure);
+        picture.addEventListener("error", measure);
+      }
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(measure).observe(page.body);
+  }
+
+  return (
+    <iframe
+      ref={frame}
+      title="The email as an inbox renders it"
+      sandbox="allow-same-origin"
+      srcDoc={html}
+      onLoad={watch}
+      scrolling="no"
+      style={{ width, height }}
+      className="shrink-0 rounded-lg border border-border bg-white"
+    />
   );
 }
 
