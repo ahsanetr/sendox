@@ -215,7 +215,7 @@ def invented_quotes(spec: Any, said_by_the_brand: str) -> list[str]:
     for section in getattr(spec, "sections", None) or []:
         if section.block in ("footer", "logo_header"):
             continue
-        for text in _strings(section.model_dump(exclude={"art", "button"})):
+        for text in _strings(section.model_dump(exclude={"art", "button", "photo_marks"})):
             for match in _QUOTED.finditer(text):
                 quoted = match.group(1).strip()
                 if len(quoted.split()) >= 3 and _flat(quoted) not in known:
@@ -285,7 +285,7 @@ def customer_voice(spec: Any, said_by_the_brand: str, language: str | None = Non
     for section in getattr(spec, "sections", None) or []:
         if section.block in ("footer", "logo_header", *SIGNED):
             continue
-        for text in _strings(section.model_dump(exclude={"art", "button"})):
+        for text in _strings(section.model_dump(exclude={"art", "button", "photo_marks"})):
             for sentence in _SENTENCE.findall(text):
                 said = _OPEN_OR_CLOSE.sub("", sentence).strip()
                 if speaking.search(said) and _flat(said) not in known:

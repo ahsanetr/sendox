@@ -199,10 +199,24 @@ def catalogue_block(context: brand_resolver.Context, *, offers: bool = True) -> 
             notes.append("**reduced** — was " + _amount(product.compare_at_price, product, money))
         available = colours.get(product.title) or []
         if len(available) > 1:
-            notes.append(f"{len(available)} colours: {', '.join(available[:6])}")
+            notes.append(f"{len(available)} colours: {', '.join(available)}")
         lines.append("- " + " · ".join(notes))
+        titled = context.titled_like.get(product.title)
+        if titled:
+            # Each colourway is a row of its own in the shop, so a design
+            # that is about the colours can show them as cards.
+            lines.append(
+                f"  Each colour is a product of its own, titled `{titled}`: name one "
+                "that way to show that colour as a card."
+            )
     if total > len(products):
         lines += ["", f"({len(products)} of {total} products shown.)"]
+    lines += [
+        "",
+        "How many colours a product comes in is stated above where it is known, counted "
+        "over the whole catalogue. State no other count of colours, products or styles: "
+        "what is listed here is a selection, and counting it counts the selection.",
+    ]
     if context.collection and context.collection.url:
         lines += [
             "",
@@ -704,6 +718,8 @@ def _catalogue_for_composer(
             ),
             swatches=swatches,
             colour_names=colour_names,
+            family=product.family_key or "",
+            own_colour=(product.family_variant or "") if product.family_key else "",
         )
     return titles, resolved
 
@@ -835,6 +851,19 @@ def even_grids(spec: Any, session: Session, resolved: dict[str, Any]) -> list[st
         def in_a_collection(row: Product) -> bool:
             return any(row.shopify_product_id in group for group in together)
 
+        # Cards that are the colours of one thing are completed with another
+        # of its colours; anything else with another product.
+        counted: dict[str, int] = {}
+        for row in mine:
+            if row.family_key:
+                counted[row.family_key] = counted.get(row.family_key, 0) + 1
+        colours = {key for key, count in counted.items() if count > 1}
+        for key, row in sorted(rows.items(), key=lambda item: item[1].title):
+            if key in shown or key not in resolved or not row.image_url:
+                continue
+            if row.family_key in colours:
+                return key
+
         for same in (of_a_type, in_a_collection):
             for key, row in sorted(rows.items(), key=lambda item: item[1].title):
                 if key in shown or key not in resolved or not row.image_url:
@@ -849,16 +878,25 @@ def even_grids(spec: Any, session: Session, resolved: dict[str, Any]) -> list[st
     for section in spec.sections:
         if section.block != "grouped_product_grid":
             continue
+        sizes = [len(group.products) for group in section.groups if group.products]
+        if sizes and all(size % 3 == 0 for size in sizes):
+            # Rows of three all the way down: one card size, nothing left over.
+            continue
         alone: list[Any] = []
         for index, group in enumerate(section.groups):
             count = len(group.products)
-            if count % 2 == 0 or count == 3:
+            if count % 2 == 0:
                 continue
             found = another_like([ref.product_id for ref in group.products])
             if found is not None:
                 group.products.append(ProductRef(product_id=found))
                 shown.add(found)
                 notes.append("completed a row of products with one more of the same kind")
+            elif count > 1:
+                # Three or five with nothing to complete them: two or four.
+                # Every row of a grid holds cards of one size.
+                shown.discard(group.products.pop().product_id)
+                notes.append("left out the last product of a group so its rows are even")
             elif index and not group.heading.strip():
                 # The fifth of five: the tail of the group above it, with
                 # nothing to stand beside. Four is a grid.
@@ -868,6 +906,74 @@ def even_grids(spec: Any, session: Session, resolved: dict[str, Any]) -> list[st
         if alone:
             section.groups = [group for group in section.groups if group not in alone]
     return notes
+
+
+def fine_print_last(spec: Any) -> list[str]:
+    """An offer's conditions go at the end: after the last ask, above the footer.
+
+    Under the hero they sit between the offer and the products it is for,
+    eleven-point grey type where the email should be gathering pace.
+    """
+    small = [section for section in spec.sections if section.block == "fine_print"]
+    if not small:
+        return []
+    rest = [section for section in spec.sections if section.block != "fine_print"]
+    at = next(
+        (index for index in range(len(rest) - 1, -1, -1) if rest[index].block == "footer"),
+        len(rest),
+    )
+    placed = rest[:at] + small + rest[at:]
+    if [id(section) for section in placed] == [id(section) for section in spec.sections]:
+        return []
+    spec.sections = placed
+    return ["moved the offer's conditions to the end of the email, above the footer"]
+
+
+def heroes_know_their_photographs(spec: Any, pool: list[Any]) -> None:
+    """Give a hero what was seen in its photograph, so it is cropped around it."""
+    from sendox_api.design import framing
+    from sendox_api.design.spec import PhotoMarks
+
+    for section in spec.sections:
+        if section.block != "hero_overlay":
+            continue
+        row = _pool_asset(pool, str(section.photo or "")) or _pool_asset(
+            pool, str(section.image_url or "")
+        )
+        marks = framing.marks_from(getattr(row, "meta", None)) if row is not None else None
+        width, height = int(getattr(row, "width", 0) or 0), int(getattr(row, "height", 0) or 0)
+        if marks is None or not width or not height:
+            continue
+        section.photo_marks = PhotoMarks(
+            ratio=round(height / width, 4),
+            focus=list(marks.focus or []),
+            heads=list(marks.heads or []),
+        )
+
+
+# How many of a brand's latest emails a hero photograph is remembered for.
+RECENT_EMAILS = 6
+
+
+def led_recently(session: Session, pool: list[Any]) -> list[Any]:
+    """The pool's pictures that led one of this brand's recent emails."""
+    from sendox_api.models import EmailRender
+
+    led: list[Any] = []
+    specs = session.scalars(
+        select(EmailRender.spec).order_by(EmailRender.rendered_at.desc()).limit(RECENT_EMAILS)
+    )
+    for stored in specs:
+        sections = (stored or {}).get("sections") or []
+        hero = next((one for one in sections[:4] if one.get("block") == "hero_overlay"), None)
+        if hero is None:
+            continue
+        row = _pool_asset(pool, str(hero.get("photo") or "")) or _pool_asset(
+            pool, str(hero.get("image_url") or "")
+        )
+        if row is not None and row not in led:
+            led.append(row)
+    return led
 
 
 def _refs(section: Any) -> list[Any]:
@@ -1887,6 +1993,12 @@ async def render_composed(
     # not answer is not offered, and the designer is told what there is.
     images, pool, image_counts = await _only_reachable(images, pool, context, resolved, titles)
 
+    # A photograph that led a recent email goes to the back of the queue, so
+    # another scene is offered first where the brand has one.
+    led = led_recently(session, pool)
+    if led:
+        pool = [row for row in pool if row not in led] + led
+
     with global_session(settings) as library:
         library_rows = list(templates.catalogue(library))
 
@@ -1912,6 +2024,7 @@ async def render_composed(
         product_ids=titles,
         images=images,
         asset_pool=pool,
+        led_recently=[str(getattr(row, "name", "")) for row in led],
         image_counts=f"{image_counts}\n\n{available_block(kit, resolved, titles)}".strip(),
         destinations=destinations,
         requested_by=requested_by,
@@ -1930,6 +2043,8 @@ async def render_composed(
 
     legible = _hero_takes_a_photograph(composition.spec, pool)
     legible += even_grids(composition.spec, session, resolved)
+    legible += fine_print_last(composition.spec)
+    heroes_know_their_photographs(composition.spec, pool)
     legible += await make_heroes_readable(settings, session, composition.spec, pool, kit)
     legible += _finish(composition.spec)
     legible += _only_what_draws(composition.spec, kit, resolved)

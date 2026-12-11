@@ -102,14 +102,18 @@ def for_cards(titles: list[str], *, heading: str = "", english: bool = True) -> 
         return cleaned
 
     words = [title.split() for title in cleaned]
+    # Both ends: `Putetrekk hvit - Dobbel` beside `Putetrekk beige - Dobbel`
+    # shares its first word and its last, and "Hvit - Dobbel" on every card
+    # still says "Dobbel" on every card.
     lead = _shared(words, from_end=False)
-    tail = 0 if lead else _shared(words, from_end=True)
+    shortest = min(len(row) for row in words)
+    tail = min(_shared(words, from_end=True), max(shortest - lead - 1, 0))
     if not lead and not tail:
         return cleaned
 
     out: list[str] = []
     for row in words:
-        kept = row[lead:] if lead else row[: len(row) - tail]
+        kept = row[lead : len(row) - tail]
         text = " ".join(kept).strip(_JOINERS)
         # A leading "i"/"in"/"med" left behind by the cut says nothing alone.
         if not text or len(text) < 2:

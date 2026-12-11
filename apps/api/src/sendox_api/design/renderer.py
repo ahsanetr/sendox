@@ -48,6 +48,9 @@ class Product:
     colour_names: list[str] = field(default_factory=list)
     # The band's badge is already drawn on `image_url`.
     badged: bool = False
+    # Which family of colourways this row belongs to, and which one it is.
+    family: str = ""
+    own_colour: str = ""
 
 
 @dataclass(frozen=True)
@@ -193,10 +196,26 @@ def _resolved_for(
         heading=_heading_over(section),
         english=english,
     )
+    # Cards that are the colours of one thing each show their own colour.
+    # Seventeen dots under "Hvit" and the same seventeen under "Beige" say
+    # nothing a customer can use; one dot beside each name is the range.
+    beside: dict[str, int] = {}
+    for _, product in found:
+        family = getattr(product, "family", "")
+        if family:
+            beside[family] = beside.get(family, 0) + 1
     out: list[Resolved] = []
-    for (ref, product), name in zip(found, names, strict=True):
+    for (ref, listed), name in zip(found, names, strict=True):
+        product = listed
         prepared = getattr(ref, "image_url", "") or ""
         missing = bool(getattr(ref, "image_missing", False))
+        if beside.get(getattr(product, "family", ""), 0) > 1:
+            own = [pair for pair in product.swatches if pair[1] == product.url][:1]
+            product = replace(
+                product,
+                swatches=own,
+                colour_names=[product.own_colour] if own and product.own_colour else [],
+            )
         out.append(
             replace(
                 product,

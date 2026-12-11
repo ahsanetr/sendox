@@ -41,8 +41,9 @@ import httpx
 import structlog
 
 from sendox_api.config import Settings
+from sendox_api.design import framing
 from sendox_api.design import look as look_module
-from sendox_api.services import asset_store, assets
+from sendox_api.services import asset_store, assets, product_images
 
 log = structlog.get_logger(__name__)
 
@@ -274,8 +275,14 @@ def focal_point(image: Any) -> tuple[float, float]:
     )
 
 
-def cropped(image: Any, ratio: float) -> Any:
-    """The picture at `ratio` (height over width), keeping its subject in frame."""
+def cropped(image: Any, ratio: float, marks: framing.Marks | None = None) -> Any:
+    """The picture at `ratio` (height over width), keeping its subject in frame.
+
+    `marks` is what was seen in the picture when it was described: where the
+    eye goes, and the box holding every head. With them the crop is centred
+    on the subject and never runs through a face it could have kept whole;
+    without them it is centred on where the picture's detail is.
+    """
     width, height = image.size
     if not width or not height:
         return image
@@ -286,10 +293,14 @@ def cropped(image: Any, ratio: float) -> Any:
     if current > ratio:
         # Too tall: keep the width, take a window of the height.
         keep = round(width * ratio)
-        top = round(min(max(down * height - keep / 2, 0), height - keep))
+        focus, whole = marks.along(1) if marks else (None, None)
+        start = framing.window(keep / height, down if focus is None else focus, whole)
+        top = min(round(start * height), height - keep)
         return image.crop((0, top, width, top + keep))
     keep = round(height / ratio)
-    left = round(min(max(across * width - keep / 2, 0), width - keep))
+    focus, whole = marks.along(0) if marks else (None, None)
+    start = framing.window(keep / width, across if focus is None else focus, whole)
+    left = min(round(start * width), width - keep)
     return image.crop((left, 0, left + keep, height))
 
 
@@ -348,9 +359,10 @@ def tile(
     badge: str = "",
     badge_fill: str = "",
     badge_ink: str = "",
+    marks: framing.Marks | None = None,
 ) -> bytes:
     """A product photograph as a card shows it."""
-    image = cropped(on_panel(picture, panel), ratio)
+    image = cropped(on_panel(picture, panel), ratio, marks)
     if image.size[0] > TILE_WIDTH:
         image = image.resize((TILE_WIDTH, round(image.size[1] * TILE_WIDTH / image.size[0])))
     if badge.strip():
@@ -358,11 +370,17 @@ def tile(
     return _jpeg(image, TILE_WIDTH)
 
 
-def band(picture: Opened, *, panel: str, ratio: float | None = None) -> bytes:
+def band(
+    picture: Opened,
+    *,
+    panel: str,
+    ratio: float | None = None,
+    marks: framing.Marks | None = None,
+) -> bytes:
     """A photograph as a full-width band shows it."""
     image = on_panel(picture, panel)
     if ratio is not None:
-        image = cropped(image, ratio)
+        image = cropped(image, ratio, marks)
     return _jpeg(image, FULL_WIDTH)
 
 
@@ -395,6 +413,9 @@ class Preparer:
         self._fetch = fetch
         self._store = store
         self._seen: dict[str, Opened | None] = {}
+        # What was seen in each of the brand's pictures, by address without
+        # its query: where a crop may fall. Filled from the pool.
+        self.marks: dict[str, framing.Marks] = {}
         self._client: httpx.AsyncClient | None = None
         # Why nothing made here could be served, if so: then pictures are
         # still checked and still fall back, and only the copying is skipped.
@@ -412,6 +433,17 @@ class Preparer:
     async def __aexit__(self, *_: object) -> None:
         if self._client is not None:
             await self._client.aclose()
+
+    def know(self, pool: list[Any]) -> None:
+        """Take from the pool what a crop of each picture has to respect."""
+        for row in pool:
+            marks = framing.marks_from(getattr(row, "meta", None))
+            address = str(getattr(row, "url", "") or "").split("?", 1)[0]
+            if marks is not None and address:
+                self.marks[address] = marks
+
+    def marks_of(self, url: str) -> framing.Marks | None:
+        return self.marks.get((url or "").split("?", 1)[0])
 
     async def open(self, url: str, widest: int = FULL_WIDTH) -> Opened | None:
         if not url or not url.startswith("http"):
@@ -571,6 +603,7 @@ async def _band_picture(
         if twin_of(mark, shown):
             return "", "it is nearly the same photograph as one already in the email"
         shown.append(mark)
+    marks = preparer.marks_of(url)
     empty = plain_side(picture.image)
     if empty in ("top", "bottom") and words_on is not None:
         words_on.append(empty)
@@ -578,11 +611,19 @@ async def _band_picture(
         if preparer.unservable or picture.width // 2 < MIN_BAND // 2:
             return "", f"its {empty} half is empty, and it cannot be shown on its own"
         picture = subject_of(picture, empty)
+        # Half the picture is a different picture: its marks no longer hold.
+        marks = None
     if preparer.unservable:
         return url, ""
     panel = preparer.kit.colors.tile
-    name = _named(picture.sha, "copy", ratio or "", panel if picture.transparent else "")
-    return preparer.keep(name, band(picture, panel=panel, ratio=ratio)), ""
+    name = _named(
+        picture.sha,
+        "copy",
+        ratio or "",
+        panel if picture.transparent else "",
+        *([marks.key] if marks and ratio else []),
+    )
+    return preparer.keep(name, band(picture, panel=panel, ratio=ratio, marks=marks)), ""
 
 
 def _other_picture(pool: list[Any], used: set[str], like: str) -> Iterable[str]:
@@ -632,6 +673,7 @@ async def prepare(
     """
     notes: list[str] = []
     kit = preparer.kit
+    preparer.know(pool)
     ratio = look_module.TILE_RATIO.get(getattr(spec.look, "tile_ratio", "square"), 1.0)
     used = {
         str(getattr(section, "image_url", "") or "")
@@ -708,7 +750,18 @@ async def prepare(
                 source = getattr(ref, "photo", "") or (
                     (getattr(product, "image_url", "") or "") if product else ""
                 )
-                picture = await preparer.open(source, TILE_WIDTH * 2) if source else None
+                # A card's photograph arrives cut square about its middle. Where
+                # somebody's head is in it, the whole photograph is opened
+                # instead and cut here, around them.
+                framed = preparer.marks_of(source)
+                picture = None
+                if framed is not None and framed.heads and source:
+                    picture = await preparer.open(
+                        product_images.original(source) or source, TILE_WIDTH * 2
+                    )
+                if picture is None:
+                    framed = None
+                    picture = await preparer.open(source, TILE_WIDTH * 2) if source else None
                 if picture is None or picture.width < MIN_TILE:
                     ref.image_missing = True
                     ref.image_url, ref.badged = "", False
@@ -728,8 +781,17 @@ async def prepare(
                     badge=badge,
                     badge_fill=kit.colors.sale,
                     badge_ink=kit.colors.button_text,
+                    marks=framed,
                 )
-                name = _named(picture.sha, "tile", ratio, kit.colors.tile, badge, kit.colors.sale)
+                name = _named(
+                    picture.sha,
+                    "tile",
+                    ratio,
+                    kit.colors.tile,
+                    badge,
+                    kit.colors.sale,
+                    *([framed.key] if framed else []),
+                )
                 ref.image_url = preparer.keep(name, made)
                 ref.badged = bool(badge.strip())
         kept.append(section)

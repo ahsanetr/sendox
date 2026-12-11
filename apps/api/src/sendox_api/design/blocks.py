@@ -1365,6 +1365,12 @@ def grouped_product_grid(
             f"{action(product)}</mj-column>"
         )
 
+    # One card size for the whole grid. Three across only when every group
+    # divides into threes; a row of three small cards over rows of two large
+    # ones is two grids that happen to touch.
+    sizes = [len(group.products) for group in section.groups if group.products]
+    threes = bool(sizes) and all(size % 3 == 0 for size in sizes) and len(products) == sum(sizes)
+
     for group in section.groups:
         taken = products[cursor : cursor + len(group.products)]
         cursor += len(group.products)
@@ -1379,14 +1385,15 @@ def grouped_product_grid(
                 f"{_heading(kit, group.heading, kit.colors.text, '0 0 4px')}"
                 f"</mj-column></mj-section>"
             )
-        if len(taken) == 3:
-            # Three is one row of three, on a phone as well: two and one left
-            # over reads as a card that went missing.
-            cells = "".join(card(product, "33.33%") for product in taken)
-            out.append(
-                f'<mj-section background-color="{kit.colors.bg}" padding="0 24px"'
-                f' css-class="mob-grid"><mj-group>{cells}</mj-group></mj-section>'
-            )
+        if threes:
+            # Rows of three, on a phone as well: two and one left over reads
+            # as a card that went missing.
+            for start in range(0, len(taken), 3):
+                cells = "".join(card(product, "33.33%") for product in taken[start : start + 3])
+                out.append(
+                    f'<mj-section background-color="{kit.colors.bg}" padding="0 24px"'
+                    f' css-class="mob-grid"><mj-group>{cells}</mj-group></mj-section>'
+                )
             continue
         for start in range(0, len(taken), 2):
             pair = taken[start : start + 2]
@@ -1538,12 +1545,13 @@ def rating_row(section: RatingRow, kit: BrandKit, _: list[Resolved]) -> str:
 
 
 def fine_print(section: FinePrint, kit: BrandKit, _: list[Resolved]) -> str:
-    """Conditions, directly under the thing they condition.
+    """Conditions, small, at the end of the email.
 
-    An offer whose terms are at the very bottom produces support email
-    instead of orders.
+    Under the last call to action and above the footer, which is where a
+    reader looks for them and where they do not sit between the offer and
+    the products it is for.
     """
-    return f"""<mj-section background-color="{kit.colors.bg}" padding="0 44px 24px"
+    return f"""<mj-section background-color="{kit.colors.bg}" padding="22px 44px 26px"
              css-class="mob-pad">
   <mj-column>
     <mj-text align="center" font-size="11px" line-height="1.5"

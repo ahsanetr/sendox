@@ -47,7 +47,7 @@ from typing import Any
 import structlog
 
 from sendox_api.config import Settings
-from sendox_api.design import shots
+from sendox_api.design import framing, shots
 from sendox_api.design.kit import BrandKit
 from sendox_api.design.spec import HeroArt
 from sendox_api.services.email_styling import contrast_ratio
@@ -182,6 +182,17 @@ def page(
         ink = colors.on_primary if light_ink else colors.text
     elif layout == "framed":
         ground, ink = colors.bg, colors.text
+    elif layout == "split" and photo:
+        # Words beside a photograph sit on the brand's own soft surface, in
+        # the brand's own ink. A black band over a shop whose every page is
+        # pale sand is our colour, not theirs. A brand whose pages are dark
+        # has a dark surface here, because that is what its kit holds.
+        ground = colors.tile
+        ink = colors.text
+        if contrast_ratio(ink, ground) < 4.5:
+            ground = colors.bg
+        if contrast_ratio(ink, ground) < 4.5:
+            ground, ink = colors.primary, colors.on_primary
     else:
         ground, ink = colors.primary, colors.on_primary
 
@@ -273,9 +284,21 @@ def page(
             f'padding:0 8px">{escape(label)}</span></div>'
         )
 
+    # The photograph fills a box that is rarely its own shape, so part of it
+    # is cut away. Which part is decided here rather than left at the
+    # middle: the subject stays, and no head is cut through that could have
+    # been kept whole.
+    box = {
+        "overlay": (WIDTH, round(OVERLAY_HEIGHT * min(scale, 1.1))),
+        "split": (WIDTH, round(SPLIT_PHOTO * min(scale, 1.1))),
+        "framed": (WIDTH - 48, round(360 * min(scale, 1.1))),
+    }.get(layout, (WIDTH, OVERLAY_HEIGHT))
+    seen = getattr(section, "photo_marks", None)
+    marks = framing.marks_from({"focus": seen.focus, "heads": seen.heads}) if seen else None
+    placed = framing.position(marks, seen.ratio if seen else 0.0, *box)
     picture = (
         f'<img data-photo src="{escape(photo)}" alt="" '
-        'style="display:block;width:100%;height:100%;object-fit:cover">'
+        f'style="display:block;width:100%;height:100%;object-fit:cover;{placed}">'
         if photo
         else ""
     )

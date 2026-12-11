@@ -365,11 +365,14 @@ def _worth_showing(
     position = {name: index for index, name in enumerate(order)}
     last = len(position)
 
-    def rank(name: str) -> tuple[int, int, int, int, int, int]:
+    def rank(name: str) -> tuple[int, int, int, int, int, int, int]:
         row = facts.get(name)
         if row is None:
-            return (1, 1, 1, last, 1, 0)
+            return (0, 1, 1, 1, last, 1, 0)
         return (
+            # A snapshot after everything that was photographed properly: it
+            # is offered only when there is room left for it.
+            1 if assets.is_casual(row) else 0,
             # What the merchant marked as theirs to lead with, then scenes:
             # a hero is chosen from the top of this list, and a hero wants a
             # room or a person, not the product on a white background.
@@ -399,7 +402,9 @@ def _worth_showing(
     return out
 
 
-def images_block(images: dict[str, str], pool: list[Any] | None = None) -> str:
+def images_block(
+    images: dict[str, str], pool: list[Any] | None = None, led_recently: Sequence[str] = ()
+) -> str:
     """The pictures the brand has, by name, with what each is good for.
 
     Named rather than listed as URLs, because a design asks for "the folded
@@ -430,6 +435,9 @@ def images_block(images: dict[str, str], pool: list[Any] | None = None) -> str:
         "- A **product shot** belongs in a product block, which already shows it. Do not",
         "  put a headline over a product on a plain background.",
         "- A **graphic** already has lettering on it. Show it on its own or not at all.",
+        "- An email about a product or a launch leads with a scene marked **product in use**",
+        "  where there is one: the thing being slept in, worn or held.",
+        "- A **casual snapshot** is never the hero and never sits beside studio photographs.",
         "- When this list has pictures, an email with none is the wrong design, unless the",
         "  brief asks for a plain letter. A brand that photographs its products expects",
         "  to see them.",
@@ -447,6 +455,14 @@ def images_block(images: dict[str, str], pool: list[Any] | None = None) -> str:
         notes = [_SHOT_NOTE[assets.shot_of(row)], row.orientation]
         if assets.is_pinned(row):
             notes.insert(0, "chosen by the brand")
+        if assets.shot_of(row) == "scene" and assets.shows_use(row):
+            notes.append("product in use")
+        if assets.is_casual(row):
+            notes.append("casual snapshot")
+        if name in led_recently:
+            # A subscriber who opens three emails with the same photograph at
+            # the top has seen one email three times.
+            notes.append("led one of this brand's recent emails — lead with another scene")
         if ratio > 1.9:
             notes.append("very tall — a hero built on it is a long way to scroll")
         elif row.width >= 900:
@@ -1206,6 +1222,7 @@ async def compose(
     product_ids: dict[str, str],
     images: dict[str, str] | None = None,
     asset_pool: list[Any] | None = None,
+    led_recently: Sequence[str] = (),
     image_counts: str = "",
     destinations: dict[str, str] | None = None,
     critique: str = "",
@@ -1240,7 +1257,7 @@ async def compose(
     # The designer sees the catalogue *and* what photography exists; the
     # writer sees only the catalogue, because a list of picture names is
     # nothing a sentence is written from.
-    design_context = f"{product_context}\n\n{images_block(images or {}, asset_pool)}"
+    design_context = f"{product_context}\n\n{images_block(images or {}, asset_pool, led_recently)}"
     if image_counts:
         design_context += f"\n\n{image_counts}"
 
