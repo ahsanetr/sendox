@@ -1750,6 +1750,13 @@ function Block({ label, text }: { label: string; text: string }) {
  *  agent picked is a judgement to agree or disagree with; one the rule picked
  *  is what happens when the model is unavailable, and the merchant should know
  *  which of the two they are looking at before they decide it was wrong.
+ *
+ *  TODO (70% milestone): this tab is not good enough yet and is left as it is
+ *  on purpose until then. Known problems, seen on a real draft: it says "You
+ *  chose this layout / chosen by hand" for a build the agent made, brand
+ *  styling shows "#262626 our default" instead of the brand's own kit, and
+ *  the panel explains nothing about the design that was actually built. Do
+ *  not patch it piecemeal before the 70% work.
  */
 function LayoutPanel({
   render,

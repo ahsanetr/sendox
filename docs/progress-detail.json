@@ -108,7 +108,7 @@
    "release": "R1",
    "phase": "1.8",
    "state": "partial",
-   "works": "Composes each email from a library of responsive blocks, inspired by a shared reference library. One creative pass plans the story, chooses the blocks and writes every line including the subject; the hero is drawn as a picture from the brand's own fonts, colours and photograph and measured before it is kept. Visual QA runs in two layers and the critic is calibrated against emails with known flaws. Five briefs of five kinds for brands outside the library: four passed at 16 of 16 and one was held at 15. Not built: verified emails going back into the library."
+   "works": "Composes each email from a library of responsive blocks, inspired by a shared reference library. One creative pass plans the story, chooses the blocks and writes every line including the subject; the hero is drawn as a picture from the brand's own fonts, colours and photograph and measured before it is kept. Visual QA runs in two layers and the critic is calibrated against emails with known flaws. Five briefs of five kinds for brands outside the library: four passed at 16 of 16 and one was held at 15. Not built: verified emails going back into the library. Not yet: the studio's Layout tab is rough and is scheduled for the 70% milestone."
   },
   {
    "id": "M12",
@@ -343,6 +343,10 @@
   ]
  },
  "changelog": [
+  {
+   "date": "2026-12-11",
+   "note": "Known gap, deferred to the 70% milestone: the Layout tab in the email studio. It can say a layout was \"chosen by hand\" for an email the agent designed, shows a default colour instead of the brand's own styling, and does not explain the design that was built. Left unchanged for now; it will be reworked at 70%."
+  },
   {
    "date": "2026-12-11",
    "note": "Last design round, from a third studio test, and the design code is now frozen. Words beside a hero photograph sit on the brand's own pale surface instead of a black band, and a photograph that led a recent email is offered after the brand's other scenes. Colourways named in the middle of a title (\"Putetrekk Morell - Dobbel\") are grouped as one product, so each colour card shows its own colour dot and is named by its colour alone. The public catalogue is read page by page rather than the first sixty products: the test shop went from 92 products to its full 119, and the email now states 17 pillowcase colours, counted over the whole catalogue, where it had said seven. An offer's conditions sit at the end, above the footer. A product grid holds one size of card. Photographs are described with a focal point, the box holding any heads, whether the product is in use and how well they were taken; every crop keeps faces whole, and snapshots rank last. Frozen numbers from the final build: the critic's eight checks all pass (16 of 16), 104 seconds to build, $0.22 per email; the owner's own studio score was 16-17 of 20 before this round. 1,544 tests."
