@@ -53,6 +53,8 @@ def test_a_colour_in_the_middle_of_a_title_still_makes_a_family() -> None:
         _row("Tencel Blend Putetrekk siv - Dobbel"),
         _row("Tencel Blend Putetrekk sky - Dobbel"),
         _row("Heim Ullpledd Kastanje - brun/beige"),
+        _row("Tencel Blend Laken - Sanddyne - lys brun"),
+        _row("Tencel Blend Sengesett - Sanddyne - lys brun"),
     ]
 
     catalogue.assign_families(rows)
@@ -61,7 +63,7 @@ def test_a_colour_in_the_middle_of_a_title_still_makes_a_family() -> None:
     assert len({row.family_key for row in rows[:3]}) == 1
     assert rows[3].family_key == rows[4].family_key != rows[0].family_key
     assert rows[3].family_variant == "siv"
-    assert rows[5].family_key is None
+    assert [row.family_key for row in rows[5:]] == [None, None, None]
 
 
 def _email(*sections: Any) -> EmailSpec:

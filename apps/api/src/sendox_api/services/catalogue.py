@@ -270,6 +270,11 @@ def assign_families(products: Sequence[Product], language: str | None = None) ->
     the same thing to every reader, and a null says it without inventing a
     key that looks like a group.
     """
+    # Worked out afresh each time. A grouping that held for last month's
+    # catalogue and not for this one would otherwise stay on its rows.
+    for row in products:
+        row.family_key = None
+
     stems: dict[str, list[tuple[Product, str]]] = {}
     for row in products:
         split = _stem(row.title or "")
@@ -327,7 +332,9 @@ def _families_by_what_is_between(products: Sequence[Product], language: str | No
     for row in products:
         title = row.title or ""
         parts = _SEPARATORS.split(title)
-        if len(parts) < 2:
+        # One separator exactly. `Laken - Sanddyne - lys brun` already says
+        # its colour after a dash, and what is between its ends is not one.
+        if len(parts) != 2:
             continue
         tail = parts[-1].strip()
         head = title[: title.rindex(tail)].rstrip(" -\u2013\u2014/|,").strip()
