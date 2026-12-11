@@ -79,7 +79,7 @@ function thumbnail(url: string): string {
   return `${base}?${[...kept, "width=400"].join("&")}`;
 }
 
-export function PicturesTab() {
+export function PicturesTab({ onCount }: { onCount?: (usable: number) => void } = {}) {
   const { activeWorkspace } = useSession();
   const workspaceId = activeWorkspace?.id ?? null;
 
@@ -93,11 +93,13 @@ export function PicturesTab() {
   const load = useCallback(async () => {
     if (!workspaceId) return;
     try {
-      setData(await getBrandPictures(workspaceId));
+      const next = await getBrandPictures(workspaceId);
+      setData(next);
+      onCount?.(next.counts.usable);
     } catch (reason: unknown) {
       setError(message(reason));
     }
-  }, [workspaceId]);
+  }, [workspaceId, onCount]);
 
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);

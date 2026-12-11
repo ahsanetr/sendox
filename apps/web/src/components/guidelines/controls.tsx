@@ -55,7 +55,7 @@ export function Origin({
       type="button"
       onClick={onReset}
       title={`Go back to what Sendox found for ${what}`}
-      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium text-subtle-foreground hover:bg-surface-sunken hover:text-foreground"
+      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-xs font-medium text-subtle-foreground hover:bg-surface-sunken hover:text-foreground"
     >
       <RotateCcw className="size-3" aria-hidden />
       {/* The icon alone on a narrow screen, where the label would push the
@@ -98,7 +98,7 @@ export function Field({
   );
 }
 
-/** One colour, as a row that opens.
+/** One colour, as a card that opens.
  *
  *  Closed, it is a swatch and a sentence about where the colour is used —
  *  which is what somebody choosing a colour needs to know and what a field
@@ -136,48 +136,61 @@ export function ColorField({
   const invalid = typed !== null && normaliseHex(typed) === null;
 
   return (
-    <div className="rounded-lg border border-border">
-      <div className="flex items-center gap-3 px-3 py-2.5">
-        <button
-          type="button"
-          onClick={() => setOpen((was) => !was)}
-          aria-expanded={open}
-          aria-controls={panel}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-        >
-          <span
-            aria-hidden
-            className="size-9 shrink-0 rounded-md border border-border-strong"
-            style={{ backgroundColor: value }}
-          />
-          <span className="min-w-0">
-            <span className="block text-sm font-medium">{label}</span>
-            <span className="block truncate text-xs text-muted-foreground">{where}</span>
-            {/* Shown until the merchant changes the colour: after that it is
-                theirs, and where ours came from stops being the point. */}
-            {origin && !yours && (
-              <span className={`mt-0.5 block truncate text-xs ${ORIGIN_TONE[origin.tone]}`}>
-                {origin.label}
-              </span>
+    <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
+      <button
+        type="button"
+        onClick={() => setOpen((was) => !was)}
+        tabIndex={-1}
+        aria-hidden
+        className="block h-[4.5rem] w-full shrink-0 cursor-pointer border-b border-border"
+        style={{ backgroundColor: value }}
+      />
+      <div className="flex flex-1 flex-col px-3 pt-2.5 pb-3">
+        <div className="flex items-baseline gap-2">
+          <span className="min-w-0 flex-1 text-[0.8125rem] leading-snug font-semibold">
+            {label}
+          </span>
+          <span className="tabular shrink-0 text-xs text-muted-foreground uppercase">
+            {value}
+          </span>
+        </div>
+        <p className="mt-0.5 truncate text-xs text-muted-foreground" title={where}>
+          {where}
+        </p>
+        <div className="mt-auto flex min-h-7 items-center gap-2 pt-1.5">
+          <span className="min-w-0 flex-1">
+            {yours ? (
+              <Origin yours={yours} onReset={onReset} what={label.toLowerCase()} />
+            ) : (
+              // Shown until the merchant changes the colour: after that it is
+              // theirs, and where ours came from stops being the point.
+              origin && (
+                <span
+                  className={`block truncate text-xs ${ORIGIN_TONE[origin.tone]}`}
+                  title={origin.label}
+                >
+                  {origin.label}
+                </span>
+              )
             )}
           </span>
-        </button>
-        <Origin yours={yours} onReset={onReset} what={label.toLowerCase()} />
-        <button
-          type="button"
-          onClick={() => setOpen((was) => !was)}
-          tabIndex={-1}
-          aria-hidden
-          className="h-8 shrink-0 cursor-pointer rounded-md border border-input bg-card px-2.5 text-xs font-medium hover:bg-surface-sunken"
-        >
-          {open ? "Done" : "Change"}
-        </button>
+          <button
+            type="button"
+            onClick={() => setOpen((was) => !was)}
+            aria-expanded={open}
+            aria-controls={panel}
+            aria-label={`${open ? "Done changing" : "Change"} ${label.toLowerCase()}`}
+            className="shrink-0 cursor-pointer rounded text-xs font-bold text-primary-soft-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            {open ? "Done" : "Change"}
+          </button>
+        </div>
       </div>
 
       {open && (
         <div id={panel} className="fade-in border-t border-border bg-surface-sunken/50 px-3 py-3">
           {origin && !yours && origin.detail && (
-            <p className="mb-3 rounded-md bg-card px-2.5 py-2 text-xs leading-relaxed text-subtle-foreground">
+            <p className="mb-3 rounded-md bg-card px-2.5 py-2 text-xs leading-relaxed break-words text-subtle-foreground">
               {origin.detail}
             </p>
           )}
@@ -186,7 +199,7 @@ export function ColorField({
               <p className="mb-1.5 text-xs font-medium text-subtle-foreground">
                 Colours from your website
               </p>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-1.5">
                 {suggestions.map((hex) => (
                   <button
                     key={hex}
@@ -198,7 +211,7 @@ export function ColorField({
                     aria-label={`Use ${hex}`}
                     aria-pressed={hex === value}
                     title={hex}
-                    className="grid size-9 cursor-pointer place-items-center rounded-md border border-border-strong outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                    className="grid size-8 cursor-pointer place-items-center rounded-md border border-border-strong outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
                     style={{ backgroundColor: hex }}
                   >
                     {hex === value && (
@@ -214,7 +227,7 @@ export function ColorField({
               </div>
             </div>
           )}
-          <div className="flex flex-wrap items-end gap-3">
+          <div className="flex flex-wrap items-end gap-2.5">
             <label className="flex flex-col gap-1.5 text-xs font-medium text-subtle-foreground">
               Pick any colour
               <input
@@ -227,9 +240,9 @@ export function ColorField({
                 className="h-10 w-16 cursor-pointer rounded-md border border-input bg-card p-1"
               />
             </label>
-            <div className="flex flex-col gap-1.5">
+            <div className="flex min-w-28 flex-1 flex-col gap-1.5">
               <label htmlFor={hexId} className="text-xs font-medium text-subtle-foreground">
-                Or paste a colour code
+                Or paste a code
               </label>
               <input
                 id={hexId}
@@ -244,7 +257,7 @@ export function ColorField({
                   if (hex) onChange(hex);
                 }}
                 onBlur={() => setTyped(null)}
-                className={`${INPUT} w-36 font-mono ${invalid ? "border-destructive" : ""}`}
+                className={`${INPUT} font-mono ${invalid ? "border-destructive" : ""}`}
               />
             </div>
           </div>
@@ -270,7 +283,7 @@ export type ColourOrigin = {
 };
 
 const ORIGIN_TONE: Record<ColourOrigin["tone"], string> = {
-  site: "text-teal",
+  site: "text-muted-foreground",
   unsure: "text-attention",
   worked: "text-muted-foreground",
   ours: "text-muted-foreground",

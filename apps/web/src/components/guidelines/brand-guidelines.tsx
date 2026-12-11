@@ -1,20 +1,17 @@
 "use client";
 
 import {
-  BookOpen,
+  AlertCircle,
   AlertTriangle,
+  ArrowRight,
   CheckCircle2,
-  Droplets,
-  ImageIcon,
-  Images,
-  LayoutList,
   Loader2,
-  MousePointerClick,
-  Palette,
+  Monitor,
   Plus,
   RefreshCw,
+  Smartphone,
+  Sparkle,
   Trash2,
-  Type,
 } from "lucide-react";
 import Link from "next/link";
 import {
@@ -26,10 +23,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { LucideIcon } from "lucide-react";
 
 import {
   getBrandKit,
+  getBrandPictures,
   getBrandProfile,
   refreshBrandKit,
   saveBrandKit,
@@ -56,7 +53,8 @@ import {
   type FontChoice,
 } from "@/lib/brand-kit";
 import { useSession } from "@/lib/session";
-import { Button, Pill } from "@/components/app/primitives";
+import { PageHeader } from "@/components/app/page-header";
+import { Button, Pill, PillTabs, Segmented } from "@/components/app/primitives";
 
 import {
   Choices,
@@ -69,7 +67,7 @@ import {
 } from "./controls";
 import { LogoGuide, TypeGuide } from "./brand-book";
 import { BrandVoice } from "./brand-voice";
-import { KitPreview } from "./kit-preview";
+import { KitPreview, type PreviewDevice } from "./kit-preview";
 import { AddressingTab } from "./addressing-tab";
 import { ColourwaysTab } from "./colourways-tab";
 import { PicturesTab } from "./pictures-tab";
@@ -91,15 +89,15 @@ import { PicturesTab } from "./pictures-tab";
  *  something is free, and leaving without saving loses nothing that was live.
  */
 
-const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
-  { id: "brand", label: "Brand & voice", icon: BookOpen },
-  { id: "logo", label: "Logo", icon: ImageIcon },
-  { id: "colours", label: "Colours", icon: Palette },
-  { id: "fonts", label: "Fonts & headings", icon: Type },
-  { id: "buttons", label: "Buttons", icon: MousePointerClick },
-  { id: "pictures", label: "Images", icon: Images },
-  { id: "colourways", label: "Product colours", icon: Droplets },
-  { id: "extras", label: "Footer & extras", icon: LayoutList },
+const TABS: { id: TabId; label: string }[] = [
+  { id: "brand", label: "Brand & voice" },
+  { id: "logo", label: "Logo" },
+  { id: "colours", label: "Colours" },
+  { id: "fonts", label: "Fonts & headings" },
+  { id: "buttons", label: "Buttons" },
+  { id: "pictures", label: "Images" },
+  { id: "colourways", label: "Product colours" },
+  { id: "extras", label: "Footer & extras" },
 ];
 
 type TabId =
@@ -125,6 +123,23 @@ const SPACING = {
 } as const;
 
 const SHAPES = { square: "0", rounded: "6px", pill: "30px" } as const;
+type Shape = keyof typeof SHAPES;
+
+/** Every colour the kit holds, in the order the cards are shown. */
+const COLOUR_KEYS = [
+  "primary",
+  "on_primary",
+  "tile",
+  "body",
+  "button_bg",
+  "button_text",
+  "text",
+  "muted",
+  "bg",
+  "canvas",
+  "sale",
+  "was",
+] as const satisfies readonly (keyof KitPalette)[];
 
 const MAX_USPS = 4;
 const MAX_LINKS = 6;
@@ -152,6 +167,10 @@ const onPrimaryShades = (ink: string, surface: string) => ({
   on_primary_faint: mix(ink, surface, 0.42),
 });
 
+const TITLE = "Guidelines";
+const CAPTION =
+  "Your logo, colours, fonts and buttons. Every email Sendox designs follows them.";
+
 export function BrandGuidelines() {
   const { activeWorkspace } = useSession();
   const workspaceId = activeWorkspace?.id ?? null;
@@ -164,6 +183,8 @@ export function BrandGuidelines() {
   const [busy, setBusy] = useState<"saving" | "reading" | null>(null);
   const [saved, setSaved] = useState(false);
   const [tab, setTab] = useState<TabId>("colours");
+  const [device, setDevice] = useState<PreviewDevice>("desktop");
+  const [pictureCount, setPictureCount] = useState<number | null>(null);
 
   const accept = useCallback((next: BrandKitLayers) => {
     setLayers(next);
@@ -193,6 +214,9 @@ export function BrandGuidelines() {
         setSiteColours([...new Set(found)].slice(0, 12));
         setSite(profile.site_facts ?? {});
       }
+      // Only for the number on the Images tab, so a failure shows no number.
+      const pictures = await getBrandPictures(workspaceId).catch(() => null);
+      if (live && pictures) setPictureCount(pictures.counts.usable);
     })();
     return () => {
       live = false;
@@ -224,16 +248,29 @@ export function BrandGuidelines() {
   useFontLinks(fontLinks);
 
   if (!workspaceId) {
-    return <Notice>Choose a workspace to see its brand guidelines.</Notice>;
+    return (
+      <>
+        <PageHeader title={TITLE} description={CAPTION} />
+        <Notice>Choose a workspace to see its brand guidelines.</Notice>
+      </>
+    );
   }
   if (error && !draft) {
-    return <Notice tone="critical">Could not load your guidelines. {error}</Notice>;
+    return (
+      <>
+        <PageHeader title={TITLE} description={CAPTION} />
+        <Notice tone="critical">Could not load your guidelines. {error}</Notice>
+      </>
+    );
   }
   if (!draft || !layers) {
     return (
-      <Notice>
-        <Loader2 className="size-4 animate-spin" aria-hidden /> Loading your guidelines…
-      </Notice>
+      <>
+        <PageHeader title={TITLE} description={CAPTION} />
+        <Notice>
+          <Loader2 className="size-4 animate-spin" aria-hidden /> Loading your guidelines…
+        </Notice>
+      </>
     );
   }
 
@@ -335,36 +372,21 @@ export function BrandGuidelines() {
   }
 
   const yourCount = countYours(draft, derived);
+  const source = domainOf(derived.site_url);
+  const unsaved = changes ? namesOf(changes) : null;
+
+  const tabs = TABS.map((item) => ({
+    ...item,
+    ...(item.id === "colours" ? { count: COLOUR_KEYS.length } : {}),
+    ...(item.id === "pictures" && pictureCount !== null ? { count: pictureCount } : {}),
+  }));
 
   return (
-    <div className="px-4 pt-5 sm:px-8">
-      {/* What this page is, in the two sentences that make the rest of it
-          unsurprising. */}
-      <div className="panel mb-5 flex flex-wrap items-center gap-x-6 gap-y-3 px-5 py-4">
-        <div className="min-w-64 flex-1">
-          <p className="font-medium">
-            Sendox filled this in from your website. Check it, and change anything that is
-            not you.
-          </p>
-          <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-muted-foreground">
-            The preview updates as you go. Your emails only change when you press Save.
-            {yourCount > 0 &&
-              ` You have changed ${yourCount} ${yourCount === 1 ? "thing" : "things"} so far.`}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {yourCount > 0 && (
-            <Button
-              variant="quiet"
-              disabled={busy !== null}
-              onClick={() => {
-                setSaved(false);
-                setDraft(clone(derived));
-              }}
-            >
-              Undo all my changes
-            </Button>
-          )}
+    <>
+      <PageHeader
+        title={TITLE}
+        description={CAPTION}
+        action={
           <Button
             variant="quiet"
             disabled={busy !== null || dirty}
@@ -377,18 +399,48 @@ export function BrandGuidelines() {
             )}
             Re-read my website
           </Button>
+        }
+      />
+
+      <div className="px-4 pt-5 sm:px-8">
+        {/* What this page is, in the two sentences that make the rest of it
+            unsurprising. */}
+        <div className="panel mb-5 flex items-start gap-3 px-5 py-4">
+          <Sparkle className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">
+              Sendox filled this in from {source ?? "your website"}. Check it, and change
+              anything that is not you.
+            </p>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+              The preview updates as you go. Your emails only change when you press Save.
+              {yourCount > 0 && (
+                <>
+                  {` You have changed ${yourCount} ${yourCount === 1 ? "thing" : "things"} so far. `}
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      setSaved(false);
+                      setDraft(clone(derived));
+                    }}
+                    className="prose-link cursor-pointer font-semibold disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Undo all my changes
+                  </button>
+                </>
+              )}
+            </p>
+          </div>
         </div>
-      </div>
 
-      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
-        <div className="min-w-0">
-          <Tabs active={tab} onChange={setTab} />
+        <PillTabs tabs={tabs} value={tab} onChange={setTab} label="Guidelines" />
 
+        <div className="mt-5 grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_23.75rem]">
           <div
             role="tabpanel"
-            id={`guidelines-panel-${tab}`}
-            aria-labelledby={`guidelines-tab-${tab}`}
-            className="rise mt-4 flex flex-col gap-4"
+            aria-label={TABS.find((item) => item.id === tab)?.label}
+            className="rise flex min-w-0 flex-col gap-4"
             key={tab}
           >
             {tab === "brand" && (
@@ -410,9 +462,11 @@ export function BrandGuidelines() {
             {tab === "colours" && (
               <ColoursTab
                 colors={draft.colors}
+                button={draft.button}
                 sources={layers.colour_sources ?? {}}
                 suggestions={siteColours}
                 editColors={editColors}
+                editButton={editButton}
                 setPrimary={setPrimary}
                 setOnPrimary={setOnPrimary}
                 setButtonBg={setButtonBg}
@@ -437,138 +491,229 @@ export function BrandGuidelines() {
                 goToColours={() => setTab("colours")}
               />
             )}
-            {tab === "pictures" && <PicturesTab />}
+            {tab === "pictures" && <PicturesTab onCount={setPictureCount} />}
             {tab === "colourways" && <ColourwaysTab />}
             {tab === "extras" && (
               <ExtrasTab draft={draft} edit={edit} undo={undo} yours={yours} />
             )}
           </div>
-        </div>
 
-        <aside className="xl:sticky xl:top-4">
-          <div className="panel overflow-hidden">
-            <div className="flex items-center gap-2 border-b border-border px-4 py-2.5">
-              <p className="text-sm font-semibold">Preview</p>
-              <Pill tone={dirty ? "attention" : "neutral"}>
-                {dirty ? "Not saved yet" : "As saved"}
-              </Pill>
+          <aside className="panel min-w-0 p-[1.125rem] xl:sticky xl:top-4">
+            <div className="mb-3.5 flex flex-wrap items-center gap-2.5">
+              <h2 className="text-[0.9375rem] font-semibold">Preview</h2>
+              <Pill tone="neutral">{dirty ? "unsaved changes" : "As saved"}</Pill>
+              <div className="ml-auto">
+                <Segmented
+                  label="Preview size"
+                  value={device}
+                  onChange={setDevice}
+                  options={[
+                    {
+                      id: "desktop",
+                      label: (
+                        <>
+                          <Monitor className="size-4" aria-hidden />
+                          <span className="sr-only">Computer</span>
+                        </>
+                      ),
+                    },
+                    {
+                      id: "phone",
+                      label: (
+                        <>
+                          <Smartphone className="size-4" aria-hidden />
+                          <span className="sr-only">Phone</span>
+                        </>
+                      ),
+                    },
+                  ]}
+                />
+              </div>
             </div>
-            <div className="max-h-[70vh] overflow-y-auto">
-              <KitPreview kit={draft} />
-            </div>
-            <p className="border-t border-border px-4 py-2.5 text-xs leading-relaxed text-muted-foreground">
+            <PreviewFrame kit={draft} device={device} />
+            <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
               A sample layout with made-up products, to show where each choice lands. Real
               emails use your photos, and some inboxes show fonts and rounded corners
               differently.
             </p>
-          </div>
-        </aside>
-      </div>
+          </aside>
+        </div>
 
-      {/* Always in the same place, so "did that save?" has one answer. */}
-      <div
-        className="sticky bottom-4 z-10 mt-6"
-        role="status"
-        aria-live="polite"
-      >
-        {(dirty || error || saved) && (
-          <div className="panel fade-in flex flex-wrap items-center gap-3 px-4 py-3">
-            {error ? (
-              <p className="flex min-w-0 flex-1 items-center gap-2 text-sm text-destructive">
-                <AlertTriangle className="size-4 shrink-0" aria-hidden />
-                <span>That did not save. {error}</span>
-              </p>
-            ) : dirty ? (
-              <p className="min-w-0 flex-1 text-sm">
-                <span className="font-medium">You have unsaved changes.</span>{" "}
-                <span className="text-muted-foreground">
-                  New emails will use them once you save.
-                </span>
-              </p>
-            ) : (
-              <p className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium text-positive">
-                <CheckCircle2 className="size-4 shrink-0" aria-hidden />
-                Saved. New emails will use these guidelines.
-              </p>
-            )}
-            {dirty && (
-              <>
-                <Button
-                  variant="quiet"
-                  disabled={busy !== null}
-                  onClick={() => {
-                    setDraft(clone(layers.kit));
-                    setError(null);
-                  }}
-                >
-                  Discard
-                </Button>
-                <Button disabled={busy !== null} onClick={() => void save()}>
-                  {busy === "saving" && (
-                    <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />
-                  )}
-                  Save guidelines
-                </Button>
-              </>
-            )}
-          </div>
-        )}
+        {/* Always in the same place, so "did that save?" has one answer. */}
+        <div className="sticky bottom-4 z-10 mt-6" role="status" aria-live="polite">
+          {(dirty || error || saved) && (
+            <div className="fade-in flex flex-wrap items-center gap-x-3 gap-y-3 rounded-2xl bg-brand-deep px-5 py-3 text-brand-deep-foreground shadow-lg">
+              {error ? (
+                <p className="flex min-w-0 flex-1 basis-56 items-center gap-3 text-sm font-medium">
+                  <AlertTriangle className="size-5 shrink-0 text-primary" aria-hidden />
+                  <span>That did not save. {error}</span>
+                </p>
+              ) : dirty ? (
+                <p className="flex min-w-0 flex-1 basis-56 items-center gap-3 text-sm font-medium">
+                  <AlertCircle className="size-5 shrink-0 text-primary" aria-hidden />
+                  <span className="min-w-0">
+                    {unsaved
+                      ? `${unsaved.length} unsaved ${unsaved.length === 1 ? "change" : "changes"} — ${unsaved.join(", ")}`
+                      : "Unsaved changes"}
+                  </span>
+                </p>
+              ) : (
+                <p className="flex min-w-0 flex-1 items-center gap-3 py-2 text-sm font-medium">
+                  <CheckCircle2 className="size-5 shrink-0 text-primary" aria-hidden />
+                  Saved. New emails will use these guidelines.
+                </p>
+              )}
+              {dirty && (
+                <div className="ml-auto flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      setDraft(clone(layers.kit));
+                      setError(null);
+                    }}
+                    className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-brand-deep-muted/50 px-5 font-medium text-brand-deep-foreground transition-colors duration-200 hover:bg-brand-deep-raised disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Discard
+                  </button>
+                  <Button disabled={busy !== null} onClick={() => void save()}>
+                    {busy === "saving" ? (
+                      <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />
+                    ) : (
+                      <CheckCircle2 className="mr-2 size-4" aria-hidden />
+                    )}
+                    Save guidelines
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ preview
+
+/** The sample email, scaled to whatever room the card has.
+ *
+ *  The email is laid out at its real width and zoomed to fit, so the phone
+ *  view is the same email at a phone's width rather than a squeezed desktop.
+ */
+function PreviewFrame({ kit, device }: { kit: BrandKit; device: PreviewDevice }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+
+  useEffect(() => {
+    const node = frame.current;
+    if (!node) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  const emailWidth = device === "phone" ? PHONE_WIDTH : DESKTOP_WIDTH;
+  return (
+    <div
+      className={`mx-auto overflow-hidden rounded-xl border border-border ${
+        device === "phone" ? "max-w-[17.5rem]" : ""
+      }`}
+    >
+      <div ref={frame} className="max-h-[70vh] overflow-x-hidden overflow-y-auto">
+        {width > 0 && <KitPreview kit={kit} device={device} scale={width / emailWidth} />}
       </div>
     </div>
   );
 }
 
-// --------------------------------------------------------------------- tabs
+const DESKTOP_WIDTH = 600;
+const PHONE_WIDTH = 375;
 
-function Tabs({ active, onChange }: { active: TabId; onChange: (tab: TabId) => void }) {
-  const strip = useRef<HTMLDivElement>(null);
+// ------------------------------------------------------------ what changed
 
-  /** Left and right move between tabs, which a tablist is expected to do. */
-  function onKeyDown(event: React.KeyboardEvent) {
-    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-    if (step === 0) return;
-    event.preventDefault();
-    const index = TABS.findIndex((item) => item.id === active);
-    const next = TABS[(index + step + TABS.length) % TABS.length];
-    onChange(next.id);
-    strip.current
-      ?.querySelector<HTMLButtonElement>(`#guidelines-tab-${next.id}`)
-      ?.focus();
+/** What each saved field is called on this screen. Fields that only ever move
+ *  with another one (the quieter shades on the brand colour, a font's fallback)
+ *  share its name, or have none. */
+const CHANGE_NAMES: Record<string, string | null> = {
+  "colors.primary": "Brand colour",
+  "colors.on_primary": "Text on brand colour",
+  "colors.on_primary_muted": null,
+  "colors.on_primary_faint": null,
+  "colors.button_bg": "Button colour",
+  "colors.button_text": "Button text",
+  "colors.text": "Headings colour",
+  "colors.body": "Body text colour",
+  "colors.muted": "Small print colour",
+  "colors.bg": "Email background",
+  "colors.tile": "Soft background",
+  "colors.canvas": "Outside the email",
+  "colors.sale": "Sale price colour",
+  "colors.was": "Old price colour",
+  "type.family": "Body font",
+  "type.fallback": "Body font",
+  "type.google_href": "Body font",
+  "type.heading_family": "Heading font",
+  "type.heading_fallback": "Heading font",
+  "type.heading_google_href": "Heading font",
+  "type.hero_size": "Heading size",
+  "type.hero_size_mobile": "Heading size",
+  "type.heading_size": "Heading size",
+  "type.heading_tracking": "Letter spacing",
+  "type.hero_tracking": "Letter spacing",
+  "type.heading_italic": "Italic headings",
+  "type.body_size": "Body text size",
+  "button.radius": "Button corners",
+  "button.uppercase": "Button capitals",
+  "button.letter_spacing": "Button capitals",
+  "button.closing_radius": "Final button shape",
+  logo_url: "Logo",
+  logo_on_dark_url: "Footer logo",
+  logo_width: "Logo size",
+  name: "Brand name",
+  site_url: "Shop address",
+  announcement: "Announcement bar",
+  usps: "Reasons to buy",
+  footer_links: "Footer links",
+  footer_note: "Footer note",
+  legal: "Company address",
+};
+
+/** The unsaved changes by name, or null when one of them has no name here —
+ *  a count that left something out would be a wrong count. */
+function namesOf(changes: ReturnType<typeof pending>): string[] | null {
+  const paths = [...changes.reset];
+  for (const [key, value] of Object.entries(changes.overrides)) {
+    if (key === "colors" || key === "type" || key === "button") {
+      for (const leaf of Object.keys(value as Record<string, unknown>)) {
+        paths.push(`${key}.${leaf}`);
+      }
+    } else {
+      paths.push(key);
+    }
   }
+  const names = new Set<string>();
+  for (const path of paths) {
+    if (!(path in CHANGE_NAMES)) return null;
+    const name = CHANGE_NAMES[path];
+    if (name) names.add(name);
+  }
+  return names.size > 0 ? [...names] : null;
+}
 
-  return (
-    <div
-      ref={strip}
-      role="tablist"
-      aria-label="Brand guidelines"
-      onKeyDown={onKeyDown}
-      className="flex gap-1 overflow-x-auto rounded-xl border border-border bg-surface-sunken p-1"
-    >
-      {TABS.map(({ id, label, icon: Icon }) => {
-        const selected = id === active;
-        return (
-          <button
-            key={id}
-            id={`guidelines-tab-${id}`}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            aria-controls={`guidelines-panel-${id}`}
-            tabIndex={selected ? 0 : -1}
-            onClick={() => onChange(id)}
-            className={`inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
-              selected
-                ? "bg-card font-semibold text-foreground shadow-sm"
-                : "font-medium text-subtle-foreground hover:text-foreground"
-            }`}
-          >
-            <Icon className="size-4" aria-hidden />
-            {label}
-          </button>
-        );
-      })}
-    </div>
-  );
+/** "yourshop.com" from the address Sendox read, or null when it has none. */
+function domainOf(url: string | null | undefined): string | null {
+  const raw = (url ?? "").trim();
+  if (!raw) return null;
+  try {
+    const host = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).hostname.replace(
+      /^www\./,
+      "",
+    );
+    return host.includes(".") ? host : null;
+  } catch {
+    return null;
+  }
 }
 
 type TabProps = {
@@ -596,7 +741,7 @@ function LogoTab({
           a merchant wondering what is wrong with their site; this says
           nothing is, and what to do. */}
       {inlineSvg && !draft.logo_url && (
-        <div className="rounded-xl border border-border bg-attention-soft px-4 py-3 text-sm leading-relaxed text-attention-soft-foreground">
+        <div className="rounded-2xl border border-border bg-attention-soft px-4 py-3 text-sm leading-relaxed text-attention-soft-foreground">
           <span className="font-medium">Your logo could not be copied from your site.</span>{" "}
           It is drawn there as code rather than saved as an image, and emails can only
           show image files. Paste a link to a PNG of your logo below — until then your
@@ -795,22 +940,24 @@ function originOf(source: ColourSource | undefined): ColourOrigin | undefined {
   if ((source.confidence ?? 1) < 0.5) {
     return {
       tone: "unsure",
-      label: "From your site — worth checking",
+      label: "From your site — check it",
       detail: `Read from ${from}${used}. Your stylesheet also points at other colours for this, so Sendox is not sure it picked the right one.`,
     };
   }
   return {
     tone: "site",
-    label: "Read from your site",
+    label: "From your site",
     detail: `Read from ${from}${used}.`,
   };
 }
 
 function ColoursTab({
   colors,
+  button,
   sources,
   suggestions,
   editColors,
+  editButton,
   setPrimary,
   setOnPrimary,
   setButtonBg,
@@ -818,37 +965,65 @@ function ColoursTab({
   yours,
 }: TabProps & {
   colors: KitPalette;
+  button: KitButton;
   sources: Partial<Record<keyof KitPalette, ColourSource>>;
   suggestions: string[];
   editColors: (patch: Partial<KitPalette>) => void;
+  editButton: (patch: Partial<KitButton>) => void;
   setPrimary: (hex: string) => void;
   setOnPrimary: (hex: string) => void;
   setButtonBg: (hex: string) => void;
 }) {
-  const row = (
-    key: keyof KitPalette,
-    label: string,
-    where: string,
-    onChange: (hex: string) => void = (hex) => editColors({ [key]: hex }),
-    resets: string[] = [`colors.${key}`],
-  ) => (
-    <ColorField
-      key={key}
-      label={label}
-      where={where}
-      value={colors[key]}
-      onChange={onChange}
-      suggestions={suggestions}
-      yours={resets.some((path) => yours(path))}
-      onReset={() => undo(...resets)}
-      origin={originOf(sources[key])}
-    />
-  );
   const onPrimaryPaths = [
     "colors.on_primary",
     "colors.on_primary_muted",
     "colors.on_primary_faint",
   ];
+
+  /** What each colour is called, where it lands, and — for the three that
+   *  carry another colour with them — how it is set and put back. */
+  const cards: Record<
+    (typeof COLOUR_KEYS)[number],
+    { label: string; where: string; onChange?: (hex: string) => void; resets?: string[] }
+  > = {
+    primary: {
+      label: "Brand colour",
+      where: "Top bar, closing banner, footer",
+      onChange: setPrimary,
+      resets: [
+        "colors.primary",
+        ...onPrimaryPaths,
+        // Buttons that followed the brand colour here go back with it.
+        ...(colors.button_bg === colors.primary
+          ? ["colors.button_bg", "colors.button_text"]
+          : []),
+      ],
+    },
+    on_primary: {
+      label: "Text on brand colour",
+      where: "Words on top of the brand colour",
+      onChange: setOnPrimary,
+      resets: onPrimaryPaths,
+    },
+    tile: { label: "Soft background", where: "Behind product photos and quiet sections" },
+    body: { label: "Body text", where: "Paragraphs" },
+    button_bg: {
+      label: "Button colour",
+      where: "The one thing you want clicked",
+      onChange: setButtonBg,
+      resets: ["colors.button_bg", "colors.button_text"],
+    },
+    button_text: { label: "Button text", where: "The words on the button" },
+    text: { label: "Headings", where: "Headlines and product names" },
+    muted: { label: "Small print", where: "Labels, captions and prices not on sale" },
+    bg: { label: "Email background", where: "Behind your content — usually white" },
+    canvas: { label: "Outside the email", where: "The margin on a wide screen" },
+    sale: { label: "Sale price", where: "A reduced price, so it catches the eye" },
+    was: { label: "Old price", where: "The crossed-out price beside it" },
+  };
+
+  const shape =
+    (Object.keys(SHAPES) as Shape[]).find((key) => SHAPES[key] === button.radius) ?? "other";
 
   return (
     <>
@@ -858,53 +1033,65 @@ function ColoursTab({
         setOnPrimary={setOnPrimary}
       />
 
-      <Group
-        title="Brand colour"
-        hint="The colour people recognise you by. It fills the bar at the top, the closing banner and the footer."
-      >
-        {row("primary", "Brand colour", "Top bar, closing banner, footer", setPrimary, [
-          "colors.primary",
-          ...onPrimaryPaths,
-          // Buttons that followed the brand colour here go back with it.
-          ...(colors.button_bg === colors.primary
-            ? ["colors.button_bg", "colors.button_text"]
-            : []),
-        ])}
-        {row(
-          "on_primary",
-          "Text on your brand colour",
-          "Words that sit on top of it — usually white",
-          setOnPrimary,
-          onPrimaryPaths,
-        )}
+      <Group title="Brand colours">
+        <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {COLOUR_KEYS.map((key) => {
+            const card = cards[key];
+            const resets = card.resets ?? [`colors.${key}`];
+            return (
+              <ColorField
+                key={key}
+                label={card.label}
+                where={card.where}
+                value={colors[key]}
+                onChange={card.onChange ?? ((hex) => editColors({ [key]: hex }))}
+                suggestions={suggestions}
+                yours={resets.some((path) => yours(path))}
+                onReset={() => undo(...resets)}
+                origin={originOf(sources[key])}
+              />
+            );
+          })}
+        </div>
       </Group>
 
-      <Group
-        title="Buttons"
-        hint="The one thing in the email you want people to click, so it should stand out."
-      >
-        {row("button_bg", "Button colour", "Every “Shop now” button", setButtonBg, [
-          "colors.button_bg",
-          "colors.button_text",
-        ])}
-        {row("button_text", "Button text", "The words on the button")}
-      </Group>
-
-      <Group title="Text" hint="Dark colours read best. Pure black can feel harsh; a very dark grey is softer.">
-        {row("text", "Headings", "Headlines and product names")}
-        {row("body", "Body text", "Paragraphs")}
-        {row("muted", "Small print", "Labels, captions and prices that are not on sale")}
-      </Group>
-
-      <Group title="Backgrounds">
-        {row("bg", "Email background", "Behind your content — white for almost everyone")}
-        {row("tile", "Soft background", "Behind product photos and quiet sections")}
-        {row("canvas", "Outside the email", "The margin either side on a wide screen")}
-      </Group>
-
-      <Group title="Prices">
-        {row("sale", "Sale price", "A reduced price, so it catches the eye")}
-        {row("was", "Old price", "The crossed-out price beside it")}
+      <Group title="Button style">
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
+          <Segmented<Shape | "other">
+            label="Button corners"
+            value={shape}
+            onChange={(key) => {
+              if (key !== "other") editButton({ radius: SHAPES[key] });
+            }}
+            options={[
+              { id: "square", label: "Square" },
+              { id: "rounded", label: "Rounded" },
+              { id: "pill", label: "Pill" },
+            ]}
+          />
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3" aria-hidden>
+            <span
+              className="inline-block text-xs font-semibold"
+              style={{
+                background: colors.button_bg,
+                color: colors.button_text,
+                borderRadius: button.radius === "0" ? 0 : button.radius,
+                padding: "0.75rem 1.375rem",
+                letterSpacing: button.uppercase ? "0.09em" : "0.02em",
+                textTransform: button.uppercase ? "uppercase" : "none",
+              }}
+            >
+              Shop now
+            </span>
+            <span
+              className="inline-flex items-center gap-1.5 text-[0.8125rem] font-semibold"
+              style={{ color: colors.text }}
+            >
+              See everything
+              <ArrowRight className="size-3.5" aria-hidden />
+            </span>
+          </div>
+        </div>
       </Group>
     </>
   );
@@ -960,20 +1147,28 @@ function Readability({
   const failing = checks.filter((check) => contrast(check.text, check.surface) < READABLE);
 
   if (failing.length === 0) {
+    // The figure is the weakest pair, so it is true of every one of them.
+    const lowest = Math.min(...checks.map((check) => contrast(check.text, check.surface)));
     return (
-      <div className="flex items-center gap-2.5 rounded-xl border border-border bg-positive-soft px-4 py-3 text-sm text-positive-soft-foreground">
-        <CheckCircle2 className="size-4 shrink-0" aria-hidden />
-        <span>
-          <span className="font-medium">Easy to read.</span> Every piece of text stands out
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-primary/25 bg-primary-soft px-4 py-3 text-sm">
+        <CheckCircle2 className="size-[1.125rem] shrink-0 text-primary-deep" aria-hidden />
+        <span className="min-w-0 flex-1 basis-56">
+          <span className="font-semibold">Easy to read.</span> Every piece of text stands out
           clearly from what is behind it.
+        </span>
+        <span
+          className="tabular shrink-0 text-xs font-medium text-muted-foreground"
+          title="The lowest contrast between any text and what is behind it"
+        >
+          {lowest >= 7 ? "AAA" : "AA"} · {lowest.toFixed(1)} : 1
         </span>
       </div>
     );
   }
 
   return (
-    <div className="rounded-xl border border-border bg-attention-soft px-4 py-3.5 text-attention-soft-foreground">
-      <p className="flex items-center gap-2 text-sm font-medium">
+    <div className="rounded-2xl border border-border bg-attention-soft px-4 py-3.5 text-attention-soft-foreground">
+      <p className="flex items-center gap-2 text-sm font-semibold">
         <AlertTriangle className="size-4 shrink-0" aria-hidden />
         {failing.length === 1 ? "One thing is" : `${failing.length} things are`} hard to read
       </p>
@@ -994,7 +1189,7 @@ function Readability({
             <button
               type="button"
               onClick={check.fix}
-              className="h-8 shrink-0 cursor-pointer rounded-md border border-border-strong bg-card px-3 text-xs font-semibold text-foreground hover:bg-surface-sunken"
+              className="h-8 shrink-0 cursor-pointer rounded-full border border-border-strong bg-card px-3.5 text-xs font-semibold text-foreground hover:bg-surface-sunken"
             >
               Fix it for me
             </button>
@@ -1072,7 +1267,7 @@ function FontsTab({
 
   return (
     <>
-      <div className="rounded-xl border border-border bg-teal-soft px-4 py-3 text-sm leading-relaxed text-teal">
+      <div className="rounded-2xl border border-border bg-teal-soft px-4 py-3 text-sm leading-relaxed text-teal">
         <span className="font-medium">Good to know.</span>{" "}
         {bodyFont && bodyFont.href === null
           ? `${type.family} is on every device, so everyone sees exactly this.`
@@ -1080,7 +1275,7 @@ function FontsTab({
       </div>
 
       {wanted && (
-        <div className="rounded-xl border border-border bg-surface-sunken px-4 py-3 text-sm leading-relaxed">
+        <div className="rounded-2xl border border-border bg-surface-sunken px-4 py-3 text-sm leading-relaxed">
           <span className="font-medium">Your site uses its own typeface, {wanted}.</span>{" "}
           <span className="text-muted-foreground">
             Emails cannot load a custom font, so Sendox chose {type.family} — the next font
@@ -1588,7 +1783,7 @@ function AddButton({ onClick, children }: { onClick: () => void; children: React
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-input bg-card px-3 text-sm font-medium hover:bg-surface-sunken"
+      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary-soft px-4 text-[0.8125rem] font-semibold text-primary-soft-foreground transition-colors duration-200 hover:bg-[#e6f0cf]"
     >
       <Plus className="size-4" aria-hidden />
       {children}

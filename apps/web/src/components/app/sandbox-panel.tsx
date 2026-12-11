@@ -44,7 +44,7 @@ export function SandboxPanel() {
   }
 
   return (
-    <div className="panel flex flex-col gap-3 rounded-xl p-5">
+    <div className="panel flex flex-col gap-3 p-5">
       <div className="flex items-center gap-2.5">
         <span
           aria-hidden
@@ -85,8 +85,8 @@ export function SandboxPanel() {
           value={url}
           onChange={(event) => setUrl(event.target.value)}
           onKeyDown={(event) => event.key === "Enter" && void start()}
-          placeholder="allbirds.com"
-          className="h-11 min-w-[14rem] flex-1 rounded-lg border border-input bg-card px-3 outline-none transition placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/25"
+          placeholder="yourshop.com"
+          className="h-10 min-w-[12rem] flex-1 rounded-lg border border-input bg-card px-3 outline-none transition placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/25"
         />
         <Button onClick={() => void start()} disabled={busy || !url.trim()}>
           {busy ? "Starting…" : "Add brand"}

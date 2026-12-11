@@ -232,3 +232,92 @@ export function Table({
     </div>
   );
 }
+
+/** The design's tabs: a row of pills, the chosen one in the deep green, each
+ *  with an optional count. One row on every screen that has tabs. */
+export function PillTabs<T extends string>({
+  tabs,
+  value,
+  onChange,
+  label,
+}: {
+  tabs: { id: T; label: string; count?: number | string }[];
+  value: T;
+  onChange: (id: T) => void;
+  label: string;
+}) {
+  return (
+    <div role="tablist" aria-label={label} className="flex flex-wrap items-center gap-2">
+      {tabs.map((tab) => {
+        const active = tab.id === value;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(tab.id)}
+            className={`flex h-9 cursor-pointer items-center gap-2 rounded-full px-4 text-[0.8125rem] font-medium whitespace-nowrap transition-colors duration-200 ${
+              active
+                ? "bg-brand-deep text-brand-deep-foreground"
+                : "border border-border bg-card text-subtle-foreground hover:border-border-strong hover:text-foreground"
+            }`}
+          >
+            {tab.label}
+            {tab.count !== undefined && (
+              <span
+                className={`tabular rounded-full px-2 py-px text-xs font-semibold ${
+                  active ? "bg-primary text-primary-foreground" : "bg-surface-sunken text-subtle-foreground"
+                }`}
+              >
+                {tab.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The design's two- or three-way switch: a sunken track, the chosen option
+ *  raised on a white tile. */
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+  label,
+}: {
+  options: { id: T; label: ReactNode }[];
+  value: T;
+  onChange: (id: T) => void;
+  label: string;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-xl bg-surface-sunken p-1"
+    >
+      {options.map((option) => {
+        const active = option.id === value;
+        return (
+          <button
+            key={option.id}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => onChange(option.id)}
+            className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[0.8125rem] transition-colors duration-200 ${
+              active
+                ? "bg-card font-semibold text-foreground shadow-sm"
+                : "font-medium text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

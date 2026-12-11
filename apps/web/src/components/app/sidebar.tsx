@@ -33,7 +33,7 @@ const GROUPS: { title?: string; items: Item[] }[] = [
   {
     items: [
       { href: "/", label: "Home", icon: Home },
-      { href: "/messages", label: "Messages", icon: Mail },
+      { href: "/messages", label: "Email", icon: Mail },
       { href: "/campaigns", label: "Campaigns", icon: Megaphone },
       { href: "/flows", label: "Flows", icon: Workflow },
       { href: "/contacts", label: "Contacts", icon: Users },
@@ -102,7 +102,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         />
       )}
     <aside
-      className={`fixed inset-y-0 left-0 z-40 flex h-dvh w-64 max-w-[85vw] shrink-0 flex-col gap-5 border-r border-sidebar-border bg-sidebar px-4 py-5 text-sidebar-foreground transition-transform duration-300 ease-out lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:translate-x-0 ${
+      className={`fixed inset-y-0 left-0 z-40 flex h-dvh w-[18.875rem] max-w-[85vw] shrink-0 flex-col gap-5 border-r border-sidebar-border bg-sidebar px-4 py-5 text-sidebar-foreground transition-transform duration-300 ease-out lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:translate-x-0 ${
         open ? "translate-x-0 shadow-xl" : "-translate-x-full"
       }`}
     >

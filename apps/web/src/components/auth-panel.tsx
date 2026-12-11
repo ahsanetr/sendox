@@ -1,10 +1,13 @@
 "use client";
 
+import { LogOut } from "lucide-react";
 import { useState } from "react";
 
 import { login, logout, register, verifyEmail } from "@/lib/api";
 import { useSession } from "@/lib/session";
+import { Button as AppButton, Pill } from "@/components/app/primitives";
 import { Button, Card, ErrorNote, Field, Note, inputClass } from "@/components/dev-ui";
+import { Avatar, SettingsCard } from "@/components/settings/parts";
 
 type Mode = "login" | "register";
 
@@ -73,33 +76,54 @@ export function AuthPanel() {
   }
 
   if (me) {
+    const shownName = me.user.full_name ?? me.user.email;
     return (
-      <Card
-        title="Account"
-        subtitle={me.user.email}
-        action={
-          <Button
+      <SettingsCard
+        title="Your account"
+        caption="The person signed in here. This is yours, whichever workspace you are working in."
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-3 rounded-xl border border-border px-3 py-2.5">
+          <Avatar name={shownName} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[0.875rem] font-semibold">{shownName}</span>
+            {me.user.full_name && (
+              <span className="block truncate text-xs text-muted-foreground">
+                {me.user.email}
+              </span>
+            )}
+          </span>
+          <Pill tone="neutral">
+            {me.user.email_verified ? "email confirmed" : "email not confirmed"}
+          </Pill>
+        </div>
+
+        <dl className="grid gap-4 sm:grid-cols-3">
+          {[
+            ["Name", me.user.full_name ?? "Not given"],
+            ["Member since", new Date(me.user.created_at).toLocaleDateString()],
+            ["Workspaces", String(me.workspaces.length)],
+          ].map(([label, value]) => (
+            <div key={label} className="min-w-0">
+              <dt className="text-xs text-muted-foreground">{label}</dt>
+              <dd className="mt-0.5 truncate text-[0.875rem] font-medium">{value}</dd>
+            </div>
+          ))}
+        </dl>
+
+        <div className="flex justify-end">
+          <AppButton
+            variant="quiet"
             onClick={() => {
               void logout().then(refresh);
             }}
           >
-            Sign out
-          </Button>
-        }
-      >
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-3">
-          {[
-            ["Name", me.user.full_name ?? "—"],
-            ["Email confirmed", me.user.email_verified ? "yes" : "no"],
-            ["Workspaces", String(me.workspaces.length)],
-          ].map(([label, value]) => (
-            <div key={label}>
-              <dt className="text-muted-foreground">{label}</dt>
-              <dd className="mt-0.5 font-medium">{value}</dd>
-            </div>
-          ))}
-        </dl>
-      </Card>
+            <span className="flex items-center gap-2">
+              <LogOut className="size-4" aria-hidden />
+              Sign out
+            </span>
+          </AppButton>
+        </div>
+      </SettingsCard>
     );
   }
 

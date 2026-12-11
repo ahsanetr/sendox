@@ -218,6 +218,13 @@
 
   html {
     @apply font-sans;
+    /* One step down for the whole interface. On the root element a rem is
+       measured against the size the reader set in their browser, so this is
+       fourteen of their sixteen and still grows when they ask for larger
+       text. Every size and space in the app is a rem, so type, padding and
+       gaps come down together and keep their proportions: body text is
+       about two pixels smaller and a page title about four. */
+    font-size: 0.875rem;
   }
 
   /* Headings in Poppins, everything else in Montserrat. Set on the elements
@@ -350,6 +357,32 @@
   }
   .lift:hover {
     transform: translateY(-2px);
+  }
+
+  /* The box a brief is typed into. Lifted off its panel by a layered shadow
+     tinted with the canvas hue, so it reads as the thing to use on the page;
+     it lifts a little further, with a ring in the brand colour, when it is
+     hovered or typed into. */
+  .brief-box {
+    box-shadow:
+      0 0.0625rem 0.125rem rgba(23, 56, 43, 0.06),
+      0 0.5rem 1rem -0.375rem rgba(23, 56, 43, 0.1),
+      0 1.5rem 2.5rem -1.25rem rgba(23, 56, 43, 0.26);
+    transition:
+      box-shadow 250ms ease,
+      border-color 250ms ease;
+  }
+  .brief-box:hover,
+  .brief-box:focus-within {
+    border-color: var(--input);
+    box-shadow:
+      0 0.0625rem 0.125rem rgba(23, 56, 43, 0.06),
+      0 0.75rem 1.25rem -0.375rem rgba(23, 56, 43, 0.12),
+      0 2rem 3rem -1.25rem rgba(23, 56, 43, 0.32),
+      0 0 0 0.2rem rgba(139, 190, 31, 0.18);
+  }
+  .brief-go:not(:disabled) {
+    box-shadow: 0 0.25rem 0.75rem -0.25rem rgba(68, 96, 15, 0.5);
   }
 
   /* Eases in the first time it is scrolled into view; see reveal.tsx. */

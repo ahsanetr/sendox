@@ -11,11 +11,9 @@ import {
   MousePointerClick,
   Plus,
   Send,
-  Sparkles,
   Users,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import {
@@ -31,10 +29,9 @@ import { useSession } from "@/lib/session";
 import { usePolledResource } from "@/lib/use-polled-resource";
 import { SandboxProgress } from "@/components/app/sandbox-progress";
 import { Button, EmptyState, Pill, Section } from "@/components/app/primitives";
+import { QuickPrompt } from "@/components/app/prompt-bar";
 import { Reveal } from "@/components/app/reveal";
 import {
-  STEPS,
-  SUGGESTIONS,
   ago,
   asRead,
   stateOf,
@@ -135,7 +132,11 @@ function Overview({ workspaceId }: { workspaceId: string }) {
   return (
     <>
       <Reveal>
-        <Composer ready={list?.ready !== false} />
+        <QuickPrompt
+          ready={list?.ready !== false}
+          description="Describe it in one line. Sendox reads your brand, writes the copy, designs the email and checks every fact before you see it."
+          placeholder="Sale ends Sunday — remind people who looked but did not buy"
+        />
       </Reveal>
 
       <Reveal delay={60}>
@@ -246,115 +247,6 @@ function Overview({ workspaceId }: { workspaceId: string }) {
         </section>
       </Reveal>
     </>
-  );
-}
-
-/** The brief, started from Home. Writing happens on Messages, where the draft
- *  will live, so this hands the line over rather than doing the work twice. */
-function Composer({ ready }: { ready: boolean }) {
-  const router = useRouter();
-  const [goal, setGoal] = useState("");
-  const go = (text: string) => {
-    if (text.trim().length < 3) return;
-    router.push(`/messages?goal=${encodeURIComponent(text.trim())}`);
-  };
-
-  return (
-    <section
-      aria-label="Write a new message"
-      className="rounded-3xl border border-primary/25 p-6 sm:p-8"
-      style={{
-        background:
-          "linear-gradient(110deg, var(--primary-soft) 0%, var(--primary-wash) 55%, var(--accent) 100%)",
-      }}
-    >
-      <div className="flex flex-wrap items-start gap-8">
-        <div className="min-w-0 flex-[999_1_26rem]">
-          <p className="flex items-center gap-2 text-xs font-semibold text-primary-soft-foreground">
-            <span
-              aria-hidden
-              className={`size-1.5 rounded-full ${ready ? "bg-primary-deep" : "bg-attention"}`}
-            />
-            {ready
-              ? `${STEPS.length} AI agents ready`
-              : "The AI writer is not set up on this server yet"}
-          </p>
-          <h2 className="mt-4 text-[1.75rem] leading-tight font-bold tracking-[-0.025em] text-balance">
-            What should we send next?
-          </h2>
-          <p className="mt-2 max-w-[44rem] leading-relaxed text-pretty text-subtle-foreground">
-            Describe it in one line. Sendox reads your brand, writes the copy, designs the email
-            and checks every fact before you see it.
-          </p>
-
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              go(goal);
-            }}
-            className="mt-5 flex items-center gap-2 rounded-full bg-card py-1.5 pr-1.5 pl-5 shadow-sm ring-1 ring-border focus-within:ring-2 focus-within:ring-ring/60"
-          >
-            <Sparkles className="size-4 shrink-0 text-primary-deep" aria-hidden />
-            <label htmlFor="home-goal" className="sr-only">
-              What should this message do?
-            </label>
-            <input
-              id="home-goal"
-              value={goal}
-              onChange={(event) => setGoal(event.target.value)}
-              placeholder="Sale ends Sunday — remind people who looked but did not buy"
-              className="h-10 min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground/80"
-            />
-            <button
-              type="submit"
-              disabled={goal.trim().length < 3}
-              className="h-10 shrink-0 cursor-pointer rounded-full bg-primary px-5 font-semibold text-primary-foreground transition-colors duration-200 hover:bg-primary-strong active:bg-primary-deep disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Write it
-            </button>
-          </form>
-
-          <div className="mt-3.5 flex flex-wrap items-center gap-2 text-[0.8125rem]">
-            <span className="text-muted-foreground">Try:</span>
-            {SUGGESTIONS.map((idea) => (
-              <button
-                key={idea}
-                type="button"
-                onClick={() => go(idea)}
-                className="cursor-pointer rounded-full border border-border bg-card px-3 py-1 font-medium text-subtle-foreground transition-colors duration-200 hover:border-border-strong hover:text-foreground"
-              >
-                {idea}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div
-          className="min-w-0 flex-[1_1_17rem] rounded-2xl bg-card/80 p-5"
-          style={{ maxWidth: "22rem" }}
-        >
-          <h3 className="text-[0.8125rem] font-medium text-subtle-foreground">
-            How a message gets made
-          </h3>
-          <ol className="mt-3 flex flex-col gap-2.5">
-            {STEPS.map(({ label, icon: Icon, tint }, index) => (
-              <li key={label} className="flex items-center gap-3 text-[0.875rem] font-medium">
-                <span
-                  aria-hidden
-                  className={`grid size-7 shrink-0 place-items-center rounded-lg ${tint}`}
-                >
-                  <Icon className="size-4" />
-                </span>
-                {label}
-                <span className="tabular ml-auto text-xs font-normal text-muted-foreground">
-                  {index + 1}
-                </span>
-              </li>
-            ))}
-          </ol>
-        </div>
-      </div>
-    </section>
   );
 }
 

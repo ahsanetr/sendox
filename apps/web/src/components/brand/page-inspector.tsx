@@ -43,7 +43,7 @@ const ROLE_LABEL: Record<string, string> = {
   reviews: "Reviews",
 };
 
-export function PageInspector() {
+export function PageInspector({ onChange }: { onChange?: () => void } = {}) {
   const { activeWorkspace } = useSession();
   const workspaceId = activeWorkspace?.id ?? null;
 
@@ -78,6 +78,7 @@ export function PageInspector() {
       await setBrandPageExcluded(workspaceId, page.id, page.included);
       setReindexNeeded(true);
       await load();
+      onChange?.();
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -91,7 +92,7 @@ export function PageInspector() {
 
   if (error) {
     return (
-      <p className="rounded-md bg-destructive-soft px-3 py-2 text-sm text-destructive-soft-foreground">
+      <p className="rounded-xl bg-destructive-soft px-4 py-3 text-sm text-destructive-soft-foreground">
         {error}
       </p>
     );
@@ -119,7 +120,7 @@ export function PageInspector() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline gap-x-8 gap-y-2">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <Figure value={data.counts.included} label="pages used" />
         <Figure value={data.counts.words.toLocaleString()} label="words of voice" />
         <Figure value={data.counts.images} label="images found" />
@@ -133,13 +134,13 @@ export function PageInspector() {
       </div>
 
       {reindexNeeded && (
-        <p className="rounded-md bg-attention-soft px-3 py-2 text-sm text-attention-soft-foreground">
+        <p className="rounded-xl bg-attention-soft px-4 py-3 text-sm text-attention-soft-foreground">
           Your changes apply the next time Sendox reads your site. Nothing already
           learned is forgotten until then.
         </p>
       )}
 
-      <ul className="panel divide-y divide-border/60">
+      <ul className="panel divide-y divide-border/60 overflow-hidden">
         {data.pages.map((page) => (
           <li
             key={page.id}
@@ -148,21 +149,21 @@ export function PageInspector() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="truncate text-sm font-medium">{page.title || page.url}</h4>
-                  <Pill tone={page.included ? "neutral" : "attention"}>
+                  <h4 className="min-w-0 truncate text-sm font-semibold">{page.title || page.url}</h4>
+                  <Pill tone="neutral">
                     {(page.role && ROLE_LABEL[page.role]) ?? KIND_LABEL[page.kind] ?? page.kind}
                   </Pill>
-                  {!page.included && <Pill tone="attention">Excluded</Pill>}
+                  {!page.included && <Pill tone="neutral">Excluded</Pill>}
                 </div>
                 <a
                   href={page.url}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="mt-0.5 block truncate font-mono text-xs text-muted-foreground hover:text-primary hover:underline"
+                  className="mt-0.5 block truncate text-xs text-muted-foreground hover:text-foreground hover:underline"
                 >
                   {page.url}
                 </a>
-                <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
+                <p className="mt-2 line-clamp-2 text-[0.8125rem] leading-relaxed text-muted-foreground">
                   {page.preview}
                 </p>
                 <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground/80">
@@ -186,7 +187,7 @@ export function PageInspector() {
                   disabled={busy === page.id}
                   aria-label={page.included ? "Exclude this page" : "Include this page"}
                   title={page.included ? "Exclude this page" : "Include this page"}
-                  className="flex size-9 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-200 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                  className="flex size-10 cursor-pointer items-center justify-center rounded-full border border-input bg-card text-muted-foreground transition-colors duration-200 hover:bg-surface-sunken hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {busy === page.id ? (
                     <Loader2 className="size-4 animate-spin" aria-hidden />
@@ -223,15 +224,15 @@ function Figure({
   muted?: boolean;
 }) {
   return (
-    <div>
+    <div className="rounded-xl bg-surface-sunken px-3.5 py-3">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
       <p
-        className={`tabular text-2xl font-medium tracking-[-0.02em] ${
+        className={`tabular mt-0.5 text-lg font-semibold ${
           muted ? "text-muted-foreground" : ""
         }`}
       >
         {value}
       </p>
-      <p className="mt-0.5 text-xs text-muted-foreground">{label}</p>
     </div>
   );
 }
@@ -288,7 +289,7 @@ function PageReader({
             <h3 className="truncate text-sm font-semibold tracking-tight">
               {page?.title || "Extracted text"}
             </h3>
-            <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+            <p className="mt-0.5 truncate text-xs text-muted-foreground">
               {page?.url ?? ""}
             </p>
           </div>
@@ -296,7 +297,7 @@ function PageReader({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors duration-200 hover:bg-muted hover:text-foreground"
+            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors duration-200 hover:bg-muted hover:text-foreground"
           >
             <X className="size-4" aria-hidden />
           </button>
@@ -323,7 +324,7 @@ function PageReader({
                   </p>
                   <ul className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
                     {page.images.map((src) => (
-                      <li key={src} className="overflow-hidden rounded-md border border-border">
+                      <li key={src} className="overflow-hidden rounded-xl border border-border">
                         {/* eslint-disable-next-line @next/next/no-img-element -- a
                             merchant's CDN is not in next.config's allowed hosts,
                             and adding every Shopify CDN there to preview a crawl

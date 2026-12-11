@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ArrowRight,
   ChevronLeft,
+  ChevronDown,
   ChevronRight,
   Users,
   CircleAlert,
@@ -74,6 +75,7 @@ import {
 } from "./agent-progress";
 import { usePolledResource } from "@/lib/use-polled-resource";
 import { Button, EmptyState, Pill } from "@/components/app/primitives";
+import { PromptBar } from "@/components/app/prompt-bar";
 import { Reveal } from "@/components/app/reveal";
 
 /** Write a draft, read it as an inbox would show it, and see the prompt behind it.
@@ -570,74 +572,14 @@ export function MessageStudio() {
       {/* The one thing this screen is for, given the room the design gives
           it: say what to send, and see what happens to it on the way. */}
       <Reveal>
-      <section
-        aria-label="Write a new message"
-        className="rounded-3xl border border-primary/25 p-6 sm:p-8"
-        style={{
-          background:
-            "linear-gradient(110deg, var(--primary-soft) 0%, var(--primary-wash) 55%, var(--accent) 100%)",
-        }}
+      <PromptBar
+        value={goal}
+        onChange={setGoal}
+        onSubmit={() => void write()}
+        busy={busy}
+        ready={list?.ready !== false}
+        inputRef={goalInput}
       >
-        <div>
-          <div className="min-w-0 max-w-[50rem]">
-            {list?.ready === false && (
-              <p className="mb-3 flex items-center gap-2 text-xs font-semibold text-attention-soft-foreground">
-                <span aria-hidden className="size-1.5 rounded-full bg-attention" />
-                The AI writer is not set up on this server yet
-              </p>
-            )}
-            <h2 className="text-[1.4375rem] leading-tight font-bold tracking-[-0.025em] text-balance">
-              What should we send next?
-            </h2>
-            <p className="mt-2 max-w-[44rem] leading-relaxed text-pretty text-subtle-foreground">
-              Describe in one line the email you want to send.
-            </p>
-
-            <div className="mt-5 flex items-center gap-2 rounded-full bg-card py-1.5 pr-1.5 pl-5 shadow-sm ring-1 ring-border focus-within:ring-2 focus-within:ring-ring/60">
-              <Sparkles className="size-4 shrink-0 text-primary-deep" aria-hidden />
-              <label htmlFor="message-goal" className="sr-only">
-                What should this message do?
-              </label>
-              <input
-                id="message-goal"
-                ref={goalInput}
-                value={goal}
-                onChange={(event) => setGoal(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") void write();
-                }}
-                disabled={busy || list?.ready === false}
-                placeholder="First cold snap — write to people who have never bought from us"
-                className="h-10 min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground/80 disabled:opacity-50"
-              />
-              <button
-                type="button"
-                onClick={() => void write()}
-                disabled={busy || goal.trim().length < 3}
-                className="h-10 shrink-0 cursor-pointer rounded-full bg-primary px-5 font-semibold text-primary-foreground transition-colors duration-200 hover:bg-primary-strong active:bg-primary-deep disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {busy ? "Writing…" : "Write a draft"}
-              </button>
-            </div>
-
-            <div className="mt-3.5 flex flex-wrap items-center gap-2 text-[0.8125rem]">
-              <span className="text-muted-foreground">Try:</span>
-              {SUGGESTIONS.map((idea) => (
-                <button
-                  key={idea}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setGoal(idea);
-                    goalInput.current?.focus();
-                  }}
-                  className="cursor-pointer rounded-full border border-border bg-card px-3 py-1 font-medium text-subtle-foreground transition-colors duration-200 hover:border-border-strong hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {idea}
-                </button>
-              ))}
-            </div>
-
             {question && (
           <div className="mt-3 rounded-lg bg-attention-soft px-3 py-3 text-[0.8125rem] text-attention-soft-foreground">
             <p className="font-medium">{question.ask}</p>
@@ -676,10 +618,7 @@ export function MessageStudio() {
                 {error}
               </p>
             )}
-          </div>
-
-        </div>
-      </section>
+      </PromptBar>
       </Reveal>
 
       <Reveal delay={80} className="flex flex-wrap items-center gap-2">
@@ -862,16 +801,9 @@ function MessageRow({
   const { checks, send } = message;
   const Icon = message.channel === "email" ? Mail : MessageSquare;
 
-  const stateTone = {
-    draft: "bg-surface-sunken text-subtle-foreground",
-    validating: "bg-surface-sunken text-subtle-foreground",
-    needs_review: "bg-attention-soft text-attention-soft-foreground",
-    approved: "bg-primary-soft text-primary-soft-foreground",
-    rejected: "bg-destructive-soft text-destructive-soft-foreground",
-    failed: "bg-destructive-soft text-destructive-soft-foreground",
-    sending: "bg-teal-soft text-teal",
-    sent: "bg-positive-soft text-positive-soft-foreground",
-  }[state] ?? "bg-surface-sunken text-subtle-foreground";
+  // The design's status chip is one quiet grey for every state: the word
+  // says which, and colour is kept for the checks beside it.
+  const stateTone = "bg-surface-sunken text-subtle-foreground";
 
   const when =
     state === "sent" || state === "sending"
@@ -949,7 +881,7 @@ function MessageRow({
         <span className="mr-1.5 text-xs text-muted-foreground xl:hidden">Clicks</span>
         {percent(send?.click_rate)}
       </span>
-      <ChevronRight aria-hidden className="hidden size-4 text-muted-foreground xl:block" />
+      <ChevronDown aria-hidden className="hidden size-4 text-muted-foreground xl:block" />
     </button>
   );
 }

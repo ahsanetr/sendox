@@ -1,7 +1,7 @@
 "use client";
 
-import { Check, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowRight, Check, Loader2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   getBrandProfile,
@@ -12,6 +12,7 @@ import {
 } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { Button } from "@/components/app/primitives";
+import { AnalysisTakeaways } from "@/components/brand/brand-analysis";
 
 /** Five questions, asked one at a time.
  *
@@ -21,11 +22,19 @@ import { Button } from "@/components/app/primitives";
  *  like the model's fault. Asking one thing at a time is what buys the detail.
  *
  *  Each step saves on the way out, so a closed tab costs at most one answer and
- *  the merchant can stop halfway without losing the rest.
+ *  the merchant can stop halfway without losing the rest. The list on the left
+ *  is both the progress and the way back to any answer already given.
  */
 
+export type BrandQuestionKey =
+  | "what_you_sell"
+  | "audience"
+  | "tone"
+  | "never_say"
+  | "voice_notes";
+
 type Step = {
-  key: keyof BrandProfilePatch;
+  key: BrandQuestionKey;
   question: string;
   help: string;
   placeholder: string;
@@ -52,22 +61,22 @@ const STEPS: Step[] = [
   {
     key: "audience",
     kind: "text",
-    question: "Who buys it?",
-    help: "Be specific. 'Everyone' produces copy written for nobody.",
+    question: "Who buys from you?",
+    help: "Describe the people who actually buy, not your ideal customer. 'Everyone' produces copy written for nobody.",
     placeholder: "Hikers and hill walkers in their 30s and 40s who have owned cheap gear and stopped buying it.",
   },
   {
     key: "tone",
     kind: "tone",
-    question: "How should Sendox sound?",
-    help: "This one is a fixed list because it steers the writing directly. The next question is where the nuance goes.",
+    question: "How should you sound?",
+    help: "This one is a fixed list because it steers the writing directly. The last question is where the nuance goes.",
     placeholder: "",
   },
   {
     key: "never_say",
     kind: "text",
     optional: true,
-    question: "Is there anything Sendox must never say?",
+    question: "What must Sendox never say?",
     help: "Claims you cannot stand behind, words you dislike, promises you do not make. Leave it empty if there are none.",
     placeholder: "Never say waterproof about the fleece. Never use the word 'curated'. No countdown urgency.",
   },
@@ -81,9 +90,25 @@ const STEPS: Step[] = [
   },
 ];
 
+/** The questions, for a screen that reports on them without asking them. */
+export const BRAND_QUESTIONS: { key: BrandQuestionKey; question: string }[] = STEPS.map(
+  ({ key, question }) => ({ key, question }),
+);
+
+export function isAnswered(profile: BrandProfile, key: BrandQuestionKey): boolean {
+  return ((profile[key] as string | null) ?? "").trim().length > 0;
+}
+
 type SaveState = "idle" | "saving" | "saved" | "error";
 
-export function OnboardingWizard({ onComplete }: { onComplete?: () => void }) {
+export function OnboardingWizard({
+  onComplete,
+  onProfileChange,
+}: {
+  onComplete?: () => void;
+  /** Told whenever an answer is saved, so figures elsewhere stay true. */
+  onProfileChange?: (profile: BrandProfile) => void;
+}) {
   const { activeWorkspace } = useSession();
   const workspaceId = activeWorkspace?.id ?? null;
 
@@ -96,16 +121,11 @@ export function OnboardingWizard({ onComplete }: { onComplete?: () => void }) {
   const [draft, setDraft] = useState<{ step: number; text: string } | null>(null);
   const [save, setSave] = useState<SaveState>("idle");
   const [error, setError] = useState<string | null>(null);
-  // Whether the person is currently working through the questions. Without it,
-  // answering the three required questions flips the panel straight to the
-  // summary and the two optional ones are never asked — completeness is about
-  // what the generator needs, not about the wizard being finished.
-  const [walking, setWalking] = useState(false);
-  const field = useRef<HTMLTextAreaElement>(null);
 
   const current = STEPS[step];
-  const stored = (profile?.[current.key as keyof BrandProfile] as string | null) ?? "";
+  const stored = (profile?.[current.key] as string | null) ?? "";
   const value = draft?.step === step ? draft.text : stored;
+  const dirty = value !== stored;
 
   function edit(text: string) {
     setDraft({ step, text });
@@ -122,10 +142,9 @@ export function OnboardingWizard({ onComplete }: { onComplete?: () => void }) {
         // Resume where they stopped rather than at step one: re-reading answers
         // you already gave is the fastest way to make someone abandon a wizard.
         const firstUnanswered = STEPS.findIndex(
-          (s) => !s.optional && !loaded[s.key as keyof BrandProfile],
+          (s) => !s.optional && !isAnswered(loaded, s.key),
         );
         setStep(firstUnanswered === -1 ? 0 : firstUnanswered);
-        setWalking(!loaded.complete);
       })
       .catch((reason: unknown) => {
         if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
@@ -137,14 +156,14 @@ export function OnboardingWizard({ onComplete }: { onComplete?: () => void }) {
 
   const persist = useCallback(
     async (patch: BrandProfilePatch) => {
-      if (!workspaceId) return false;
+      if (!workspaceId || !profile) return false;
       setSave("saving");
       setError(null);
       try {
         const result = await saveBrandProfile(workspaceId, patch);
-        setProfile((previous) =>
-          previous ? { ...previous, ...patch, complete: result.complete } : previous,
-        );
+        const next: BrandProfile = { ...profile, ...patch, complete: result.complete };
+        setProfile(next);
+        onProfileChange?.(next);
         setSave("saved");
         return true;
       } catch (reason: unknown) {
@@ -153,27 +172,30 @@ export function OnboardingWizard({ onComplete }: { onComplete?: () => void }) {
         return false;
       }
     },
-    [workspaceId],
+    [workspaceId, profile, onProfileChange],
   );
 
   async function goNext() {
     const ok = await persist({ [current.key]: value } as BrandProfilePatch);
     if (!ok) return;
+    setDraft(null);
     if (step === STEPS.length - 1) {
-      // The last question is the only exit from the walk-through.
-      setWalking(false);
       onComplete?.();
       return;
     }
-    setDraft(null);
     setStep(step + 1);
   }
 
-  async function goBack() {
-    if (step === 0) return;
-    await persist({ [current.key]: value } as BrandProfilePatch);
+  /** Leave for another question, keeping whatever was typed on this one. */
+  async function goTo(index: number) {
+    if (index === step || index < 0 || index >= STEPS.length) return;
+    if (dirty) {
+      const ok = await persist({ [current.key]: value } as BrandProfilePatch);
+      if (!ok) return;
+    }
     setDraft(null);
-    setStep(step - 1);
+    setSave("idle");
+    setStep(index);
   }
 
   if (!workspaceId) {
@@ -181,140 +203,176 @@ export function OnboardingWizard({ onComplete }: { onComplete?: () => void }) {
   }
 
   if (!profile) {
+    if (error) {
+      return (
+        <p className="rounded-xl bg-destructive-soft px-4 py-3 text-sm text-destructive-soft-foreground">
+          {error}
+        </p>
+      );
+    }
     // Shaped like the thing it is loading, so the panel does not jump.
     return (
-      <div className="panel animate-pulse space-y-4 p-6">
-        <div className="h-2 w-40 rounded bg-muted" />
-        <div className="h-6 w-2/3 rounded bg-muted" />
-        <div className="h-28 w-full rounded bg-muted" />
+      <div className={GRID}>
+        <div className="panel h-72 animate-pulse" />
+        <div className="panel animate-pulse space-y-4 p-6">
+          <div className="h-3 w-40 rounded bg-muted" />
+          <div className="h-6 w-2/3 rounded bg-muted" />
+          <div className="h-32 w-full rounded-xl bg-muted" />
+        </div>
+        <div className="panel h-72 animate-pulse lg:col-span-2 xl:col-span-1" />
       </div>
-    );
-  }
-
-  const answered = STEPS.filter(
-    (s) => (profile[s.key as keyof BrandProfile] as string | null) ?? false,
-  ).length;
-
-  if (profile.complete && !walking) {
-    return (
-      <Summary
-        profile={profile}
-        onEdit={() => {
-          setStep(0);
-          setDraft(null);
-          setWalking(true);
-        }}
-      />
     );
   }
 
   const canAdvance = current.optional || value.trim().length > 0;
-  const fieldId = `brand-${String(current.key)}`;
+  const fieldId = `brand-${current.key}`;
+  const last = step === STEPS.length - 1;
 
   return (
-    <div className="panel p-6">
-      <Progress step={step} answered={answered} />
-
-      <h3 className="mt-5 text-lg font-semibold tracking-tight">{current.question}</h3>
-      {/* Helper text above the control, not inside it: a placeholder that
-          explains the question disappears the moment someone starts typing. */}
-      <p className="mt-1.5 max-w-prose text-sm leading-relaxed text-muted-foreground">
-        {current.help}
-      </p>
-
-      <div className="mt-5">
-        {current.kind === "tone" ? (
-          <ToneChoice
-            value={(value as BrandTone) || null}
-            onChange={edit}
-          />
-        ) : (
-          <>
-            <label htmlFor={fieldId} className="block text-sm font-medium">
-              Your answer
-              {current.optional && (
-                <span className="ml-2 font-normal text-muted-foreground">optional</span>
-              )}
-            </label>
-            <textarea
-              id={fieldId}
-              ref={field}
-              value={value}
-              rows={4}
-              onChange={(event) => edit(event.target.value)}
-              placeholder={current.placeholder}
-              className="mt-2 w-full resize-y rounded-md border border-input bg-card px-3 py-2.5 text-sm leading-relaxed text-foreground outline-none transition-colors duration-200 placeholder:text-muted-foreground/60 focus:border-ring focus:ring-2 focus:ring-ring/25"
-            />
-          </>
-        )}
-      </div>
-
-      {/* Errors sit with the control they belong to, not at the top of a page
-          the person has already scrolled past. */}
-      {error && (
-        <p className="mt-3 rounded-md bg-destructive-soft px-3 py-2 text-sm text-destructive-soft-foreground">
-          {error}
+    <div className={GRID}>
+      {/* The questions, as the way in to each. */}
+      <nav aria-label="Five questions" className="panel p-4">
+        <h2 className="px-1 text-[0.9375rem] font-semibold">Five questions</h2>
+        <p className="mt-1 px-1 text-[0.8125rem] leading-relaxed text-muted-foreground">
+          Every message Sendox writes is steered by these. A few honest sentences each.
         </p>
-      )}
+        <ol className="mt-3 flex flex-col gap-1">
+          {STEPS.map((item, index) => {
+            const done = isAnswered(profile, item.key);
+            const active = index === step;
+            return (
+              <li key={item.key}>
+                <button
+                  type="button"
+                  onClick={() => void goTo(index)}
+                  aria-current={active ? "step" : undefined}
+                  disabled={save === "saving"}
+                  className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 text-left text-sm transition-colors duration-200 disabled:cursor-wait ${
+                    active
+                      ? "bg-primary-soft font-semibold text-foreground"
+                      : "font-medium text-subtle-foreground hover:bg-surface-sunken hover:text-foreground"
+                  }`}
+                >
+                  <span
+                    aria-hidden
+                    className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                      done
+                        ? "bg-brand-deep text-primary ring-2 ring-primary/50"
+                        : active
+                          ? "bg-brand-deep text-brand-deep-foreground"
+                          : "bg-surface-sunken text-subtle-foreground"
+                    }`}
+                  >
+                    {done ? <Check className="size-3.5" strokeWidth={3} /> : index + 1}
+                  </span>
+                  <span className="min-w-0">
+                    {item.question}
+                    {done && <span className="sr-only"> (answered)</span>}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      </nav>
 
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={() => void goBack()}
-          disabled={step === 0}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-2 text-sm text-muted-foreground transition-colors duration-200 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <ChevronLeft className="size-4" aria-hidden />
-          Back
-        </button>
-
-        <div className="flex items-center gap-3">
-          {save === "saving" && (
-            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin" aria-hidden />
-              Saving
-            </span>
-          )}
-          {save === "saved" && (
-            <span className="flex items-center gap-1.5 text-xs text-positive">
-              <Check className="size-3.5" aria-hidden />
-              Saved
-            </span>
-          )}
-          <Button onClick={() => void goNext()} disabled={!canAdvance || save === "saving"}>
-            {step === STEPS.length - 1 ? "Finish" : "Next"}
-          </Button>
+      {/* The one being asked. */}
+      <section className="panel min-w-0 p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs font-semibold tracking-[0.08em] text-primary-soft-foreground uppercase">
+            Question {step + 1} of {STEPS.length}
+          </p>
+          <div className="flex gap-1" aria-hidden>
+            {STEPS.map((item, index) => (
+              <span
+                key={item.key}
+                className={`h-1 w-7 rounded-full transition-colors duration-200 ${
+                  index <= step ? "bg-primary" : "bg-surface-sunken"
+                }`}
+              />
+            ))}
+          </div>
         </div>
+
+        <h2 className="mt-4 text-[1.375rem] leading-tight font-semibold tracking-[-0.01em]">
+          {current.question}
+        </h2>
+        {/* Helper text above the control, not inside it: a placeholder that
+            explains the question disappears the moment someone starts typing. */}
+        <p className="mt-2.5 max-w-prose text-[0.8125rem] leading-relaxed text-muted-foreground">
+          {current.help}
+          {current.optional && " Optional."}
+        </p>
+
+        <div className="mt-4">
+          {current.kind === "tone" ? (
+            <ToneChoice value={(value as BrandTone) || null} onChange={edit} />
+          ) : (
+            <>
+              <label htmlFor={fieldId} className="sr-only">
+                {current.question}
+              </label>
+              <textarea
+                id={fieldId}
+                value={value}
+                rows={5}
+                onChange={(event) => edit(event.target.value)}
+                placeholder={current.placeholder}
+                className="block w-full resize-y rounded-xl border border-input bg-card px-3.5 py-3 text-sm leading-relaxed text-foreground outline-none transition-colors duration-200 placeholder:text-muted-foreground/60 focus:border-ring focus:ring-2 focus:ring-ring/25"
+              />
+            </>
+          )}
+        </div>
+
+        {/* Errors sit with the control they belong to, not at the top of a page
+            the person has already scrolled past. */}
+        {error && (
+          <p className="mt-3 rounded-xl bg-destructive-soft px-3.5 py-2.5 text-sm text-destructive-soft-foreground">
+            {error}
+          </p>
+        )}
+
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <Button
+            variant="quiet"
+            onClick={() => void goTo(step - 1)}
+            disabled={step === 0 || save === "saving"}
+          >
+            Back
+          </Button>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {save === "saving" && (
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                Saving
+              </span>
+            )}
+            {save === "saved" && (
+              <span className="flex items-center gap-1.5 text-xs font-medium text-primary-soft-foreground">
+                <Check className="size-3.5" aria-hidden />
+                Saved
+              </span>
+            )}
+            <Button onClick={() => void goNext()} disabled={!canAdvance || save === "saving"}>
+              {!last && <ArrowRight className="mr-2 size-4" aria-hidden />}
+              {last ? "Save" : "Save & next"}
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      <div className="min-w-0 lg:col-span-2 xl:col-span-1">
+        <AnalysisTakeaways topic={current.key} />
       </div>
     </div>
   );
 }
 
-/** Where you are, without a progress bar that implies more precision than exists. */
-function Progress({ step, answered }: { step: number; answered: number }) {
-  return (
-    <div className="flex items-center gap-3">
-      <div className="flex gap-1.5" aria-hidden>
-        {STEPS.map((item, index) => (
-          <span
-            key={item.key}
-            className={`h-1 w-8 rounded-full transition-colors duration-200 ${
-              index === step
-                ? "bg-primary"
-                : index < step
-                  ? "bg-primary/40"
-                  : "bg-muted"
-            }`}
-          />
-        ))}
-      </div>
-      <p className="text-xs font-medium text-teal">
-        Question {step + 1} of {STEPS.length}
-        {answered > 0 && ` · ${answered} answered`}
-      </p>
-    </div>
-  );
-}
+/** List, question, what was learned: side by side where there is room for all
+ *  three, list beside question where there is room for two, stacked on a phone. */
+const GRID =
+  "grid items-start gap-4 lg:grid-cols-[17.5rem_minmax(0,1fr)] xl:grid-cols-[17.5rem_minmax(0,1fr)_18.75rem]";
 
 /** Tone, shown by example rather than by adjective.
  *
@@ -332,7 +390,7 @@ function ToneChoice({
   return (
     <fieldset>
       <legend className="text-sm font-medium">Pick the one that sounds most like you</legend>
-      <div className="mt-3 grid gap-2">
+      <div role="radiogroup" className="mt-3 grid gap-2">
         {TONES.map((tone) => {
           const selected = value === tone.value;
           return (
@@ -342,10 +400,10 @@ function ToneChoice({
               role="radio"
               aria-checked={selected}
               onClick={() => onChange(tone.value)}
-              className={`flex cursor-pointer items-start gap-3 rounded-md border px-4 py-3 text-left transition-colors duration-200 active:scale-[0.995] ${
+              className={`flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3 text-left transition-colors duration-200 ${
                 selected
                   ? "border-primary bg-primary-soft text-primary-soft-foreground"
-                  : "border-border bg-card hover:border-muted-foreground/40"
+                  : "border-border bg-card hover:border-border-strong"
               }`}
             >
               <span
@@ -357,8 +415,8 @@ function ToneChoice({
                 {selected && <Check className="size-2.5 text-primary-foreground" />}
               </span>
               <span className="min-w-0">
-                <span className="block text-sm font-medium">{tone.label}</span>
-                <span className="mt-0.5 block text-sm text-muted-foreground">
+                <span className="block text-sm font-semibold">{tone.label}</span>
+                <span className="mt-0.5 block text-[0.8125rem] text-muted-foreground">
                   &ldquo;{tone.example}&rdquo;
                 </span>
               </span>
@@ -368,56 +426,4 @@ function ToneChoice({
       </div>
     </fieldset>
   );
-}
-
-function Summary({ profile, onEdit }: { profile: BrandProfile; onEdit: () => void }) {
-  const rows = STEPS.map((item) => ({
-    question: item.question,
-    answer: (profile[item.key as keyof BrandProfile] as string | null) ?? null,
-    optional: item.optional ?? false,
-  }));
-
-  return (
-    <div className="panel">
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-border bg-teal-soft px-6 py-4">
-        <div className="flex items-center gap-2.5">
-          {/* Aqua at full strength with the ink on it — the one place on this
-              screen where something is unambiguously finished. */}
-          <span className="flex size-7 items-center justify-center rounded-full bg-accent">
-            <Check className="size-4 text-foreground" aria-hidden strokeWidth={2.5} />
-          </span>
-          <div>
-            <h3 className="text-sm font-semibold tracking-tight">Brand profile complete</h3>
-            <p className="text-xs font-medium text-teal">
-              Every campaign Sendox writes is steered by these answers.
-            </p>
-          </div>
-        </div>
-        <Button variant="quiet" onClick={onEdit}>
-          Edit answers
-        </Button>
-      </header>
-      <dl className="divide-y divide-border/60">
-        {rows.map((row) => (
-          <div key={row.question} className="px-6 py-4">
-            <dt className="flex items-center gap-2 text-xs font-semibold text-teal">
-              <span aria-hidden className="inline-block size-1.5 rounded-full bg-accent" />
-              {row.question}
-            </dt>
-            <dd className="mt-1 text-sm leading-relaxed">
-              {row.answer ?? (
-                <span className="text-muted-foreground/70">
-                  {row.optional ? "Nothing specified" : "Not answered"}
-                </span>
-              )}
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </div>
-  );
-}
-
-export function WizardNextIcon() {
-  return <ChevronRight className="size-4" aria-hidden />;
 }

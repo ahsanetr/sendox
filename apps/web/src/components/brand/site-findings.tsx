@@ -73,7 +73,7 @@ export function SiteFindings() {
 
   if (error) {
     return (
-      <p className="panel px-5 py-4 text-sm text-destructive" role="alert">
+      <p className="rounded-xl bg-destructive-soft px-4 py-3 text-sm text-destructive-soft-foreground" role="alert">
         Could not load what was found on your site. {error}
       </p>
     );
@@ -117,7 +117,7 @@ export function SiteFindings() {
             const page = pages[role];
             return (
               <li key={role} className="flex items-start gap-2.5 text-sm">
-                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-positive" aria-hidden />
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
                 <span className="min-w-0">
                   <span className="font-medium">{PAGE_LABEL[role] ?? role}</span>
                   <span className="sr-only"> — found</span>
@@ -150,7 +150,7 @@ export function SiteFindings() {
           ))}
         </ul>
         {missing.length > 0 && (
-          <p className="mt-4 rounded-lg bg-surface-sunken px-3 py-2.5 text-xs leading-relaxed text-subtle-foreground">
+          <p className="mt-4 rounded-xl bg-surface-sunken px-3.5 py-3 text-xs leading-relaxed text-subtle-foreground">
             If your shop has one of these, link to it from your menu or footer and have Sendox read
             the storefront again. Sendox follows the links on your home page.
           </p>
@@ -166,7 +166,7 @@ export function SiteFindings() {
         >
           <ul className="flex flex-col gap-1.5">
             {announcements.map((line) => (
-              <li key={line} className="rounded-md bg-surface-sunken px-3 py-2 text-sm">
+              <li key={line} className="rounded-xl bg-surface-sunken px-3.5 py-2.5 text-sm font-medium">
                 {line}
               </li>
             ))}
@@ -189,7 +189,7 @@ export function SiteFindings() {
               {promotions.map((line) => (
                 <li
                   key={line}
-                  className="rounded-md bg-attention-soft px-3 py-2 text-sm text-attention-soft-foreground"
+                  className="rounded-xl bg-attention-soft px-3.5 py-2.5 text-sm text-attention-soft-foreground"
                 >
                   {line}
                 </li>
@@ -213,7 +213,7 @@ export function SiteFindings() {
             {navigation.map((label) => (
               <li
                 key={label}
-                className="rounded-md border border-border px-2 py-1 text-xs font-medium"
+                className="rounded-full bg-surface-sunken px-2.5 py-1 text-xs font-medium"
               >
                 {label}
               </li>

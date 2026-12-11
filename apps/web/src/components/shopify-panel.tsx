@@ -1,6 +1,6 @@
 "use client";
 
-import { FolderOpen } from "lucide-react";
+import { FolderOpen, X } from "lucide-react";
 
 import { useCallback, useEffect, useState } from "react";
 
@@ -20,7 +20,15 @@ const RANK = { viewer: 0, editor: 1, admin: 2, owner: 3 } as const;
 
 
 
-export function ShopifyPanel() {
+export function ShopifyPanel({
+  onClose,
+  onChange,
+}: {
+  /** Given when the panel is opened from somewhere and can be put away. */
+  onClose?: () => void;
+  /** Told when a store is connected, removed or imported from. */
+  onChange?: () => void;
+} = {}) {
   const { activeWorkspace, role } = useSession();
   const developer = useDeveloperView();
   const [status, setStatus] = useState<ShopifyStatus | null>(null);
@@ -37,10 +45,11 @@ export function ShopifyPanel() {
       setStatus(await getShopifyStatus(id));
       setData(await getImportedData(id));
       setError(null);
+      onChange?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
-  }, []);
+  }, [onChange]);
 
   // Shopify sends the merchant back to this page with the outcome in the query
   // string, because the callback itself has no UI to show them.
@@ -83,16 +92,35 @@ export function ShopifyPanel() {
     // of the page; on this one everything else in the column is a white card,
     // and a section that is not reads as something that failed to render.
     <div className="panel p-5">
-      {error && <p className="mb-3 rounded-lg bg-destructive-soft px-3.5 py-2.5 text-sm text-destructive-soft-foreground">{error}</p>}
+      <div className="mb-4 flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className="text-[0.9375rem] font-semibold">Your Shopify store</h2>
+          <p className="mt-1 text-[0.8125rem] leading-relaxed text-muted-foreground">
+            Sendox reads your catalogue, customers and order history. It never writes to
+            your store.
+          </p>
+        </div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors duration-200 hover:bg-surface-sunken hover:text-foreground"
+          >
+            <X className="size-4" aria-hidden />
+          </button>
+        )}
+      </div>
+      {error && <p className="mb-3 rounded-xl bg-destructive-soft px-3.5 py-2.5 text-sm text-destructive-soft-foreground">{error}</p>}
       {outcome && (
         <div className="mb-3">
-          <p className="rounded-lg bg-primary-soft px-3.5 py-2.5 text-sm text-primary-soft-foreground">{outcome}</p>
+          <p className="rounded-xl bg-primary-soft px-3.5 py-2.5 text-sm text-primary-soft-foreground">{outcome}</p>
         </div>
       )}
 
       {status && !status.ready && (
         <div className="mb-3">
-          <p className="rounded-lg bg-destructive-soft px-3.5 py-2.5 text-sm text-destructive-soft-foreground">
+          <p className="rounded-xl bg-destructive-soft px-3.5 py-2.5 text-sm text-destructive-soft-foreground">
             {developer
               ? status.hint
               : "Connecting a Shopify store is not set up on this server yet."}
@@ -122,15 +150,15 @@ export function ShopifyPanel() {
           {stores.map((store) => (
             <li key={store.id} className="flex flex-wrap items-center gap-2 py-2">
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">
+                <span className="block truncate text-sm font-semibold">
                   {store.shop_name ?? store.shop_domain}
                 </span>
-                <span className="block truncate font-mono text-xs text-muted-foreground">
+                <span className="block truncate text-xs text-muted-foreground">
                   {store.shop_domain}
                   {store.currency ? ` · ${store.currency}` : ""}
                 </span>
               </span>
-              <Pill tone={store.connected ? "positive" : "neutral"}>{store.connected ? "Connected" : "Disconnected"}</Pill>
+              <Pill tone="neutral">{store.connected ? "connected" : "disconnected"}</Pill>
               {store.connected && (
                 <Button onClick={() =>
                     void (async () => {
@@ -154,7 +182,7 @@ export function ShopifyPanel() {
                 </Button>
               )}
               {mayConnect && store.connected && (
-                <Button onClick={() =>
+                <Button variant="quiet" onClick={() =>
                     void (async () => {
                       setBusy(store.id);
                       try {
@@ -194,11 +222,11 @@ export function ShopifyPanel() {
             id="shopify-shop"
             value={shop}
             onChange={(event) => setShop(event.target.value)}
-            className="h-10 min-w-48 flex-1 rounded-lg border border-input bg-card px-3 text-sm outline-none transition placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/25"
+            className="h-10 min-w-0 flex-[1_1_12rem] rounded-full border border-input bg-card px-4 text-sm outline-none transition placeholder:text-muted-foreground/70 focus:border-ring focus:ring-2 focus:ring-ring/25"
             placeholder="your-store.myshopify.com"
             disabled={!mayConnect || !status?.ready}
           />
-          <Button onClick={() => void connect()} disabled={busy !== null || !mayConnect || !status?.ready || shop.trim().length < 3}>
+          <Button type="submit" disabled={busy !== null || !mayConnect || !status?.ready || shop.trim().length < 3}>
             {busy === "install" ? "Redirecting…" : "Connect store"}
           </Button>
         </div>
@@ -215,18 +243,16 @@ export function ShopifyPanel() {
 
       {data && data.counts.contacts + data.counts.products > 0 && (
         <div className="mt-5 border-t border-border pt-4">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Imported from Shopify
-          </h3>
-          <dl className="mt-2 grid grid-cols-3 gap-4">
+          <h3 className="text-sm font-semibold">What Sendox has in hand</h3>
+          <dl className="mt-3 grid grid-cols-3 gap-2.5">
             {[
               ["Contacts", data.counts.contacts],
               ["Events", data.counts.events],
               ["Products", data.counts.products],
             ].map(([label, value]) => (
-              <div key={String(label)}>
-                <dd className="font-mono text-xl tabular-nums">{String(value)}</dd>
-                <dt className="text-xs text-muted-foreground">{String(label)}</dt>
+              <div key={String(label)} className="flex flex-col-reverse rounded-xl bg-surface-sunken px-3.5 py-3">
+                <dd className="tabular mt-0.5 text-lg font-semibold">{Number(value).toLocaleString()}</dd>
+                <dt className="text-xs font-medium text-muted-foreground">{String(label)}</dt>
               </div>
             ))}
           </dl>
@@ -241,11 +267,11 @@ export function ShopifyPanel() {
                   <span className="min-w-0 flex-1 truncate">
                     {contact.name ?? contact.email}
                   </span>
-                  <span className="font-mono text-muted-foreground">
+                  <span className="tabular text-muted-foreground">
                     {contact.orders} orders
                   </span>
-                  <span className="font-mono tabular-nums">{contact.spent.toFixed(2)}</span>
-                  <Pill tone={contact.consent === "subscribed" ? "positive" : "neutral"}>{contact.consent}</Pill>
+                  <span className="tabular font-semibold">{contact.spent.toFixed(2)}</span>
+                  <Pill tone="neutral">{contact.consent}</Pill>
                 </li>
               ))}
             </ul>

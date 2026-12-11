@@ -22,7 +22,21 @@ const SAMPLE_USPS = [
   { lead: "Secure checkout", detail: "pay your way", glyph: "" },
 ];
 
-export function KitPreview({ kit }: { kit: BrandKit }) {
+export type PreviewDevice = "desktop" | "phone";
+
+export function KitPreview({
+  kit,
+  device = "desktop",
+  scale = 0.6,
+}: {
+  kit: BrandKit;
+  /** A phone shows the email at a phone's width, with the phone's headline size. */
+  device?: PreviewDevice;
+  /** How far the email is zoomed to fit the room it is shown in. */
+  scale?: number;
+}) {
+  const phone = device === "phone";
+  const side = phone ? 20 : 40;
   const c = kit.colors;
   const t = kit.type;
   const b = kit.button;
@@ -69,13 +83,13 @@ export function KitPreview({ kit }: { kit: BrandKit }) {
     <div
       // The email is 600px wide; the column it is shown in is not. `zoom`
       // scales layout as well as pixels, so the frame's height follows.
-      style={{ zoom: 0.6, background: c.canvas, padding: "24px 0" }}
+      style={{ zoom: scale, background: c.canvas, padding: "24px 0" }}
       aria-label="Sample email using your brand guidelines"
       role="img"
     >
       <div
         style={{
-          width: 600,
+          width: phone ? 375 : 600,
           margin: "0 auto",
           background: c.bg,
           color: c.text,
@@ -101,7 +115,7 @@ export function KitPreview({ kit }: { kit: BrandKit }) {
           </div>
         )}
 
-        <div style={{ padding: "22px 40px" }}>
+        <div style={{ padding: `22px ${side}px` }}>
           {kit.logo_url ? (
             // eslint-disable-next-line @next/next/no-img-element -- a merchant's own URL, on any host
             <img
@@ -118,7 +132,7 @@ export function KitPreview({ kit }: { kit: BrandKit }) {
 
         {/* The hero. A photograph in a real email; the brand colour here,
             which is the surface the headline's colour was chosen against. */}
-        <div style={{ background: c.primary, color: c.on_primary, padding: "64px 40px" }}>
+        <div style={{ background: c.primary, color: c.on_primary, padding: phone ? `48px ${side}px` : `64px ${side}px` }}>
           <div style={{ ...eyebrow, color: c.on_primary_muted, paddingBottom: 14 }}>
             New this week
           </div>
@@ -126,7 +140,7 @@ export function KitPreview({ kit }: { kit: BrandKit }) {
             style={{
               fontFamily: heading,
               fontStyle: italic,
-              fontSize: t.hero_size,
+              fontSize: phone ? t.hero_size_mobile : t.hero_size,
               lineHeight: t.hero_line_height,
               letterSpacing: t.hero_tracking,
               paddingBottom: 16,
@@ -142,7 +156,7 @@ export function KitPreview({ kit }: { kit: BrandKit }) {
           </span>
         </div>
 
-        <div style={{ padding: "44px 40px 12px" }}>
+        <div style={{ padding: `44px ${side}px 12px` }}>
           <div style={{ ...eyebrow, color: c.muted, paddingBottom: 14 }}>Picked for you</div>
           <h4 style={{ ...h2, color: c.text, paddingBottom: 16 }}>A section heading</h4>
           <p
@@ -158,7 +172,7 @@ export function KitPreview({ kit }: { kit: BrandKit }) {
           </p>
         </div>
 
-        <div style={{ display: "flex", gap: 16, padding: "24px 40px 40px" }}>
+        <div style={{ display: "flex", gap: 16, padding: `24px ${side}px 40px` }}>
           {[
             { name: "First product", price: "€48", was: "€60" },
             { name: "Second product", price: "€72", was: "" },
@@ -217,7 +231,7 @@ export function KitPreview({ kit }: { kit: BrandKit }) {
           ))}
         </div>
 
-        <div style={{ background: c.primary, color: c.on_primary, padding: "48px 40px" }}>
+        <div style={{ background: c.primary, color: c.on_primary, padding: `48px ${side}px` }}>
           <div style={{ ...eyebrow, color: c.on_primary_muted, paddingBottom: 10 }}>
             Before you go
           </div>
@@ -242,7 +256,7 @@ export function KitPreview({ kit }: { kit: BrandKit }) {
             background: c.primary,
             color: c.on_primary_muted,
             borderTop: `1px solid ${c.on_primary_faint}`,
-            padding: "28px 40px 32px",
+            padding: `28px ${side}px 32px`,
             fontSize: "0.75rem",
           }}
         >
