@@ -162,6 +162,11 @@ def product_block(context: brand_resolver.Context) -> str:
     ]
     if stated:
         lines += ["", "These are facts too, and may be stated:", *stated]
+    lines += [
+        "",
+        "State no other count of colours, products or styles. The list above is a "
+        "selection from the catalogue, and counting it counts the selection.",
+    ]
 
     if context.collection and context.collection.url:
         lines += [

@@ -14,11 +14,13 @@ and the composition is the design's choice of three. What is fixed is the
 checking. A picture of type cannot be reflowed by the reader's phone, so it
 is measured before it is kept:
 
-- **Contrast.** The hero is photographed a second time with its words
-  hidden, and the contrast of every line against what is actually behind it
-  is computed. Under the bar, the shade is strengthened and it is drawn
-  again; if no shade is enough the words come off the photograph onto a
-  band of the brand's colour.
+- **Contrast.** The hero is photographed with its words hidden, and the
+  contrast of every line against what is actually behind it is computed.
+  The shade behind the words is then the lightest one at which they read,
+  worked out from that photograph, and never a heavy one: where the words
+  would need more than a light shade they are tried at the other end of the
+  picture, and failing that they come off the photograph onto a band of the
+  brand's colour.
 - **A phone.** The picture is shown 375 pixels wide on a phone, five eighths
   of its drawn size. The smallest type in it is checked at that size, and
   the whole hero is drawn larger if it would be too small to read.
@@ -45,7 +47,7 @@ from typing import Any
 import structlog
 
 from sendox_api.config import Settings
-from sendox_api.design import shots
+from sendox_api.design import framing, shots
 from sendox_api.design.kit import BrandKit
 from sendox_api.design.spec import HeroArt
 from sendox_api.services.email_styling import contrast_ratio
@@ -64,14 +66,18 @@ MIN_CONTRAST = 4.5
 # The smallest type a phone may be asked to show, by what the line is.
 MIN_ON_PHONE = {"headline": 22.0, "body": 12.5, "eyebrow": 9.5, "button": 10.5, "badge": 11.0}
 
-# How dark the shade behind the words may be, weakest first. Each is tried
-# until the words read.
-SHADES = (0.38, 0.6, 0.8)
-# The same, at the other end of the photograph: a different part of the
-# picture behind the words, which is often all a busy picture needs. Only at
-# full strength: each try is a browser launch, the worst case is every try,
-# and a build should not wait twenty seconds for a hero.
-FLIPPED = (0.8,)
+# The darkest the shade behind the words may be. A shade is there to make a
+# line readable, not to repaint the photograph: past this the picture is a
+# dark panel with a photograph somewhere under it, which is what two heroes
+# in a row looked like when the shade was chosen from three fixed strengths
+# and the strongest was 0.8. Words that need more than this are better at
+# the other end of the picture, or off it.
+MAX_SHADE = 0.5
+# The shade is the lightest of these at which every line reads.
+SHADE_STEP = 0.05
+# Asked for a little more than the bar, because the shade is worked out from
+# a photograph of the hero and then drawn: the two differ by a rounding.
+MARGIN = 1.04
 # How much what is behind one line of type may vary, as the contrast ratio
 # between its lighter and darker parts. Past this the words sit on stripes,
 # leaves or a duvet's folds: every pixel can clear the contrast bar and the
@@ -145,7 +151,7 @@ def page(
     *,
     photo: str,
     layout: str,
-    shade: float = SHADES[0],
+    shade: float = 0.0,
     scale: float = 1.0,
     flip: bool = False,
 ) -> str:
@@ -176,6 +182,17 @@ def page(
         ink = colors.on_primary if light_ink else colors.text
     elif layout == "framed":
         ground, ink = colors.bg, colors.text
+    elif layout == "split" and photo:
+        # Words beside a photograph sit on the brand's own soft surface, in
+        # the brand's own ink. A black band over a shop whose every page is
+        # pale sand is our colour, not theirs. A brand whose pages are dark
+        # has a dark surface here, because that is what its kit holds.
+        ground = colors.tile
+        ink = colors.text
+        if contrast_ratio(ink, ground) < 4.5:
+            ground = colors.bg
+        if contrast_ratio(ink, ground) < 4.5:
+            ground, ink = colors.primary, colors.on_primary
     else:
         ground, ink = colors.primary, colors.on_primary
 
@@ -187,7 +204,7 @@ def page(
     )
     if not over_photo and own_button_reads:
         button_bg, button_ink = colors.button_bg, colors.button_text
-    radius = kit.button.closing_radius if getattr(section, "pill", False) else kit.button.radius
+    radius = kit.button.radius
     upper = "uppercase" if kit.button.uppercase else "none"
     align = "center"
     if section.block == "hero_text" and getattr(section, "align", "center") == "left":
@@ -267,9 +284,21 @@ def page(
             f'padding:0 8px">{escape(label)}</span></div>'
         )
 
+    # The photograph fills a box that is rarely its own shape, so part of it
+    # is cut away. Which part is decided here rather than left at the
+    # middle: the subject stays, and no head is cut through that could have
+    # been kept whole.
+    box = {
+        "overlay": (WIDTH, round(OVERLAY_HEIGHT * min(scale, 1.1))),
+        "split": (WIDTH, round(SPLIT_PHOTO * min(scale, 1.1))),
+        "framed": (WIDTH - 48, round(360 * min(scale, 1.1))),
+    }.get(layout, (WIDTH, OVERLAY_HEIGHT))
+    seen = getattr(section, "photo_marks", None)
+    marks = framing.marks_from({"focus": seen.focus, "heads": seen.heads}) if seen else None
+    placed = framing.position(marks, seen.ratio if seen else 0.0, *box)
     picture = (
         f'<img data-photo src="{escape(photo)}" alt="" '
-        'style="display:block;width:100%;height:100%;object-fit:cover">'
+        f'style="display:block;width:100%;height:100%;object-fit:cover;{placed}">'
         if photo
         else ""
     )
@@ -283,19 +312,24 @@ def page(
         corner = "bottom:28px" if top else "top:28px"
         fade = round(110 * scale)
         inner = f"{pad}px {pad}px {fade}px" if top else f"{fade}px {pad}px {round(pad * 1.1)}px"
-        # The shade belongs to the words, not to the photograph: it is at
-        # full strength behind every line of them and fades out only in the
-        # empty space past the last, so the first line is as well covered as
-        # the last however long the copy runs. Fading through the words left
-        # the lines nearest the picture sitting on whatever was in it.
+        # The shade belongs to the words, not to the photograph: it is only
+        # behind them, at one strength behind every line, and fades out in
+        # the empty space past the last. Fading through the words left the
+        # lines nearest the picture sitting on whatever was in it. No shade
+        # at all where the photograph is already calm and dark enough.
+        wash = (
+            f"background:linear-gradient({direction},"
+            f"rgba({shade_rgb},{shade}) 0,rgba({shade_rgb},{shade}) calc(100% - {fade}px),"
+            f"rgba({shade_rgb},0) 100%)"
+            if shade > 0
+            else ""
+        )
         body_html = (
             f'<div style="position:relative;height:{round(OVERLAY_HEIGHT * min(scale, 1.1))}px;'
             f'background:{ground}">'
             f'<div style="position:absolute;inset:0">{picture}</div>'
             f'<div style="position:absolute;left:0;right:0;{place};padding:{inner};'
-            f"text-align:{align};background:linear-gradient({direction},"
-            f"rgba({shade_rgb},{shade}) 0,rgba({shade_rgb},{shade}) calc(100% - {fade}px),"
-            f'rgba({shade_rgb},0) 100%)">{words}</div>'
+            f'text-align:{align};{wash}">{words}</div>'
             f"{roundel(f'position:absolute;{corner};right:28px')}</div>"
         )
     elif layout == "split" and photo:
@@ -422,6 +456,73 @@ def busiest(bare: bytes, lines: list[dict[str, Any]]) -> float:
     return round(worst, 2)
 
 
+def _behind(bare: bytes, line: dict[str, Any], size: int) -> list[tuple[float, float, float]]:
+    from PIL import Image
+
+    image = Image.open(io.BytesIO(bare)).convert("RGB")
+    scale = image.size[0] / WIDTH
+    left, top, width, height = (float(v) * scale for v in line["box"])
+    box = image.crop(
+        (
+            max(int(left), 0),
+            max(int(top), 0),
+            min(int(left + width), image.size[0]),
+            min(int(top + height), image.size[1]),
+        )
+    )
+    if not box.size[0] or not box.size[1]:
+        return []
+    box.thumbnail((size, size))
+    return list(box.getdata())
+
+
+def lightest_shade(
+    bare: bytes, lines: list[dict[str, Any]], shade: tuple[int, int, int]
+) -> float | None:
+    """The lightest shade behind the words at which every line reads.
+
+    Worked out from the hero photographed with no shade and no words: each
+    strength is laid over what is behind every line, as a browser would lay
+    it, and the first at which the words clear the contrast bar on something
+    calm is the answer. 0.0 is a photograph that needs nothing. None is one
+    where no shade up to the limit is enough, and the words belong somewhere
+    else.
+    """
+    over = [line for line in lines if line.get("over") == "photo"]
+    behind = [
+        (_luminance(_rgb(str(line.get("color") or "#fff"))), _behind(bare, line, 64))
+        for line in over
+    ]
+    behind = [(ink, pixels) for ink, pixels in behind if pixels]
+    steps = round(MAX_SHADE / SHADE_STEP)
+    for step in range(steps + 1):
+        alpha = round(step * SHADE_STEP, 2)
+        clear = True
+        for ink, pixels in behind:
+            washed = sorted(
+                _luminance(
+                    (
+                        r * (1 - alpha) + shade[0] * alpha,
+                        g * (1 - alpha) + shade[1] * alpha,
+                        b * (1 - alpha) + shade[2] * alpha,
+                    )
+                )
+                for r, g, b in pixels
+            )
+            tenth = max(len(washed) // 10, 1)
+            light, dark = washed[-tenth], washed[tenth - 1]
+            against = light if ink > 0.5 else dark
+            if (
+                _ratio(ink, against) < MIN_CONTRAST * MARGIN
+                or _ratio(light, dark) > MAX_BUSY / MARGIN
+            ):
+                clear = False
+                break
+        if clear:
+            return alpha
+    return None
+
+
 def busy_third(photo: bytes, area: str) -> float:
     """The same measure for a hero that is not drawn: the third of the
     photograph the words are set in, with nothing shading it."""
@@ -525,33 +626,15 @@ def draw(
     if section.block == "hero_overlay":
         photo = str(getattr(section, "photo", "") or section.image_url or "")
     wanted = str(getattr(section, "composition", "overlay")) if photo else "type"
-    # What is tried, in order, until the words both read and sit on something
-    # calm: a stronger shade; the other end of the photograph, which is a
-    # different picture behind them; and last, the words off the photograph
-    # altogether, on a band of the brand's colour.
-    tried: list[tuple[str, float, bool]] = (
-        [("overlay", shade, False) for shade in SHADES]
-        + [("overlay", shade, True) for shade in FLIPPED]
-        + [("split", 0.0, False)]
-        if wanted == "overlay"
-        else [(wanted, 0.0, False)]
-    )
-
-    last: tuple[dict[str, Any], bytes, str, float, float] | None = None
     sizes = list(SCALES)
-    for layout, shade, flip in tried:
+    smallest = 0.0
+
+    def shoot(layout: str, shade: float, flip: bool) -> tuple[dict[str, Any], bytes, bytes]:
+        nonlocal smallest
         # A size that was too small once is too small at every shade.
         for scale in tuple(sizes):
             measured, hero, bare = take(
-                page(
-                    section,
-                    kit,
-                    photo=photo,
-                    layout=layout,
-                    shade=shade or SHADES[0],
-                    scale=scale,
-                    flip=flip,
-                )
+                page(section, kit, photo=photo, layout=layout, shade=shade, scale=scale, flip=flip)
             )
             if photo and measured.get("photo") is False:
                 raise RuntimeError("the hero's photograph did not load")
@@ -560,21 +643,48 @@ def draw(
                 break
             if len(sizes) > 1:
                 sizes.remove(scale)
-        contrast = lowest_contrast(bare, measured.get("type") or [])
-        busy = busiest(bare, measured.get("type") or [])
-        last = (measured, hero, layout, contrast, busy)
-        if contrast >= MIN_CONTRAST and busy <= MAX_BUSY:
-            break
-        log.info(
-            "hero_art.words_not_clear",
-            layout=layout,
-            shade=shade,
-            flipped=flip,
-            contrast=contrast,
-            busy=busy,
-        )
+        return measured, hero, bare
 
-    assert last is not None
+    def measured_as(
+        layout: str, shot: tuple[dict[str, Any], bytes, bytes]
+    ) -> tuple[dict[str, Any], bytes, str, float, float]:
+        measured, hero, bare = shot
+        lines = measured.get("type") or []
+        return measured, hero, layout, lowest_contrast(bare, lines), busiest(bare, lines)
+
+    last: tuple[dict[str, Any], bytes, str, float, float] | None = None
+    if wanted == "overlay":
+        # Where the design put the words, then the other end of the
+        # photograph, which is a different picture behind them. At each, the
+        # hero is photographed bare, the lightest shade that makes the words
+        # read is worked out from that, and it is drawn once with it. Words
+        # that would need a heavy shade at both ends come off the photograph
+        # onto a band of the brand's colour: a dark panel is not a picture.
+        wash = _rgb(kit.colors.primary)
+        for flip in (False, True):
+            shot = shoot("overlay", 0.0, flip)
+            shade = lightest_shade(shot[2], shot[0].get("type") or [], wash)
+            if shade is None:
+                log.info("hero_art.needs_a_heavy_shade", flipped=flip)
+                continue
+            if shade > 0:
+                shot = shoot("overlay", shade, flip)
+            last = measured_as("overlay", shot)
+            if last[3] >= MIN_CONTRAST and last[4] <= MAX_BUSY:
+                break
+            log.info(
+                "hero_art.words_not_clear",
+                shade=shade,
+                flipped=flip,
+                contrast=last[3],
+                busy=last[4],
+            )
+            last = None
+        if last is None:
+            last = measured_as("split", shoot("split", 0.0, False))
+    else:
+        last = measured_as(wanted, shoot(wanted, 0.0, False))
+
     measured, hero, layout, contrast, busy = last
     data, content_type = _for_sending(hero, bool(photo))
     return Drawn(

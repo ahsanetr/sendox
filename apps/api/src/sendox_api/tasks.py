@@ -572,6 +572,41 @@ def read_swatch_colours(self: Any, tenant_id: str) -> dict[str, Any]:
     return asyncio.run(run())
 
 
+@celery_app.task(name="sendox.read_brand_look", bind=True, max_retries=1)
+def read_brand_look(self: Any, tenant_id: str) -> dict[str, Any]:
+    """Read the shop's own button, rating and colourways off its site.
+
+    In a worker because it asks the shop for a handful of pages, a second
+    apart. See `brand_look`.
+    """
+    import asyncio
+    import uuid as _uuid
+
+    from sendox_api.db import tenant_session
+    from sendox_api.services import audit, brand_look
+
+    settings = get_settings()
+    tenant = _uuid.UUID(tenant_id)
+
+    async def run() -> dict[str, Any]:
+        with tenant_session(settings, tenant) as session:
+            look = await brand_look.read(session, tenant)
+            audit.record(
+                session,
+                action="brand.look_read",
+                tenant_id=tenant,
+                meta={
+                    "button": look.get("button", {}),
+                    "rating": look.get("rating"),
+                    "colours": look.get("colours"),
+                    "note": look.get("note", ""),
+                },
+            )
+            return {"status": "ok", **{k: v for k, v in look.items() if k != "button"}}
+
+    return asyncio.run(run())
+
+
 @celery_app.task(name="sendox.index_brand_knowledge", bind=True, max_retries=2)
 def index_brand_knowledge(self: Any, tenant_id: str, store_id: str) -> dict[str, Any]:
     """Crawl a storefront and index what it says into the workspace's knowledge base.
@@ -1003,6 +1038,9 @@ def run_sandbox_pipeline(self: Any, tenant_id: str) -> dict[str, Any]:
             # Read off the same page, so it costs no extra request.
             brand_profile.record_locale(session, tenant, identity.locale)
             await _after_crawl(settings, session, tenant, profile)
+            from sendox_api.services import brand_look
+
+            await brand_look.read(session, tenant)
             derive.load(session, tenant, refresh=True)
         done.append("pages")
 

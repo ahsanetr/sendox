@@ -218,7 +218,11 @@ def record_site_facts(session: Session, tenant_id: uuid.UUID, report: CrawlRepor
     for target in report.read:
         roles[target.role] = roles.get(target.role, 0) + 1
 
+    # The shop's button, rating and colours are read by their own pass
+    # (`brand_look`) and outlive a crawl of the pages.
+    kept = {key: value for key, value in (profile.site_facts or {}).items() if key == "look"}
     profile.site_facts = {
+        **kept,
         **(report.facts.as_dict() if report.facts else {}),
         "pages": pages,
         "read": roles,

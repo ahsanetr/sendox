@@ -148,6 +148,15 @@ def _quality(asset: BrandAsset) -> tuple[float, list[str]]:
     elif described:
         score += 0.75
         reasons.append("described")
+    if shot == "scene" and assets.shows_use(asset):
+        # A launch or a product email is about the thing: a scene with it
+        # being used says more than a room it might be somewhere in.
+        score += 0.75
+        reasons.append("the product in use")
+    if assets.is_casual(asset):
+        # A phone snapshot beside a studio photograph makes both look wrong.
+        score -= 2.0
+        reasons.append("a casual snapshot")
     if shot == "graphic":
         # It has lettering of its own. Usable alone, never under type.
         score -= 1.0

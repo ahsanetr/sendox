@@ -270,6 +270,11 @@ def assign_families(products: Sequence[Product], language: str | None = None) ->
     the same thing to every reader, and a null says it without inventing a
     key that looks like a group.
     """
+    # Worked out afresh each time. A grouping that held for last month's
+    # catalogue and not for this one would otherwise stay on its rows.
+    for row in products:
+        row.family_key = None
+
     stems: dict[str, list[tuple[Product, str]]] = {}
     for row in products:
         split = _stem(row.title or "")
@@ -299,9 +304,87 @@ def assign_families(products: Sequence[Product], language: str | None = None) ->
             row.family_variant = (colour or tail)[:200]
             assigned += 1
 
+    assigned += _families_by_what_is_between(
+        [row for row in products if not row.family_key], language
+    )
+
     for row in products:
         if not row.family_key:
             row.family_variant = None
+    return assigned
+
+
+def _families_by_what_is_between(products: Sequence[Product], language: str | None) -> int:
+    """Colourways named in the middle of a title: `Putetrekk Morell - Dobbel`.
+
+    Some shops put the colour before the separator and the size after it, so
+    every row ends the same way and no two share a stem. Here the rows that
+    end alike are grouped by how they begin, and what is left between the two
+    is what distinguishes them.
+
+    Rows that end alike can still be several products — `Putetrekk …`,
+    `Hotellputetrekk …`, `Tencel Blend Putetrekk …` — so a row is grouped by
+    the longest opening it shares with others, unless that would split a far
+    larger group: `Putetrekk dyp grå` and `Putetrekk dyp blå` are two of the
+    seventeen, not a family of two called "Putetrekk dyp".
+    """
+    ends: dict[tuple[str, str], list[tuple[Product, list[str], str]]] = {}
+    for row in products:
+        title = row.title or ""
+        parts = _SEPARATORS.split(title)
+        # One separator exactly. `Laken - Sanddyne - lys brun` already says
+        # its colour after a dash, and what is between its ends is not one.
+        if len(parts) != 2:
+            continue
+        tail = parts[-1].strip()
+        head = title[: title.rindex(tail)].rstrip(" -\u2013\u2014/|,").strip()
+        words = head.split()
+        if not tail or len(words) < 2:
+            continue
+        kind = (row.product_type or "").strip().lower()
+        ends.setdefault((tail.lower(), kind), []).append((row, words, tail))
+
+    assigned = 0
+    for rows in ends.values():
+        if len(rows) < MIN_FAMILY:
+            continue
+        counts: dict[tuple[str, ...], int] = {}
+        for _, words, _ in rows:
+            for size in range(1, len(words)):
+                opening = tuple(word.lower() for word in words[:size])
+                counts[opening] = counts.get(opening, 0) + 1
+
+        groups: dict[tuple[str, ...], list[tuple[Product, list[str], str]]] = {}
+        for row, words, tail in rows:
+            shared = [
+                tuple(word.lower() for word in words[:size])
+                for size in range(1, len(words))
+                if counts[tuple(word.lower() for word in words[:size])] >= MIN_FAMILY
+            ]
+            if not shared:
+                continue
+            widest = counts[shared[0]]
+            opening = next(one for one in reversed(shared) if counts[one] * 2 >= widest)
+            groups.setdefault(opening, []).append((row, words, tail))
+
+        for opening, members in groups.items():
+            between = [" ".join(words[len(opening) :]) for _, words, _ in members]
+            if len({name.lower() for name in between}) < MIN_FAMILY:
+                continue
+            if any(len(name.split()) > MAX_VARIANT_WORDS for name in between):
+                continue
+            # A number in the middle is a size: `Laken 90 - hvit` and
+            # `Laken 140 - hvit` are two widths of one colour.
+            if any(char.isdigit() for name in between for char in name):
+                continue
+            _, words, tail = members[0]
+            key = f"{' '.join(words[: len(opening)])} - {tail}"
+            for (row, _, _), name in zip(members, between, strict=True):
+                row.family_key = key[:500]
+                variants = [Variant(**_as_variant(v)) for v in (row.variants or [])]
+                _, colour = colour_of(variants, row.options or {}, language)
+                row.family_variant = (colour or name)[:200]
+                assigned += 1
     return assigned
 
 

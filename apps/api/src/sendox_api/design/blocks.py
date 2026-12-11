@@ -43,6 +43,7 @@ from sendox_api.design.spec import (
     ProductFeature,
     ProductGrid2,
     ProductGrid3,
+    RatingRow,
     Section,
     SectionIntro,
     SwatchStrip,
@@ -130,7 +131,9 @@ def _button(
     is fitted to it and held on one line.
     """
     style = kit.button
-    radius = style.closing_radius if pill else style.radius
+    # One shape for every button in the email: the brand's own. `pill` is the
+    # closing call to action, which is the same button with more room in it.
+    radius = style.radius
     padding = style.closing_inner_padding if pill else style.inner_padding
     size, tracking = style.font_size, style.letter_spacing
     transform = "uppercase" if style.uppercase else "none"
@@ -508,40 +511,68 @@ def _price(kit: BrandKit, product: Resolved) -> str:
     return esc(product.price)
 
 
-def _swatches(kit: BrandKit, product: Resolved) -> str:
+# The most colour dots under one product. Past this a row of dots is a
+# pattern, not a choice, and the rest are counted instead.
+MAX_DOTS = 6
+
+
+# A section that is about the colours shows more of them than a card does.
+STRIP_DOTS = 18
+
+
+def _swatches(
+    kit: BrandKit, product: Resolved, *, small: bool = False, most: int = MAX_DOTS
+) -> str:
     """Linked colour dots, or the colours' names where a dot would be a guess.
 
     A colour is read off the photograph of that colourway, and some
     photographs do not answer: a shot of a made bed came back brown for a
-    colour the shop calls "Sky". Naming the colours instead is the honest
-    version of the same sentence, and it is still information a customer
-    wants — which is better than the empty strip this rendered before, and
-    far better than a dot in a colour the product is not.
+    colour the shop calls "Sky". So a dot is drawn only for a colour somebody
+    is sure of, at most `MAX_DOTS` of them, and every other colourway is
+    counted after them as "+N" — which is honest about how many there are
+    without claiming to know what they look like. With no dot to draw the
+    colours are named instead, which is still what a customer wants to know.
     """
+    names = [name for name in getattr(product, "colour_names", []) if name]
+    total = max(len(names), len(product.swatches))
+    size = "11px" if small else kit.type.meta_size
     if not product.swatches:
-        names = [name for name in getattr(product, "colour_names", []) if name]
-        if not names:
+        if len(names) < 2:
             return ""
+        shown = " · ".join(names[: 3 if small else most])
+        left = len(names) - (3 if small else most)
+        more = f" +{left}" if left > 0 else ""
         return (
-            f'<mj-text align="center" font-size="{kit.type.meta_size}"'
+            f'<mj-text align="center" font-size="{size}"'
             f' color="{kit.colors.muted}" padding="0 0 10px">'
-            f"{esc(' · '.join(names[:8]))}</mj-text>"
+            f"{esc(shown + more)}</mj-text>"
         )
     # A white dot on a white card is an invisible dot.
     pale = {"#ffffff", "#fff", "#f4f2ee", "#fafafa"}
+    across = 9 if small else 11
 
     def dot(hex_value: str, url: str) -> str:
         border = (
             f"border:1px solid {kit.colors.swatch_border};" if hex_value.lower() in pale else ""
         )
         return (
-            f'<a href="{esc(url)}" style="display:inline-block;width:10px;'
-            f"height:10px;border-radius:50%;background:{esc(hex_value)};"
+            f'<a href="{esc(url)}" style="display:inline-block;width:{across}px;'
+            f"height:{across}px;border-radius:50%;background:{esc(hex_value)};"
             f'margin:0 2px;{border}"></a>'
         )
 
-    dots = "".join(dot(hex_value, url) for hex_value, url in product.swatches)
-    return f'<mj-text align="center" css-class="swatches" padding="0 0 10px">{dots}</mj-text>'
+    dots = "".join(dot(hex_value, url) for hex_value, url in product.swatches[:most])
+    left = total - min(len(product.swatches), most)
+    more = (
+        f'<span style="font-size:11px;color:{kit.colors.muted};padding-left:4px;'
+        f'vertical-align:1px">+{left}</span>'
+        if left > 0
+        else ""
+    )
+    return (
+        f'<mj-text align="center" css-class="swatches" padding="0 0 {6 if small else 10}px">'
+        f"{dots}{more}</mj-text>"
+    )
 
 
 def _badge_pill(kit: BrandKit, text: str, align: str = "left", padding: str = "0 0 6px") -> str:
@@ -658,7 +689,7 @@ def dark_banner_cta(section: DarkBannerCta, kit: BrandKit, _: list[Resolved]) ->
     if section.button:
         # White on the dark band, for the same reason as the hero.
         style = kit.button
-        radius = style.closing_radius if section.pill else style.radius
+        radius = style.radius
         parts.append(
             f'<mj-button href="{esc(section.button.url)}" css-class="mob-btn"'
             f' background-color="{kit.colors.on_primary}" color="{_on(kit, kit.colors.on_primary)}"'
@@ -1229,7 +1260,7 @@ def swatch_strip(section: SwatchStrip, kit: BrandKit, products: list[Resolved]) 
     # or colours nobody could read off a photograph or name — what is left is
     # a heading promising a range over an empty band, which the design critic
     # read, correctly, as content that failed to load.
-    colours = _swatches(kit, products[0])
+    colours = _swatches(kit, products[0], most=STRIP_DOTS)
     if not colours:
         return ""
     return f"""<mj-section background-color="{kit.colors.tile}" padding="34px 40px"
@@ -1320,18 +1351,25 @@ def grouped_product_grid(
             f'text-decoration:underline">{esc(label)}</a></mj-text>'
         )
 
-    def card(product: Resolved) -> str:
+    def card(product: Resolved, width: str = "50%") -> str:
         return (
-            f'<mj-column width="50%" padding="0 6px 18px" vertical-align="top">'
+            f'<mj-column width="{width}" padding="0 6px 18px" vertical-align="top">'
             f"{_tile_image(kit, product, '0', section.badge)}"
             f'<mj-text align="center" font-size="13px" line-height="1.3"'
             f' color="{kit.colors.text}" padding="8px 2px 3px">'
             f'<a href="{esc(product.url)}" style="color:{kit.colors.text};'
             f'text-decoration:none">{esc(product.title)}</a></mj-text>'
+            f"{_swatches(kit, product, small=True)}"
             f'<mj-text align="center" font-size="13px" padding="0 0 6px">'
             f"{_price(kit, product)}</mj-text>"
             f"{action(product)}</mj-column>"
         )
+
+    # One card size for the whole grid. Three across only when every group
+    # divides into threes; a row of three small cards over rows of two large
+    # ones is two grids that happen to touch.
+    sizes = [len(group.products) for group in section.groups if group.products]
+    threes = bool(sizes) and all(size % 3 == 0 for size in sizes) and len(products) == sum(sizes)
 
     for group in section.groups:
         taken = products[cursor : cursor + len(group.products)]
@@ -1347,6 +1385,16 @@ def grouped_product_grid(
                 f"{_heading(kit, group.heading, kit.colors.text, '0 0 4px')}"
                 f"</mj-column></mj-section>"
             )
+        if threes:
+            # Rows of three, on a phone as well: two and one left over reads
+            # as a card that went missing.
+            for start in range(0, len(taken), 3):
+                cells = "".join(card(product, "33.33%") for product in taken[start : start + 3])
+                out.append(
+                    f'<mj-section background-color="{kit.colors.bg}" padding="0 24px"'
+                    f' css-class="mob-grid"><mj-group>{cells}</mj-group></mj-section>'
+                )
+            continue
         for start in range(0, len(taken), 2):
             pair = taken[start : start + 2]
             cells = "".join(card(product) for product in pair)
@@ -1433,13 +1481,77 @@ def icon_usp_row(section: IconUspRow, kit: BrandKit, _: list[Resolved]) -> str:
 </mj-section>"""
 
 
-def fine_print(section: FinePrint, kit: BrandKit, _: list[Resolved]) -> str:
-    """Conditions, directly under the thing they condition.
+def _figure(value: float, language: str) -> str:
+    """A score as the shop's own language writes a decimal. Never rounded."""
+    text = f"{value:g}"
+    return text if language.lower().startswith("en") else text.replace(".", ",")
 
-    An offer whose terms are at the very bottom produces support email
-    instead of orders.
+
+def _counted(count: int, language: str) -> str:
+    grouped = f"{count:,}"
+    return grouped if language.lower().startswith("en") else grouped.replace(",", "\xa0")
+
+
+def rating_row(section: RatingRow, kit: BrandKit, _: list[Resolved]) -> str:
+    """The shop's published rating, as proof. Nothing where it publishes none.
+
+    Both figures are the kit's, read off the shop's own pages; the section
+    carries only the words round them. A rating that belongs to one product
+    says which.
     """
-    return f"""<mj-section background-color="{kit.colors.bg}" padding="0 44px 24px"
+    rating = kit.rating
+    if rating is None or rating.count <= 0:
+        return ""
+    on = on_surface(kit, section.surface)
+    ground = on.colors.bg
+    link = esc(rating.source or kit.site_url)
+    score = (
+        '<span style="font-size:15px;vertical-align:6px;padding-right:6px">&#9733;</span>'
+        f"{_figure(rating.value, kit.language)}"
+        f'<span style="font-size:15px;color:{on.colors.muted}"> / {rating.best:g}</span>'
+    )
+    caption = " ".join(
+        [_counted(rating.count, kit.language), section.word_for_reviews.strip()]
+    ).strip()
+    note = (
+        f'<mj-text align="center" font-size="{kit.type.body_size}" color="{on.colors.body}"'
+        f' padding="12px 20px 0">{esc(section.note)}</mj-text>'
+        if section.note.strip()
+        else ""
+    )
+    subject = (
+        f'<mj-text align="center" font-size="12px" color="{on.colors.muted}" padding="4px 0 0">'
+        f"{esc(rating.subject)}</mj-text>"
+        if rating.subject
+        else ""
+    )
+    heading = (
+        _eyebrow(on, section.eyebrow, on.colors.muted, "0 0 10px")
+        if section.eyebrow.strip()
+        else ""
+    )
+    return f"""<mj-section background-color="{ground}" padding="30px 30px" css-class="mob-pad">
+  <mj-column>
+    {heading}
+    <mj-text align="center" font-size="34px" line-height="1.1" color="{on.colors.text}"
+             padding="0 0 6px"><a href="{link}"
+             style="color:{on.colors.text};text-decoration:none">{score}</a></mj-text>
+    <mj-text align="center" font-size="{kit.type.meta_size}" color="{on.colors.body}"
+             padding="0">{esc(caption)}</mj-text>
+    {subject}
+    {note}
+  </mj-column>
+</mj-section>"""
+
+
+def fine_print(section: FinePrint, kit: BrandKit, _: list[Resolved]) -> str:
+    """Conditions, small, at the end of the email.
+
+    Under the last call to action and above the footer, which is where a
+    reader looks for them and where they do not sit between the offer and
+    the products it is for.
+    """
+    return f"""<mj-section background-color="{kit.colors.bg}" padding="22px 44px 26px"
              css-class="mob-pad">
   <mj-column>
     <mj-text align="center" font-size="11px" line-height="1.5"
@@ -1467,6 +1579,7 @@ RENDERERS: dict[str, Callable[[Any, BrandKit, list[Resolved]], str]] = {
     "product_card_stack": product_card_stack,
     "grouped_product_grid": grouped_product_grid,
     "swatch_strip": swatch_strip,
+    "rating_row": rating_row,
     "lifestyle_image": lifestyle_image,
     "photo_panel": photo_panel,
     "feature_tiles": feature_tiles,

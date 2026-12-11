@@ -483,7 +483,7 @@ EMAIL_DESIGN_SCHEMA = """Return a single JSON object, no prose around it:
 
 EMAIL_CREATE_V1 = PromptTemplate(
     id="email.create",
-    version=3,
+    version=4,
     purpose="Plan the story, choose the blocks and write the copy of one email, in one pass",
     system=(
         "You are the designer and the writer of one marketing email, for one "
@@ -544,6 +544,12 @@ EMAIL_CREATE_V1 = PromptTemplate(
         "in a customer's voice unless the context contains that review, word "
         "for word, and you name who said it. Otherwise it is the brand "
         "speaking, without quotation marks.\n"
+        "- The brand speaks as itself, to the reader. No line in the first "
+        'person singular — "I thought I was just tired" — with or without '
+        "quotation marks: that is a customer talking, and nobody said it. "
+        'Say it to the reader ("you") or about the product. The only '
+        "exception is a real review from the context, quoted exactly and "
+        "attributed.\n"
         "- Offer badges, sale wording and urgency belong to an email about an "
         "offer. If the brief is not about one, there are none, whatever the "
         "catalogue shows as reduced.\n"

@@ -15,7 +15,7 @@
   "",
   "Routine: update this after every checkpoint or merged feature."
  ],
- "updated": "2026-12-10",
+ "updated": "2026-12-11",
  "states": {
   "done": "built and covered by tests",
   "partial": "something real runs, but the module is not finished",
@@ -343,6 +343,14 @@
   ]
  },
  "changelog": [
+  {
+   "date": "2026-12-11",
+   "note": "Last design round, from a third studio test, and the design code is now frozen. Words beside a hero photograph sit on the brand's own pale surface instead of a black band, and a photograph that led a recent email is offered after the brand's other scenes. Colourways named in the middle of a title (\"Putetrekk Morell - Dobbel\") are grouped as one product, so each colour card shows its own colour dot and is named by its colour alone. The public catalogue is read page by page rather than the first sixty products: the test shop went from 92 products to its full 119, and the email now states 17 pillowcase colours, counted over the whole catalogue, where it had said seven. An offer's conditions sit at the end, above the footer. A product grid holds one size of card. Photographs are described with a focal point, the box holding any heads, whether the product is in use and how well they were taken; every crop keeps faces whole, and snapshots rank last. Frozen numbers from the final build: the critic's eight checks all pass (16 of 16), 104 seconds to build, $0.22 per email; the owner's own studio score was 16-17 of 20 before this round. 1,544 tests."
+  },
+  {
+   "date": "2026-12-10",
+   "note": "From a second production studio test. The shade behind a hero's words is now the lightest one at which they read (4.5:1), worked out from the photograph, and never heavier than half strength: where the words would need more they are tried at the other end of the picture and otherwise set on the brand's colour beside it. A brand's button is read from its own site (corner, case, weight, fill) and is the one button style in an email; a reference email no longer changes it. Three products are one row of three and a two-across grid always holds an even number, completed from the same kind of product where the catalogue has one. Product cards show up to six colour dots and count the rest. The shop's published rating and review count are read from its pages, exactly or not at all, and shown by a new proof block that draws both figures itself. The design pass is told what the brand has available (colours, rating, reassurances, photographs by kind). No line is written in the first person as a customer unless it is a real review in the brand's material."
+  },
   {
    "date": "2026-12-10",
    "note": "From a production studio test. Pictures are now described by kind when a shop is crawled and when an email is built: the step existed and was never called, so a brand with rooms in its product galleries was told it had no scenes and its hero was set in type. A hero carries the brand's photograph whenever one exists. A picture with an empty half, such as a website banner, is cropped to its subject or used behind the hero's words, never shown on its own. No line is put in quotation marks unless the brand's own material contains it. An email that is not about an offer shows no badge, no struck-through price and no sale wording. Three products are a grid of two and one. The design critic's rubric was tightened again and its calibration extended to six planted flaws: the clean email scores 16 and the flawed copies 12 to 15, each marked down for its flaw. The studio now resets its panels for each draft."
@@ -717,5 +725,15 @@
    "images load from S3, and the bucket cannot be listed",
    "errors from the API and the worker reach Sentry, tagged by service and commit"
   ]
+ },
+ "design_freeze": {
+  "date": "2026-12-11",
+  "critic_total": 16,
+  "critic_max": 16,
+  "owner_score_before_round": "16-17 of 20",
+  "cost_per_email_usd": 0.22,
+  "build_seconds": 104,
+  "tests": 1544,
+  "note": "Design code frozen after the third studio round. Numbers are from the one final build for the test brand."
  }
 }

@@ -348,6 +348,7 @@ def _who(session: Session, tenant_id: uuid.UUID, kit: BrandKit) -> BrandKit:
     language = (brand_profile.resolve_locale(session, tenant_id).language or "").strip()
     if language:
         update["language"] = language
+    update.update(_look(profile, kit))
     if name != kit.name and name != "Your brand":
         update["name"] = name
         # The lines that were written around the old name follow it; ones a
@@ -355,6 +356,41 @@ def _who(session: Session, tenant_id: uuid.UUID, kit: BrandKit) -> BrandKit:
         update["footer_note"] = kit.footer_note.replace(kit.name, name)
         update["legal"] = kit.legal.replace(kit.name, name)
     return kit.model_copy(update=update)
+
+
+def _look(profile: BrandProfile | None, kit: BrandKit) -> dict[str, Any]:
+    """The shop's own button and rating, as last read off its site.
+
+    Read fresh like the name and the logo, and for the same reason: they are
+    facts about the shop, not a look somebody chose, and a kit derived
+    before they were read would otherwise never have them.
+    """
+    from sendox_api.design.kit import Rating
+    from sendox_api.services import brand_look
+
+    look = brand_look.stored(profile)
+    update: dict[str, Any] = {}
+    found = look.get("button")
+    shape: dict[str, Any] = found if isinstance(found, dict) else {}
+    said = {
+        key: shape[key]
+        for key in ("radius", "uppercase", "font_weight", "letter_spacing")
+        if shape.get(key) is not None
+    }
+    if said:
+        update["button"] = kit.button.model_copy(update=said)
+    fill = shape.get("fill")
+    if isinstance(fill, str) and fill:
+        ink = shape.get("ink") if isinstance(shape.get("ink"), str) else ""
+        if not ink or contrast_ratio(ink, fill) < 4.5:
+            ink = max(("#ffffff", "#111111"), key=lambda one: contrast_ratio(one, fill))
+        update["colors"] = kit.colors.model_copy(update={"button_bg": fill, "button_text": ink})
+    rating = look.get("rating")
+    try:
+        update["rating"] = Rating.model_validate(rating) if isinstance(rating, dict) else None
+    except ValueError:
+        update["rating"] = None
+    return update
 
 
 def derive(session: Session, tenant_id: uuid.UUID) -> BrandKit:

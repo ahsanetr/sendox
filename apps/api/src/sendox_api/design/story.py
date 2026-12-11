@@ -215,7 +215,7 @@ def invented_quotes(spec: Any, said_by_the_brand: str) -> list[str]:
     for section in getattr(spec, "sections", None) or []:
         if section.block in ("footer", "logo_header"):
             continue
-        for text in _strings(section.model_dump(exclude={"art", "button"})):
+        for text in _strings(section.model_dump(exclude={"art", "button", "photo_marks"})):
             for match in _QUOTED.finditer(text):
                 quoted = match.group(1).strip()
                 if len(quoted.split()) >= 3 and _flat(quoted) not in known:
@@ -259,6 +259,49 @@ def quotes_correction(found: list[str]) -> str:
         "nothing in the brand's material says them. Write the line in the brand's own "
         "voice, without quotation marks — or, if the context contains a real review, "
         "quote it exactly and name who said it. Keep the rest of the design."
+    )
+
+
+# Blocks where one named person does speak: a letter is signed.
+SIGNED = ("letter_text",)
+_SENTENCE = re.compile(r"[^.!?\u2026\n]+[.!?\u2026]*")
+
+
+def customer_voice(spec: Any, said_by_the_brand: str, language: str | None = None) -> list[str]:
+    """Lines written as one person speaking for themselves, whoever that is.
+
+    "I thought I was just tired" as a hero's headline is a customer talking,
+    with or without quotation marks round it, and nobody the brand can name
+    said it. A shop speaks as "we". A line in the first person singular is
+    kept only where its words are in the brand's own material as given — a
+    real review — or in a letter, which is signed.
+    """
+    from sendox_api.services import locale
+
+    words = "|".join(re.escape(word) for word in locale.first_person(language))
+    speaking = re.compile(rf"(?<![\w'\u2019-])(?:{words})(?![\w-])")
+    known = _flat(said_by_the_brand)
+    found: list[str] = []
+    for section in getattr(spec, "sections", None) or []:
+        if section.block in ("footer", "logo_header", *SIGNED):
+            continue
+        for text in _strings(section.model_dump(exclude={"art", "button", "photo_marks"})):
+            for sentence in _SENTENCE.findall(text):
+                said = _OPEN_OR_CLOSE.sub("", sentence).strip()
+                if speaking.search(said) and _flat(said) not in known:
+                    found.append(said)
+    return list(dict.fromkeys(found))
+
+
+def voice_correction(found: list[str]) -> str:
+    return (
+        "# Your previous email spoke as a customer nobody can name\n\n"
+        + "\n".join(f"- {line[:120]}" for line in found[:4])
+        + "\n\nThose lines are in the first person, as one customer speaking, and "
+        "nothing in the brand's material says them. The brand speaks as itself: say "
+        'the same thing to the reader ("you") or about the product, with no "I" '
+        'or "my". Only a real review from the context, quoted exactly with the name '
+        "of who said it, may be in the first person. Keep the rest of the design."
     )
 
 

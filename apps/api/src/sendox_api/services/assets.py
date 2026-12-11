@@ -35,7 +35,7 @@ from urllib.parse import urlparse
 
 import httpx
 import structlog
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from sendox_api.config import Settings
@@ -682,11 +682,33 @@ TAG_SYSTEM = (
     "- detail: a close-up of a texture, an ingredient, a part of the product\n"
     "- graphic: artwork with its own lettering — a banner, a badge, a chart\n"
     "\n"
+    "Three more things decide how it can be cropped and where it can sit:\n"
+    "- focus: the one point a crop must keep, as [x, y] fractions of the width "
+    "and height from the top left. The product if there is one, else the face.\n"
+    "- heads: the smallest box [left, top, right, bottom], as fractions, that "
+    "holds every person's whole head, hair to chin. null when no face shows.\n"
+    "- in_use: true when a product is plainly being used, worn or lived with "
+    "in the picture — on a made bed, on a person, in a hand — rather than "
+    "displayed or absent.\n"
+    "- quality: studio (lit, composed, a professional shoot), professional "
+    "(a good photograph taken on location) or casual (a phone snapshot, a "
+    "customer's own picture, uneven light, clutter, soft focus).\n"
+    "\n"
     "Return JSON only: "
     '{"subject": "what is in the picture, under 15 words", '
     '"mood": "two or three words for how it feels", '
-    '"shot": "scene | product | detail | graphic"}'
+    '"shot": "scene | product | detail | graphic", '
+    '"focus": [0.5, 0.4], "heads": null, "in_use": false, '
+    '"quality": "studio | professional | casual"}'
 )
+
+# How well a picture was taken, as seen when it was described.
+QUALITIES = ("studio", "professional", "casual")
+
+# What is read off a picture for cropping and ranking, beyond what kind it
+# is. A row described before these existed lacks `quality`, and is looked at
+# again the next time pictures are described.
+SEEN = ("shot", "focus", "heads", "in_use", "quality")
 
 # The kinds of picture, by where an email can put them. The convention is the
 # one a designer follows without thinking: a hero is a scene, a product block
@@ -720,6 +742,35 @@ def shot_of(asset: object) -> str:
     return "scene" if getattr(asset, "source", "") in ("page", "merchant") else "product"
 
 
+def is_casual(asset: object) -> bool:
+    """A snapshot, by the look of it: not a picture to set beside a studio shot."""
+    return (getattr(asset, "meta", None) or {}).get("quality") == "casual"
+
+
+def shows_use(asset: object) -> bool:
+    """A product is plainly in use in this picture."""
+    return (getattr(asset, "meta", None) or {}).get("in_use") is True
+
+
+def _seen_in(parsed: dict[str, Any]) -> dict[str, Any]:
+    """What a description said beyond its words, checked before it is kept."""
+    from sendox_api.design import framing
+
+    seen: dict[str, Any] = {}
+    shot = str(parsed.get("shot") or "").strip().lower()
+    if shot in SHOTS:
+        seen["shot"] = shot
+    marks = framing.marks_from(parsed)
+    if marks is not None and marks.focus:
+        seen["focus"] = list(marks.focus)
+    if marks is not None and marks.heads:
+        seen["heads"] = list(marks.heads)
+    seen["in_use"] = parsed.get("in_use") is True
+    quality = str(parsed.get("quality") or "").strip().lower()
+    seen["quality"] = quality if quality in QUALITIES else ""
+    return seen
+
+
 def is_pinned(asset: object) -> bool:
     return bool((getattr(asset, "meta", None) or {}).get("pinned"))
 
@@ -749,7 +800,12 @@ def untagged(session: Session, limit: int = DEFAULT_BATCH) -> list[BrandAsset]:
     return list(
         session.scalars(
             select(BrandAsset)
-            .where(BrandAsset.rejected.is_(None), BrandAsset.tagged_at.is_(None))
+            .where(
+                BrandAsset.rejected.is_(None),
+                # Never looked at, or looked at before a description said how
+                # a picture may be cropped and how well it was taken.
+                or_(BrandAsset.tagged_at.is_(None), ~BrandAsset.meta.has_key("quality")),
+            )
             # Pictures from pages before pictures from products. What a
             # product's photograph shows is half-known already; a banner from
             # the home page could be a room or a slogan, and until it is
@@ -785,7 +841,11 @@ async def tag(
     # The same bytes may already have been described for another row.
     seen = {
         row.sha256: row
-        for row in session.scalars(select(BrandAsset).where(BrandAsset.tagged_at.is_not(None)))
+        for row in session.scalars(
+            select(BrandAsset).where(
+                BrandAsset.tagged_at.is_not(None), BrandAsset.meta.has_key("quality")
+            )
+        )
     }
 
     counts = {"tagged": 0, "skipped": 0, "failed": 0}
@@ -807,7 +867,7 @@ async def tag(
                     settings,
                     prompt="Describe this photograph.",
                     system=TAG_SYSTEM,
-                    max_tokens=200,
+                    max_tokens=320,
                     model=settings.anthropic_small_model,
                     image=claude.Image(data=small[0], media_type=small[1]),
                 )
@@ -826,11 +886,10 @@ async def tag(
             return
         row.subject = str(parsed.get("subject") or "")[:300] or None
         row.mood = str(parsed.get("mood") or "")[:120] or None
-        shot = str(parsed.get("shot") or "").strip().lower()
-        if shot in SHOTS:
-            # Reassigned, not mutated: a change inside a JSON value is
-            # invisible to the session and would never be saved.
-            row.meta = {**(row.meta or {}), "shot": shot}
+        # Reassigned, not mutated: a change inside a JSON value is
+        # invisible to the session and would never be saved.
+        kept = {k: v for k, v in (row.meta or {}).items() if k not in SEEN or k == "shot"}
+        row.meta = {**kept, **_seen_in(parsed if isinstance(parsed, dict) else {})}
         row.tagged_at = datetime.now(UTC)
         counts["tagged"] += 1
 
@@ -842,9 +901,8 @@ async def tag(
             row.subject, row.mood, row.tagged_at = cached.subject, cached.mood, cached.tagged_at
             # The kind of picture too: it was left behind, so the second
             # copy of a photograph fell back to a guess.
-            kind = (cached.meta or {}).get("shot")
-            if kind in SHOTS:
-                row.meta = {**(row.meta or {}), "shot": kind}
+            seen_before = {k: v for k, v in (cached.meta or {}).items() if k in SEEN}
+            row.meta = {**(row.meta or {}), **seen_before}
             counts["skipped"] += 1
         elif row.sha256 not in first_of:
             first_of[row.sha256] = row

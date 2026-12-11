@@ -670,6 +670,51 @@ def colour_option_names(language: str | None = None) -> tuple[str, ...]:
     return ALL_COLOUR_OPTIONS
 
 
+# One person speaking for themselves: "I", "my", "jeg", "min". A shop writes
+# as "we"; a line in the first person singular is a customer's voice whether
+# or not it has quotation marks round it, and a customer nobody can name is
+# an invented one. A property of the language, like everything else here —
+# and matched as written, because the English "I" is a capital letter and
+# the Norwegian "i" is the word for "in".
+FIRST_PERSON: dict[str, tuple[str, ...]] = {
+    "en": ("I", "I'm", "I've", "I'd", "I'll", "my", "My", "me", "myself", "Myself"),
+    "nb": ("jeg", "Jeg", "meg", "min", "Min", "mitt", "Mitt", "mine", "Mine"),
+    "sv": ("jag", "Jag", "mig", "min", "Min", "mitt", "Mitt", "mina", "Mina"),
+    "da": ("jeg", "Jeg", "mig", "min", "Min", "mit", "Mit", "mine", "Mine"),
+}
+FIRST_PERSON["no"] = FIRST_PERSON["nb"]
+FIRST_PERSON["nn"] = (*FIRST_PERSON["nb"], "eg", "Eg")
+
+
+def first_person(language: str | None = None) -> tuple[str, ...]:
+    """The words one person uses for themselves, in one language.
+
+    English where the language is unknown, and not every language at once:
+    "min" is a Norwegian "my" and an English minute.
+    """
+    tag = (language or "").split("-")[0].lower()
+    return FIRST_PERSON.get(tag, FIRST_PERSON["en"])
+
+
+# How a shop writes its own rating in words: "4.7 out of 5", "4,7 av 5", and
+# what it calls the things it counts. A property of the language. Read in
+# every language at once, because a Norwegian shop's reviews widget is as
+# often in English as not.
+OUT_OF: tuple[str, ...] = ("out of", "of", "av", "af", "von", "/")
+REVIEW_WORDS: tuple[str, ...] = (
+    "reviews",
+    "ratings",
+    "anmeldelser",
+    "vurderinger",
+    "omtaler",
+    "omdömen",
+    "recensioner",
+    "betyg",
+    "anmeldelse",
+    "bewertungen",
+)
+
+
 DEFAULT_LANGUAGE = "en"
 
 

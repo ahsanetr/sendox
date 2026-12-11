@@ -157,6 +157,28 @@ class Context:
         return [family.lead for family in self.families]
 
     @property
+    def titled_like(self) -> dict[str, str]:
+        """Lead product title to how its colourways are titled, `{colour}` marked.
+
+        Only where every colourway's title really is the lead's with the
+        colour swapped: a pattern that holds for most of them names a product
+        that does not exist for the rest.
+        """
+        out: dict[str, str] = {}
+        for family in self.families:
+            lead = family.lead
+            own = (lead.family_variant or "").strip()
+            if len(family.members) < 2 or not own or lead.title.count(own) != 1:
+                continue
+            pattern = lead.title.replace(own, "{colour}")
+            if all(
+                pattern.replace("{colour}", (row.family_variant or "").strip()) == row.title
+                for row in family.members
+            ):
+                out[lead.title] = pattern
+        return out
+
+    @property
     def colours_of(self) -> dict[str, list[str]]:
         """Lead product title to the colourways available in it."""
         return {family.lead.title: family.colours for family in self.families if family.colours}
@@ -210,7 +232,17 @@ def resolve(
     )
 
     shown = (pinned + rest)[:limit]
-    grouped = catalogue.families(shown)
+    # A family is every colourway the catalogue holds, not only the ones that
+    # made it into the dozen shown: "comes in seven colours" was a count of
+    # the selection, for a pillowcase the shop sells in seventeen.
+    whole: dict[str, list[Product]] = {}
+    for product in everything:
+        if product.family_key:
+            whole.setdefault(product.family_key, []).append(product)
+    grouped = [
+        catalogue.Family(key=family.key, members=tuple(whole.get(family.key, family.members)))
+        for family in catalogue.families(shown)
+    ]
     # The collection this email is about, from the brief's own words and from
     # how much of what it shows is inside each one. Nothing, where it is about
     # no collection: a call to action pointing at a page the email is not

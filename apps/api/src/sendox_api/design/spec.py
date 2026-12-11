@@ -84,6 +84,17 @@ class Picture(BaseModel):
     alt: str = Field(default="", max_length=160)
 
 
+class PhotoMarks(BaseModel):
+    """What was seen in a photograph that a crop of it has to respect."""
+
+    # Height over width.
+    ratio: float = 0.0
+    # Where the eye goes, and the box holding every head: fractions of the
+    # picture's width and height.
+    focus: list[float] = Field(default_factory=list, max_length=2)
+    heads: list[float] = Field(default_factory=list, max_length=4)
+
+
 class HeroArt(BaseModel):
     """A hero drawn as one picture, and what was measured in it.
 
@@ -109,7 +120,7 @@ class HeroArt(BaseModel):
 
 # Fields this system writes when an email is built — a stored picture, a
 # measurement. Never offered to a model and never taken from one.
-SYSTEM_FIELDS = frozenset({"art", "photo"})
+SYSTEM_FIELDS = frozenset({"art", "photo", "photo_marks"})
 
 
 # --------------------------------------------------------------- the blocks
@@ -151,6 +162,10 @@ class HeroOverlay(BaseModel):
     # The photograph as the design named it, kept when `image_url` is
     # replaced by a darkened or stored copy: the drawn hero starts from this.
     photo: str = Field(default="", max_length=600)
+    # What a crop of that photograph must respect — its shape, where the eye
+    # goes in it, the box holding every head — as seen when the picture was
+    # described. Written when the email is built, never by a model.
+    photo_marks: PhotoMarks | None = None
     composition: Literal["overlay", "split", "framed"] = "overlay"
     # A few characters set in a roundel: the offer, in the merchant's words.
     badge: str = Field(default="", max_length=14)
@@ -478,11 +493,31 @@ class IconUspRow(BaseModel):
     on_dark: bool = False
 
 
-class FinePrint(BaseModel):
-    """Conditions, directly under the thing they condition.
+class RatingRow(BaseModel):
+    """The shop's published rating, drawn from its site; `word_for_reviews` follows the count.
 
-    An offer with terms at the very bottom produces support email instead of
-    orders, so this block exists to be placed next to the CTA.
+    Proof a reader can check. The score and the review count are never
+    typed: only for a brand whose context states a published rating.
+    """
+
+    block: Literal["rating_row"] = "rating_row"
+    # A short line above the figure, or nothing.
+    eyebrow: str = Field(default="", max_length=40)
+    # The brand's language's word for "reviews", as it follows a number:
+    # "8,704 reviews", "8 704 anmeldelser". No figures, not a sentence.
+    word_for_reviews: str = Field(..., max_length=24)
+    # A line under the figures, in the brand's voice, or nothing.
+    note: str = Field(default="", max_length=90)
+    surface: Surface = "page"
+
+
+class FinePrint(BaseModel):
+    """Conditions the merchant stated for an offer, small, at the end; never one the brief lacks.
+
+    It goes after the last call to action and above the footer — never
+    between the hero and the products. Wherever it is written it is moved
+    there. An exclusion the merchant did not write ("not valid on…") is an
+    invented term of sale, and this is the block that would carry it.
     """
 
     block: Literal["fine_print"] = "fine_print"
@@ -515,6 +550,7 @@ Section = Annotated[
     | FinePrint
     | UspRow
     | IconUspRow
+    | RatingRow
     | Footer,
     Field(discriminator="block"),
 ]

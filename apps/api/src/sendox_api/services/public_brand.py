@@ -28,6 +28,7 @@ import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -40,9 +41,14 @@ from sendox_api.services import product_images
 
 log = structlog.get_logger(__name__)
 
-# Shopify caps this at 250 and the agent is shown far fewer. Asking for more
-# than the catalogue block can use is bandwidth taken from somebody's shop.
-PRODUCT_LIMIT = 60
+# The whole catalogue, up to this many. The agent is shown a dozen, but which
+# dozen is chosen from all of them, and how many colours a thing comes in is a
+# count over all of them: a catalogue cut short states a range cut short.
+PRODUCT_LIMIT = 1000
+
+# Shopify serves at most 250 products a page.
+CATALOGUE_PAGE = 250
+CATALOGUE_PAGES = 4
 
 # A shop that does not answer quickly is a shop having a bad day. Give up
 # rather than retry: this is a convenience, not a dependency.
@@ -189,28 +195,48 @@ async def fetch_catalogue(url: str, *, limit: int = PRODUCT_LIMIT) -> Catalogue:
     the brand's writing is still worth having, and the Design Agent already
     handles an empty catalogue by choosing a layout that needs no products.
     """
-    endpoint = f"{url}{CATALOGUE_PATH}?limit={min(limit, 250)}"
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=True) as client:
-            response = await client.get(endpoint, headers=headers)
+            # Page by page until the shop has no more. One page was read
+            # before, and cut to sixty: a shop with a hundred and nineteen
+            # products had a catalogue of the first sixty, and an email about
+            # its pillowcases counted seven colours of twenty-five.
+            for page in range(1, CATALOGUE_PAGES + 1):
+                if page > 1:
+                    await asyncio.sleep(PACE)
+                response = await client.get(
+                    f"{url}{CATALOGUE_PATH}?limit={CATALOGUE_PAGE}&page={page}", headers=headers
+                )
+                if response.status_code != 200:
+                    if found:
+                        break
+                    return Catalogue(
+                        note=f"no public catalogue at {CATALOGUE_PATH} ({response.status_code})"
+                    )
+                try:
+                    payload = response.json()
+                except ValueError:
+                    if found:
+                        break
+                    return Catalogue(note="the catalogue did not return JSON")
+                raw = payload.get("products") if isinstance(payload, dict) else None
+                batch = [item for item in (raw or []) if isinstance(item, dict)]
+                fresh = [item for item in batch if str(item.get("id")) not in seen]
+                seen.update(str(item.get("id")) for item in fresh)
+                found.extend(fresh)
+                if len(batch) < CATALOGUE_PAGE or not fresh or len(found) >= limit:
+                    break
     except httpx.HTTPError as exc:
-        return Catalogue(note=f"could not reach the catalogue ({exc.__class__.__name__})")
+        if not found:
+            return Catalogue(note=f"could not reach the catalogue ({exc.__class__.__name__})")
 
-    if response.status_code != 200:
-        return Catalogue(note=f"no public catalogue at {CATALOGUE_PATH} ({response.status_code})")
-
-    try:
-        payload = response.json()
-    except ValueError:
-        return Catalogue(note="the catalogue did not return JSON")
-
-    raw = payload.get("products") if isinstance(payload, dict) else None
-    if not isinstance(raw, list) or not raw:
+    if not found:
         return Catalogue(note="the catalogue is empty")
 
-    return Catalogue(products=[p for p in raw if isinstance(p, dict)], currency="")
+    return Catalogue(products=found[:limit], currency="")
 
 
 async def fetch_collections(
