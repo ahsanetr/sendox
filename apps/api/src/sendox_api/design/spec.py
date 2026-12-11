@@ -512,11 +512,12 @@ class RatingRow(BaseModel):
 
 
 class FinePrint(BaseModel):
-    """An offer's conditions, small, at the end of the email.
+    """Conditions the merchant stated for an offer, small, at the end; never one the brief lacks.
 
     It goes after the last call to action and above the footer — never
     between the hero and the products. Wherever it is written it is moved
-    there.
+    there. An exclusion the merchant did not write ("not valid on…") is an
+    invented term of sale, and this is the block that would carry it.
     """
 
     block: Literal["fine_print"] = "fine_print"
